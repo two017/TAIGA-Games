@@ -215,7 +215,7 @@ object Pool3D {
             else -> Double.POSITIVE_INFINITY
         }
         val dRail = min(tx, ty)
-        if (dRail in 0.001..0.95) {
+        if (dRail in 0.001..0.85) {
             // Distance from cue center to rail edge along shaft; cue butt bottom edge must clear RAIL_TOP_Z
             val clearance = (RAIL_TOP_Z - BALL_R + 0.012).coerceAtLeast(0.0)
             val elev = atan2(clearance, dRail)

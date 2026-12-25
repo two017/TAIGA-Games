@@ -117,6 +117,8 @@ fun Pool3DGameScreen(
     var lastShot by remember { mutableStateOf<Pool3D.ShotInput?>(null) }
     var lastShotPreBalls by remember { mutableStateOf<List<Pool3D.Ball>>(emptyList()) }
     var shotBaseYaw by remember { mutableFloatStateOf(PI.toFloat()) }
+    var placeCueMode by remember { mutableStateOf(false) }
+    var draggingBall by remember { mutableStateOf(false) }
 
     var showOnline by remember { mutableStateOf(false) }
     var onlineGames by remember { mutableStateOf<List<Pool3DOnlineGame>>(emptyList()) }
@@ -164,6 +166,8 @@ fun Pool3DGameScreen(
         cuePull = 0f
         cueStrikeAnim = 0f
         cueAlpha = 1f
+        placeCueMode = false
+        draggingBall = false
         mode = newMode
         preset = newPreset
         val list = when (newMode) {
@@ -213,6 +217,8 @@ fun Pool3DGameScreen(
         simFloatFrame = 0f
         isReplay = false
         striking = true
+        placeCueMode = false
+        draggingBall = false
         haptic.performHapticFeedback(Hx.open)
 
         if (og != null && canOnline) {
@@ -309,6 +315,11 @@ fun Pool3DGameScreen(
     val kitchenOnly = activeMatch.kitchenOnly
     val cueRender = renderBalls.firstOrNull { it.id == 0 }
 
+    LaunchedEffect(ballInHandActive) {
+        placeCueMode = ballInHandActive
+        if (!ballInHandActive) draggingBall = false
+    }
+
     // Continuous smooth camera director driven by CameraRig (60fps damping)
     LaunchedEffect(Unit) {
         var prev = 0L
@@ -317,6 +328,8 @@ fun Pool3DGameScreen(
                 if (prev == 0L) prev = ns
                 val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.05f)
                 prev = ns
+                // Keep camera rock-steady while dragging the cue ball so the table never shifts under the finger
+                if (draggingBall) return@withFrameNanos
                 val res = simResult
                 val desired = when {
                     camMode == CameraRig.Mode.TOP -> OrbitCamera(
@@ -420,6 +433,7 @@ fun Pool3DGameScreen(
         cueAlpha = if (striking) cueAlpha else 1f,
         showCue = (!shooting && !isSpectator && myTurn && cueRender != null) || striking,
         ballInHand = ballInHandActive,
+        placeCueMode = ballInHandActive && placeCueMode,
         kitchenOnly = kitchenOnly,
         aimEndX = aimEnd?.first ?: 0f,
         aimEndY = aimEnd?.second ?: 0f,
@@ -444,17 +458,34 @@ fun Pool3DGameScreen(
             },
             onDragCueBall = { x, y ->
                 if (!ballInHandActive) return@Pool3DGLView
+                val minX = -Pool3D.HALF_W + Pool3D.BALL_R
                 val maxX = if (kitchenOnly) -Pool3D.HALF_W * 0.5 - Pool3D.BALL_R else Pool3D.HALF_W - Pool3D.BALL_R
-                val cx = x.coerceIn(-Pool3D.HALF_W + Pool3D.BALL_R, maxX)
-                val cy = y.coerceIn(-Pool3D.HALF_H + Pool3D.BALL_R, Pool3D.HALF_H - Pool3D.BALL_R)
-                val blocked = balls.any {
-                    it.id != 0 && it.status == Pool3D.BallStatus.ON_TABLE &&
-                        hypot(it.x - cx, it.y - cy) < Pool3D.BALL_R * 2.02
+                val minY = -Pool3D.HALF_H + Pool3D.BALL_R
+                val maxY = Pool3D.HALF_H - Pool3D.BALL_R
+                var cx = x.coerceIn(minX, maxX)
+                var cy = y.coerceIn(minY, maxY)
+                val minSep = Pool3D.BALL_R * 2.04
+                val others = balls.filter { it.id != 0 && it.status == Pool3D.BallStatus.ON_TABLE }
+                // Slide smoothly around nearby object balls instead of freezing the cue ball in place
+                for (pass in 0 until 2) {
+                    for (o in others) {
+                        val dx = cx - o.x
+                        val dy = cy - o.y
+                        val d = hypot(dx, dy)
+                        if (d < minSep) {
+                            val nx = if (d > 1e-6) dx / d else 1.0
+                            val ny = if (d > 1e-6) dy / d else 0.0
+                            cx = (o.x + nx * minSep).coerceIn(minX, maxX)
+                            cy = (o.y + ny * minSep).coerceIn(minY, maxY)
+                        }
+                    }
                 }
+                val blocked = others.any { hypot(it.x - cx, it.y - cy) < Pool3D.BALL_R * 2.01 }
                 if (!blocked) {
                     balls = balls.map { if (it.id == 0) it.copy(x = cx, y = cy, z = Pool3D.BALL_R) else it }
                 }
             },
+            onDraggingCueChanged = { draggingBall = it },
         )
 
         // Top HUD
@@ -528,6 +559,20 @@ fun Pool3DGameScreen(
                                 .pointerInput(pr) { detectTapGestures { startLocalReset(PoolMode.FREE, pr) } }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         ) { BasicText(pr.label, style = sans(800, 10.sp, if (on) Black else Paper)) }
+                    }
+                }
+                if (ballInHandActive) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (placeCueMode) Orange else Paper)
+                            .pointerInput(Unit) { detectTapGestures { placeCueMode = !placeCueMode; haptic.performHapticFeedback(Hx.tick) } }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                    ) {
+                        BasicText(
+                            if (placeCueMode) "PLACE · TAP TO AIM" else "AIM · TAP TO PLACE",
+                            style = geo(700, 9.sp, Black, tracking = 0.6.sp),
+                        )
                     }
                 }
                 Box(

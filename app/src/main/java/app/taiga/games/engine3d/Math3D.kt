@@ -199,4 +199,19 @@ data class OrbitCamera(
         if (t < 0f) return null
         return pNear + dir * t
     }
+
+    /** Projects a 3D world point onto screen pixel coordinates (x, y), or null if behind the camera. */
+    fun projectToScreen(point: Vec3, width: Float, height: Float): Pair<Float, Float>? {
+        if (width <= 1f || height <= 1f) return null
+        val vp = viewProjMatrix(width / height)
+        val rx = vp[0] * point.x + vp[4] * point.y + vp[8] * point.z + vp[12]
+        val ry = vp[1] * point.x + vp[5] * point.y + vp[9] * point.z + vp[13]
+        val rw = vp[3] * point.x + vp[7] * point.y + vp[11] * point.z + vp[15]
+        if (rw <= 1e-4f) return null
+        val ndcX = rx / rw
+        val ndcY = ry / rw
+        val sx = (ndcX + 1f) * 0.5f * width
+        val sy = (1f - ndcY) * 0.5f * height
+        return sx to sy
+    }
 }

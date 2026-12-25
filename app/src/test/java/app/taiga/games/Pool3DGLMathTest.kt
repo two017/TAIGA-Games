@@ -118,4 +118,26 @@ class Pool3DGLMathTest {
         assertTrue(leg.indices.isNotEmpty())
         assertTrue(leg.indices.all { it in 0 until vl })
     }
+
+    @Test
+    fun orbitCameraProjectToScreenMatchesRaycast() {
+        val cam = OrbitCamera(
+            yawRad = (-Math.PI / 2.0).toFloat(),
+            pitchRad = 0.85f,
+            distance = 1.9f,
+            target = Vec3(0f, 0f, 0.032f),
+        )
+        val center = cam.projectToScreen(Vec3(0f, 0f, 0.032f), 1080f, 2400f)
+        assertNotNull(center)
+        assertEquals(540f, center!!.first, 1.5f)
+        assertEquals(1200f, center.second, 1.5f)
+
+        val offPt = Vec3(0.32f, -0.14f, 0.032f)
+        val screenPt = cam.projectToScreen(offPt, 1080f, 2400f)
+        assertNotNull(screenPt)
+        val roundTrip = cam.intersectPlaneZ(screenPt!!.first, screenPt.second, 1080f, 2400f, 0.032f)
+        assertNotNull(roundTrip)
+        assertEquals(offPt.x, roundTrip!!.x, 2e-3f)
+        assertEquals(offPt.y, roundTrip.y, 2e-3f)
+    }
 }

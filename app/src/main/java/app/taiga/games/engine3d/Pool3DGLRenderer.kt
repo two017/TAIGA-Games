@@ -44,6 +44,7 @@ data class Pool3DSceneState(
     val cueAlpha: Float = 1f,
     val showCue: Boolean,
     val ballInHand: Boolean,
+    val placeCueMode: Boolean = false,
     val kitchenOnly: Boolean,
     val accentRgb: FloatArray = floatArrayOf(1f, 0.24f, 0f),
     val aimEndX: Float = 0f,
@@ -491,11 +492,12 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val cue = s.balls.firstOrNull { it.id == 0 }
         if (cue != null && s.showCue) {
             if (s.ballInHand) {
-                val r = s.ballR * 1.58f
+                val r = s.ballR * if (s.placeCueMode) 1.92f else 1.58f
+                val alpha = if (s.placeCueMode) 0.72f else 0.42f
                 drawMesh(
                     ringMesh,
                     Mat4.multiply(Mat4.translate(cue.x, cue.y, 0.0024f), Mat4.scale(r, r, 1f)),
-                    0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, 0.38f,
+                    0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, alpha,
                 )
             }
             if (s.hasAimEnd) {

@@ -4,17 +4,22 @@ import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.hypot
 
 /**
  * Interactive OpenGL ES 3.0 viewport for Pool 3D.
  * Supports:
- * - Single-finger drag to orbit the 3D camera (or drag the cue ball directly when ball-in-hand is active)
+ * - Single-finger drag to orbit/aim (or effortless ball-in-hand placement when tapping/dragging
+ *   within 64dp of the projected cue ball, or anywhere on the table in PLACE mode)
  * - Two-finger pinch to zoom camera distance
- * - Exact 3D raycast intersection with the slate plane for effortless ball-in-hand placement
+ * - Zero stale closures via rememberUpdatedState
  */
 @Composable
 fun Pool3DGLView(
@@ -23,9 +28,16 @@ fun Pool3DGLView(
     onOrbit: (dYaw: Float, dPitch: Float) -> Unit,
     onZoom: (scale: Float) -> Unit,
     onDragCueBall: (x: Double, y: Double) -> Unit,
+    onDraggingCueChanged: (Boolean) -> Unit = {},
 ) {
     val renderer = remember { Pool3DGLRenderer() }
     renderer.scene = scene
+
+    val curOnOrbit by rememberUpdatedState(onOrbit)
+    val curOnZoom by rememberUpdatedState(onZoom)
+    val curOnDragCueBall by rememberUpdatedState(onDragCueBall)
+    val curOnDraggingCueChanged by rememberUpdatedState(onDraggingCueChanged)
+    val grabRadiusPx = with(LocalDensity.current) { 64.dp.toPx() }
 
     val viewRef = remember { arrayOfNulls<GLSurfaceView>(1) }
 
@@ -43,6 +55,13 @@ fun Pool3DGLView(
                 private var lastSpan = 0f
                 private var draggingCue = false
 
+                private fun setDragging(v: Boolean) {
+                    if (draggingCue != v) {
+                        draggingCue = v
+                        curOnDraggingCueChanged(v)
+                    }
+                }
+
                 init {
                     setEGLContextClientVersion(3)
                     setEGLConfigChooser(8, 8, 8, 8, 24, 0)
@@ -55,22 +74,27 @@ fun Pool3DGLView(
                     when (ev.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
                             lastX = ev.x; lastY = ev.y
-                            draggingCue = false
+                            var grab = false
                             if (s.ballInHand) {
-                                val hit = s.camera.intersectPlaneZ(ev.x, ev.y, width.toFloat(), height.toFloat(), s.ballR)
-                                val cue = s.balls.firstOrNull { it.id == 0 }
-                                if (hit != null && cue != null) {
-                                    val dist = hypot(hit.x - cue.x, hit.y - cue.y)
-                                    if (dist < s.ballR * 4.5f) {
-                                        draggingCue = true
+                                if (s.placeCueMode) {
+                                    grab = true
+                                    s.camera.intersectPlaneZ(ev.x, ev.y, width.toFloat(), height.toFloat(), s.ballR)?.let { hit ->
+                                        curOnDragCueBall(hit.x.toDouble(), hit.y.toDouble())
+                                    }
+                                } else {
+                                    val cue = s.balls.firstOrNull { it.id == 0 }
+                                    val proj = cue?.let { s.camera.projectToScreen(Vec3(it.x, it.y, it.z), width.toFloat(), height.toFloat()) }
+                                    if (proj != null && hypot(ev.x - proj.first, ev.y - proj.second) < grabRadiusPx) {
+                                        grab = true
                                     }
                                 }
                             }
+                            setDragging(grab)
                             parent?.requestDisallowInterceptTouchEvent(true)
                         }
                         MotionEvent.ACTION_POINTER_DOWN -> {
                             if (ev.pointerCount >= 2) {
-                                draggingCue = false
+                                setDragging(false)
                                 lastSpan = hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1))
                             }
                         }
@@ -78,23 +102,23 @@ fun Pool3DGLView(
                             if (ev.pointerCount >= 2) {
                                 val span = hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1))
                                 if (lastSpan > 1f && span > 1f) {
-                                    onZoom(lastSpan / span)
+                                    curOnZoom(lastSpan / span)
                                 }
                                 lastSpan = span
                             } else if (draggingCue && s.ballInHand) {
                                 val hit = s.camera.intersectPlaneZ(ev.x, ev.y, width.toFloat(), height.toFloat(), s.ballR)
                                 if (hit != null) {
-                                    onDragCueBall(hit.x.toDouble(), hit.y.toDouble())
+                                    curOnDragCueBall(hit.x.toDouble(), hit.y.toDouble())
                                 }
                             } else {
                                 val dx = ev.x - lastX
                                 val dy = ev.y - lastY
-                                onOrbit(-dx * 0.0075f, dy * 0.0055f)
+                                curOnOrbit(-dx * 0.0075f, dy * 0.0055f)
                             }
                             lastX = ev.x; lastY = ev.y
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            draggingCue = false
+                            setDragging(false)
                             lastSpan = 0f
                         }
                     }
