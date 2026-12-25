@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.taiga.games.engine3d.BallRenderState
+import app.taiga.games.engine3d.CameraRig
 import app.taiga.games.engine3d.OrbitCamera
 import app.taiga.games.engine3d.Pool3DGLView
 import app.taiga.games.engine3d.Pool3DSceneState
@@ -98,17 +99,24 @@ fun Pool3DGameScreen(
     var tipY by remember { mutableDoubleStateOf(0.0) }
     var powerFrac by remember { mutableFloatStateOf(0.62f) }
     var cuePull by remember { mutableFloatStateOf(0f) }
+    var cueStrikeAnim by remember { mutableFloatStateOf(0f) } // negative = forward follow-through
+    var cueAlpha by remember { mutableFloatStateOf(1f) }
+    var striking by remember { mutableStateOf(false) }
 
+    var camMode by remember { mutableStateOf(CameraRig.Mode.FOLLOW) }
     var camYawOffset by remember { mutableFloatStateOf(0f) }
-    var camPitch by remember { mutableFloatStateOf(0.62f) }
-    var camDist by remember { mutableFloatStateOf(1.95f) }
-    var overheadCam by remember { mutableStateOf(false) }
+    var camPitch by remember { mutableFloatStateOf(0.56f) }
+    var camDist by remember { mutableFloatStateOf(1.88f) }
+    val rig = remember { CameraRig(OrbitCamera(yawRad = PI.toFloat(), pitchRad = 0.56f, distance = 1.88f)) }
+    var activeCam by remember { mutableStateOf(rig.current) }
 
     var simResult by remember { mutableStateOf<Pool3D.ShotResult?>(null) }
-    var frameIdx by remember { mutableIntStateOf(0) }
+    var simFloatFrame by remember { mutableFloatStateOf(0f) }
     var shooting by remember { mutableStateOf(false) }
+    var isReplay by remember { mutableStateOf(false) }
     var lastShot by remember { mutableStateOf<Pool3D.ShotInput?>(null) }
     var lastShotPreBalls by remember { mutableStateOf<List<Pool3D.Ball>>(emptyList()) }
+    var shotBaseYaw by remember { mutableFloatStateOf(PI.toFloat()) }
 
     var showOnline by remember { mutableStateOf(false) }
     var onlineGames by remember { mutableStateOf<List<Pool3DOnlineGame>>(emptyList()) }
@@ -136,9 +144,11 @@ fun Pool3DGameScreen(
             val input = ls.toShotInput()
             lastShot = input
             simResult = Pool3D.simulate(pre, input)
-            frameIdx = 0
-            shooting = true
+            simFloatFrame = 0f
+            shotBaseYaw = (ls.aimYaw + PI).toFloat()
             aimYaw = ls.aimYaw
+            isReplay = true
+            shooting = true
         } else if (!shooting) {
             balls = og.balls
             match = og.match
@@ -148,7 +158,12 @@ fun Pool3DGameScreen(
     fun startLocalReset(newMode: PoolMode, newPreset: Pool3D.Preset = Pool3D.Preset.RACK, playersCut: Int = cutCount) {
         activeOnlineId = null
         shooting = false
+        striking = false
+        isReplay = false
         simResult = null
+        cuePull = 0f
+        cueStrikeAnim = 0f
+        cueAlpha = 1f
         mode = newMode
         preset = newPreset
         val list = when (newMode) {
@@ -171,7 +186,7 @@ fun Pool3DGameScreen(
     }
 
     fun fireShot(power: Float) {
-        if (shooting) return
+        if (shooting || striking) return
         if (balls.none { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }) return
         val og = activeOnline
         if (og != null) {
@@ -189,13 +204,15 @@ fun Pool3DGameScreen(
         val pre = balls
         lastShotPreBalls = pre
         lastShot = shot
-        val res = Pool3D.simulate(pre, shot)
-        simResult = res
-        frameIdx = 0
-        shooting = true
+        shotBaseYaw = (aimYaw + PI).toFloat()
+        simResult = Pool3D.simulate(pre, shot)
+        simFloatFrame = 0f
+        isReplay = false
+        striking = true
         haptic.performHapticFeedback(Hx.open)
 
         if (og != null && canOnline) {
+            val res = simResult!!
             val (nextMatch, nextBalls) = Pool3DRules.evaluateShot(og.match, res)
             val updated = applyOnlineShot(og, who, pre, shot, res, nextMatch, nextBalls)
             lastPlayedSeq = updated.lastShot?.shotNumber ?: (lastPlayedSeq + 1)
@@ -203,35 +220,70 @@ fun Pool3DGameScreen(
         }
     }
 
-    // Play back 300 Hz simulation frames smoothly at display rate
-    LaunchedEffect(shooting, simResult) {
+    // Crisp cue strike pullback -> forward snap follow-through before ball playback
+    LaunchedEffect(striking) {
+        if (!striking) return@LaunchedEffect
+        val startPull = cuePull.coerceAtLeast(powerFrac * 0.7f)
+        var t = 0f
+        var prev = 0L
+        while (t < 0.22f) {
+            withFrameNanos { ns ->
+                if (prev == 0L) prev = ns
+                t += ((ns - prev) / 1e9f).coerceIn(0f, 0.04f)
+                prev = ns
+                val k = (t / 0.22f).coerceIn(0f, 1f)
+                // Rapidly thrust forward past 0 to -0.14 follow-through
+                cueStrikeAnim = startPull * (1f - k * k) - 0.14f * k
+                cueAlpha = if (k > 0.72f) 1f - ((k - 0.72f) / 0.28f) else 1f
+            }
+        }
+        striking = false
+        shooting = true
+        cuePull = 0f
+        cueStrikeAnim = 0f
+    }
+
+    // Smooth playback of 300 Hz simulation frames (stride=5 => 60fps real-time; 0.65x slow-mo during replay!)
+    LaunchedEffect(shooting, simResult, isReplay) {
         val res = simResult ?: return@LaunchedEffect
         if (!shooting) return@LaunchedEffect
-        var i = 0
-        while (shooting && i < res.frames.size) {
-            withFrameNanos {
-                frameIdx = i
-                i += 1
+        val speedScale = if (isReplay) 0.65f else 1.0f
+        val fps = 60f * speedScale
+        var prev = 0L
+        while (shooting && simFloatFrame < res.frames.size - 1) {
+            withFrameNanos { ns ->
+                if (prev == 0L) prev = ns
+                val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.05f)
+                prev = ns
+                simFloatFrame += dt * fps
             }
         }
         val activeState = activeOnline?.match ?: match
-        val nextPair = if (mode != PoolMode.FREE || activeOnline != null) {
-            Pool3DRules.evaluateShot(activeState, res)
-        } else {
-            activeState to res.finalBalls
+        if (!isReplay) {
+            val nextPair = if (mode != PoolMode.FREE || activeOnline != null) {
+                Pool3DRules.evaluateShot(activeState, res)
+            } else {
+                activeState to res.finalBalls
+            }
+            if (activeOnline == null) {
+                match = nextPair.first
+            }
+            balls = nextPair.second
         }
-        if (activeOnline == null) {
-            match = nextPair.first
-        }
-        balls = nextPair.second
         shooting = false
+        isReplay = false
         cuePull = 0f
+        cueAlpha = 1f
     }
 
-    val renderBalls: List<BallRenderState> = remember(shooting, simResult, frameIdx, balls) {
+    val curFrameIdx = if (simResult != null && simResult!!.frames.isNotEmpty()) {
+        simFloatFrame.roundToInt().coerceIn(0, simResult!!.frames.size - 1)
+    } else 0
+
+    val renderBalls: List<BallRenderState> = remember(shooting, simResult, curFrameIdx, balls) {
         val res = simResult
         if (shooting && res != null && res.frames.isNotEmpty()) {
-            res.frames[frameIdx.coerceIn(0, res.frames.size - 1)]
+            res.frames[curFrameIdx]
                 .filter { it.status == Pool3D.BallStatus.ON_TABLE }
                 .map { BallRenderState(it.id, it.x, it.y, it.z, it.qx, it.qy, it.qz, it.qw) }
         } else {
@@ -249,9 +301,76 @@ fun Pool3DGameScreen(
     val activeMatch = activeOnline?.match ?: match
     val isSpectator = activeOnline != null && who !in activeOnline.match.players
     val myTurn = activeOnline == null || (!isSpectator && activeOnline.match.currentPlayer == who)
-    val ballInHandActive = !shooting && !isSpectator && myTurn && mode != PoolMode.FREE && activeMatch.ballInHand
+    val ballInHandActive = !shooting && !striking && !isSpectator && myTurn && mode != PoolMode.FREE && activeMatch.ballInHand
     val kitchenOnly = activeMatch.kitchenOnly
     val cueRender = renderBalls.firstOrNull { it.id == 0 }
+
+    // Continuous smooth camera director driven by CameraRig (60fps damping)
+    LaunchedEffect(Unit) {
+        var prev = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                if (prev == 0L) prev = ns
+                val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.05f)
+                prev = ns
+                val res = simResult
+                val desired = when {
+                    camMode == CameraRig.Mode.TOP -> OrbitCamera(
+                        yawRad = (-PI / 2.0).toFloat(),
+                        pitchRad = 1.49f,
+                        distance = 2.08f,
+                        target = Vec3(0f, 0f, 0.02f),
+                    )
+                    shooting && camMode == CameraRig.Mode.FOLLOW && res != null && res.frames.isNotEmpty() -> {
+                        val idx = simFloatFrame.roundToInt().coerceIn(0, res.frames.size - 1)
+                        val prevIdx = (idx - 1).coerceAtLeast(0)
+                        val curF = res.frames[idx]
+                        val prevF = res.frames[prevIdx]
+                        val prevMap = prevF.associateBy { it.id }
+                        val posList = ArrayList<Vec3>()
+                        val speedList = ArrayList<Float>()
+                        curF.filter { it.status == Pool3D.BallStatus.ON_TABLE }.forEach { b ->
+                            posList.add(Vec3(b.x, b.y, b.z))
+                            val pb = prevMap[b.id]
+                            val sp = if (pb != null) hypot(b.x - pb.x, b.y - pb.y) * 60f else 0f
+                            speedList.add(sp)
+                        }
+                        val prog = idx.toFloat() / (res.frames.size - 1).coerceAtLeast(1)
+                        CameraRig.computeActionShot(
+                            positions = posList,
+                            speeds = speedList,
+                            baseYawRad = shotBaseYaw + camYawOffset,
+                            isReplay = isReplay,
+                            replayProgress = prog,
+                            tableHalfW = Pool3D.HALF_W.toFloat(),
+                            tableHalfH = Pool3D.HALF_H.toFloat(),
+                        )
+                    }
+                    else -> {
+                        val cb = balls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }
+                        val baseYaw = if (cb != null && !isSpectator && !shooting) {
+                            (aimYaw + PI).toFloat() + camYawOffset
+                        } else {
+                            (-PI / 2.0).toFloat() + camYawOffset
+                        }
+                        OrbitCamera(
+                            yawRad = baseYaw,
+                            pitchRad = camPitch,
+                            distance = camDist,
+                            target = if (cb != null && !shooting) Vec3(cb.x.toFloat() * 0.32f, cb.y.toFloat() * 0.32f, 0.03f)
+                            else Vec3(0f, 0f, 0.03f),
+                        )
+                    }
+                }
+                val resp = when {
+                    camMode == CameraRig.Mode.TOP -> 7.0f
+                    shooting -> 3.8f
+                    else -> 8.5f
+                }
+                activeCam = rig.update(desired, dt, resp)
+            }
+        }
+    }
 
     val aimEnd = remember(cueRender, aimYaw, renderBalls) {
         if (cueRender == null) null else {
@@ -280,28 +399,6 @@ fun Pool3DGameScreen(
         }
     }
 
-    val camera = if (overheadCam) {
-        OrbitCamera(
-            yawRad = (-PI / 2.0).toFloat(),
-            pitchRad = 1.49f,
-            distance = 2.15f,
-            target = Vec3(0f, 0f, 0.02f),
-        )
-    } else {
-        val baseYaw = if (cueRender != null && !isSpectator && !shooting) {
-            (aimYaw + PI).toFloat() + camYawOffset
-        } else {
-            (-PI / 2.0).toFloat() + camYawOffset
-        }
-        OrbitCamera(
-            yawRad = baseYaw,
-            pitchRad = camPitch,
-            distance = camDist,
-            target = if (cueRender != null && !shooting) Vec3(cueRender.x * 0.35f, cueRender.y * 0.35f, 0.03f)
-            else Vec3(0f, 0f, 0.03f),
-        )
-    }
-
     val scene = Pool3DSceneState(
         halfW = Pool3D.HALF_W.toFloat(),
         halfH = Pool3D.HALF_H.toFloat(),
@@ -309,17 +406,20 @@ fun Pool3DGameScreen(
         railTopZ = Pool3D.RAIL_TOP_Z.toFloat(),
         pocketR = Pool3D.POCKET_R.toFloat(),
         balls = renderBalls,
-        camera = camera,
+        camera = activeCam,
         aimYaw = aimYaw.toFloat(),
         elevRad = Math.toRadians(elevDeg).toFloat(),
+        tipX = tipX.toFloat(),
+        tipY = tipY.toFloat(),
         powerFrac = powerFrac,
-        cuePullback = cuePull,
-        showCue = !shooting && !isSpectator && myTurn && cueRender != null,
+        cuePullback = if (striking) cueStrikeAnim else cuePull,
+        cueAlpha = if (striking) cueAlpha else 1f,
+        showCue = (!shooting && !isSpectator && myTurn && cueRender != null) || striking,
         ballInHand = ballInHandActive,
         kitchenOnly = kitchenOnly,
         aimEndX = aimEnd?.first ?: 0f,
         aimEndY = aimEnd?.second ?: 0f,
-        hasAimEnd = aimEnd != null && !shooting,
+        hasAimEnd = aimEnd != null && !shooting && !striking,
     )
 
     Box(Modifier.fillMaxSize().background(Black)) {
@@ -327,8 +427,8 @@ fun Pool3DGameScreen(
             scene = scene,
             modifier = Modifier.fillMaxSize(),
             onOrbit = { dYaw, dPitch ->
-                if (overheadCam) overheadCam = false
-                if (!shooting && cueRender != null && !isSpectator && abs(dYaw) > 0f) {
+                if (camMode == CameraRig.Mode.TOP) camMode = CameraRig.Mode.FOLLOW
+                if (!shooting && !striking && cueRender != null && !isSpectator && abs(dYaw) > 0f) {
                     aimYaw += dYaw.toDouble()
                 } else {
                     camYawOffset += dYaw
@@ -358,7 +458,15 @@ fun Pool3DGameScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Pill("BACK", Paper, Black, onTap = onBack)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Pill(if (overheadCam) "3D CAM" else "TOP", Paper, Black) { overheadCam = !overheadCam }
+                    val nextCam = when (camMode) {
+                        CameraRig.Mode.FOLLOW -> CameraRig.Mode.ORBIT
+                        CameraRig.Mode.ORBIT -> CameraRig.Mode.TOP
+                        CameraRig.Mode.TOP -> CameraRig.Mode.FOLLOW
+                    }
+                    Pill(camMode.label, if (camMode == CameraRig.Mode.FOLLOW) Orange else Paper, Black) {
+                        camMode = nextCam
+                        camYawOffset = 0f
+                    }
                     if (canOnline) {
                         Pill("ONLINE", if (activeOnline != null) Orange else Paper, Black) { showOnline = !showOnline }
                     }
@@ -375,7 +483,7 @@ fun Pool3DGameScreen(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (on) Orange else Black.copy(alpha = 0.68f))
+                            .background(if (on) Orange else Black.copy(alpha = 0.72f))
                             .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.25f), RoundedCornerShape(50))
                             .pointerInput(m) { detectTapGestures { startLocalReset(m) } }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -389,12 +497,10 @@ fun Pool3DGameScreen(
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (on) Paper else Black.copy(alpha = 0.68f))
+                                .background(if (on) Paper else Black.copy(alpha = 0.72f))
                                 .pointerInput(n) { detectTapGestures { cutCount = n; startLocalReset(PoolMode.CUT, playersCut = n) } }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            BasicText("${n}P", style = sans(800, 10.sp, if (on) Black else Paper))
-                        }
+                        ) { BasicText("${n}P", style = sans(800, 10.sp, if (on) Black else Paper)) }
                     }
                 }
                 if (activeOnline == null && mode == PoolMode.FREE) {
@@ -403,36 +509,35 @@ fun Pool3DGameScreen(
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (on) Paper else Black.copy(alpha = 0.68f))
+                                .background(if (on) Paper else Black.copy(alpha = 0.72f))
                                 .pointerInput(pr) { detectTapGestures { startLocalReset(PoolMode.FREE, pr) } }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            BasicText(pr.label, style = sans(800, 10.sp, if (on) Black else Paper))
-                        }
+                        ) { BasicText(pr.label, style = sans(800, 10.sp, if (on) Black else Paper)) }
                     }
                 }
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (ballInHandActive) Orange else Black.copy(alpha = 0.68f))
+                        .background(if (ballInHandActive || isReplay) Orange else Black.copy(alpha = 0.72f))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     BasicText(
                         when {
+                            isReplay -> "REPLAY · 0.65×"
                             activeMatch.winner != null -> "${activeMatch.winner} WON"
                             ballInHandActive && kitchenOnly -> "DRAG CUE · KITCHEN"
                             ballInHandActive -> "BALL IN HAND"
                             isSpectator -> "WATCHING · ${activeMatch.currentPlayer}"
                             else -> "${activeMatch.currentPlayer} · ${activeMatch.lastCall}"
                         },
-                        style = geo(700, 9.sp, if (ballInHandActive) Black else Paper, tracking = 0.6.sp),
+                        style = geo(700, 9.sp, if (ballInHandActive || isReplay) Black else Paper, tracking = 0.6.sp),
                     )
                 }
             }
         }
 
-        // Right-edge power lever
-        if (!shooting && !isSpectator && myTurn) {
+        // Right-edge vertical pull-down power lever
+        if (!shooting && !striking && !isSpectator && myTurn) {
             var leverH by remember { mutableFloatStateOf(1f) }
             Box(
                 Modifier
@@ -441,7 +546,7 @@ fun Pool3DGameScreen(
                     .width(44.dp)
                     .height(210.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Black.copy(alpha = 0.72f))
+                    .background(Black.copy(alpha = 0.74f))
                     .border(1.dp, Paper.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
                     .onSizeChanged { leverH = it.height.toFloat().coerceAtLeast(1f) }
                     .pointerInput(Unit) {
@@ -450,8 +555,9 @@ fun Pool3DGameScreen(
                                 if (cuePull > 0.08f) {
                                     powerFrac = cuePull.coerceIn(0.08f, 1f)
                                     fireShot(powerFrac)
+                                } else {
+                                    cuePull = 0f
                                 }
-                                cuePull = 0f
                             },
                             onDragCancel = { cuePull = 0f },
                         ) { _, dy ->
@@ -483,8 +589,8 @@ fun Pool3DGameScreen(
             Row(
                 Modifier
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Black.copy(alpha = 0.76f))
-                    .border(1.dp, Paper.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                    .background(Black.copy(alpha = 0.78f))
+                    .border(1.dp, Paper.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -501,15 +607,14 @@ fun Pool3DGameScreen(
                                     .background(if (on) Orange else Paper.copy(alpha = 0.14f))
                                     .pointerInput(deg) { detectTapGestures { elevDeg = deg } }
                                     .padding(horizontal = 8.dp, vertical = 5.dp),
-                            ) {
-                                BasicText("${deg.toInt()}°", style = geo(700, 10.sp, if (on) Black else Paper))
-                            }
+                            ) { BasicText("${deg.toInt()}°", style = geo(700, 10.sp, if (on) Black else Paper)) }
                         }
                     }
                 }
+                // Spin pad: live-updates 3D cue stick contact point on the cue ball!
                 Box(
                     Modifier
-                        .size(44.dp)
+                        .size(46.dp)
                         .clip(CircleShape)
                         .background(Paper)
                         .border(1.dp, Black.copy(alpha = 0.25f), CircleShape)
@@ -528,22 +633,26 @@ fun Pool3DGameScreen(
                     Canvas(Modifier.fillMaxSize()) {
                         val cx = size.width * 0.5f
                         val cy = size.height * 0.5f
-                        drawCircle(Orange, radius = 4.5.dp.toPx(), center = Offset(cx + tipX.toFloat() * cx * 0.8f, cy - tipY.toFloat() * cy * 0.8f))
+                        drawLine(Black.copy(alpha = 0.16f), Offset(cx, 6f), Offset(cx, size.height - 6f), 1f)
+                        drawLine(Black.copy(alpha = 0.16f), Offset(6f, cy), Offset(size.width - 6f, cy), 1f)
+                        drawCircle(Orange, radius = 5.dp.toPx(), center = Offset(cx + tipX.toFloat() * cx * 0.76f, cy - tipY.toFloat() * cy * 0.76f))
                     }
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (lastShot != null && !shooting) {
+                if (lastShot != null && !shooting && !striking) {
                     Pill("REPLAY", Paper, Black) {
                         val pre = lastShotPreBalls.ifEmpty { balls }
                         val sh = lastShot ?: return@Pill
                         simResult = Pool3D.simulate(pre, sh)
-                        frameIdx = 0
+                        simFloatFrame = 0f
+                        camYawOffset = 0f
+                        isReplay = true
                         shooting = true
                     }
                 }
-                if (!shooting && !isSpectator && myTurn) {
+                if (!shooting && !striking && !isSpectator && myTurn) {
                     Pill("SHOOT", Orange, Black) { fireShot(powerFrac) }
                 }
             }

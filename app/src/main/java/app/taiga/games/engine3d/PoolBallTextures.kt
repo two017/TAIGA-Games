@@ -11,9 +11,10 @@ import kotlin.math.sin
 
 /**
  * Generates crisp procedural textures on the fly (zero external PNG assets needed):
- * - Equirectangular 256×128 textures for all 16 billiard balls (cue, solids 1–7, 8-ball, stripes 9–15)
- * - Tournament worsted baize felt texture with subtle weave
- * - Warm walnut wood grain texture for rails
+ * - Equirectangular 256×128 textures for all 16 billiard balls (pro-cup measles cue, solids 1–7, 8-ball, stripes 9–15)
+ * - Tournament worsted baize felt texture with subtle directional nap & weave
+ * - Warm walnut wood grain texture for rails & legs
+ * - Dark herringbone wood plank floor texture for the pool hall room
  * - Soft radial contact shadow texture
  */
 object PoolBallTextures {
@@ -44,11 +45,10 @@ object PoolBallTextures {
 
         if (id == 0) {
             c.drawColor(ivory)
-            // Classic pro-cup red measles spots so spin is immediately visible in 3D
             p.color = Color.rgb(215, 42, 34)
             val spots = listOf(
                 Pair(64f, 64f), Pair(128f, 64f), Pair(192f, 64f), Pair(256f, 64f),
-                Pair(128f, 22f), Pair(128f, 106f),
+                Pair(128f, 20f), Pair(128f, 108f),
             )
             spots.forEach { (x, y) -> c.drawCircle(x, y, 7.5f, p) }
             return bmp
@@ -64,7 +64,6 @@ object PoolBallTextures {
             c.drawColor(col)
         }
 
-        // Two opposite white number discs at equator
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(16, 16, 18)
             textAlign = Paint.Align.CENTER
@@ -89,10 +88,11 @@ object PoolBallTextures {
         for (y in 0 until h) {
             for (x in 0 until w) {
                 val weave = (((x * 17 + y * 31) xor (x * 7)) and 15) - 7
-                val n = (weave * 0.45f).toInt()
-                val r = (16 + n).coerceIn(0, 255)
-                val g = (104 + n).coerceIn(0, 255)
-                val b = (68 + n).coerceIn(0, 255)
+                val nap = (sin(x * 0.09) * 2.5).toInt()
+                val n = (weave * 0.48f).toInt() + nap
+                val r = (14 + n).coerceIn(0, 255)
+                val g = (108 + n).coerceIn(0, 255)
+                val b = (72 + n).coerceIn(0, 255)
                 px[y * w + x] = Color.rgb(r, g, b)
             }
         }
@@ -107,22 +107,58 @@ object PoolBallTextures {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
-            Color.rgb(74, 42, 24),
+            Color.rgb(88, 50, 28),
             Color.rgb(52, 28, 16),
             Shader.TileMode.CLAMP,
         )
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         p.shader = null
-        p.color = Color.argb(38, 118, 72, 42)
+        p.color = Color.argb(46, 134, 84, 48)
         p.strokeWidth = 2f
-        for (i in 0..14) {
-            val y0 = i * 9f
+        for (i in 0..16) {
+            val y0 = i * 8f
             var prevX = 0f; var prevY = y0
             for (x in 8..w step 8) {
-                val yy = y0 + sin((x * 0.04 + i * 1.1)).toFloat() * 2.5f
+                val yy = y0 + sin((x * 0.04 + i * 1.1)).toFloat() * 2.6f
                 c.drawLine(prevX, prevY, x.toFloat(), yy, p)
                 prevX = x.toFloat(); prevY = yy
             }
+        }
+        return bmp
+    }
+
+    fun floorPlankTexture(): Bitmap {
+        val w = 256; val h = 256
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val plankH = 32f
+        val shades = intArrayOf(
+            Color.rgb(38, 30, 25),
+            Color.rgb(32, 25, 21),
+            Color.rgb(44, 34, 28),
+            Color.rgb(29, 23, 19),
+        )
+        var row = 0
+        var y = 0f
+        while (y < h) {
+            p.color = shades[row % shades.size]
+            c.drawRect(0f, y, w.toFloat(), y + plankH, p)
+            // Subtle grain lines
+            p.color = Color.argb(26, 120, 92, 68)
+            p.strokeWidth = 1.5f
+            for (k in 0..3) {
+                val gy = y + 5f + k * 7f
+                c.drawLine(0f, gy, w.toFloat(), gy + sin(row + k.toDouble()).toFloat() * 1.5f, p)
+            }
+            // Plank seam
+            p.color = Color.argb(120, 8, 6, 5)
+            p.strokeWidth = 2f
+            c.drawLine(0f, y, w.toFloat(), y, p)
+            val jointX = ((row * 97 + 40) % w).toFloat()
+            c.drawLine(jointX, y, jointX, y + plankH, p)
+            y += plankH
+            row++
         }
         return bmp
     }
@@ -137,7 +173,7 @@ object PoolBallTextures {
                 val dx = (x - half) / half
                 val dy = (y - half) / half
                 val d2 = dx * dx + dy * dy
-                val a = if (d2 >= 1f) 0 else ((1f - d2) * (1f - d2) * 145f).toInt().coerceIn(0, 255)
+                val a = if (d2 >= 1f) 0 else ((1f - d2) * (1f - d2) * 155f).toInt().coerceIn(0, 255)
                 px[y * s + x] = Color.argb(a, 0, 0, 0)
             }
         }

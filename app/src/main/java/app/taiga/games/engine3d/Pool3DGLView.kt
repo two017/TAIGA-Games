@@ -27,9 +27,10 @@ fun Pool3DGLView(
     val renderer = remember { Pool3DGLRenderer() }
     renderer.scene = scene
 
-    var viewRef = remember { arrayOfNulls<GLSurfaceView>(1) }
+    val viewRef = remember { arrayOfNulls<GLSurfaceView>(1) }
 
     DisposableEffect(Unit) {
+        viewRef[0]?.onResume()
         onDispose { viewRef[0]?.onPause() }
     }
 

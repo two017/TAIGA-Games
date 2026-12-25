@@ -10,9 +10,8 @@ import java.nio.FloatBuffer
 import java.nio.ShortBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class BallRenderState(
     val id: Int,
@@ -37,8 +36,11 @@ data class Pool3DSceneState(
     val camera: OrbitCamera,
     val aimYaw: Float,
     val elevRad: Float,
+    val tipX: Float = 0f,
+    val tipY: Float = 0f,
     val powerFrac: Float,
     val cuePullback: Float,
+    val cueAlpha: Float = 1f,
     val showCue: Boolean,
     val ballInHand: Boolean,
     val kitchenOnly: Boolean,
@@ -97,10 +99,11 @@ private class GpuMesh(data: MeshData) {
 }
 
 /**
- * Real OpenGL ES 3.0 renderer for TAIGA Games Pool 3D.
- * Uses Blinn-Phong + Fresnel rim lighting, dual overhead pool-hall lamps,
- * procedural ball/felt/walnut textures, quaternion rolling, contact shadows,
- * and a dynamic tapered 3D cue stick.
+ * OpenGL ES 3.0 renderer for TAIGA Games Pool 3D.
+ * Renders a complete pool-hall environment (wood plank floor, tapered legs with brass feet,
+ * walnut apron & rail caps, emerald K66 cushion noses, brass pocket castings, chalk cube,
+ * dual hanging lamps, atmospheric fog), Blinn-Phong + Fresnel billiard balls with quaternion
+ * rolling, jump-aware contact shadows, and a responsive draw/follow/English-animated 3D cue stick.
  */
 class Pool3DGLRenderer : GLSurfaceView.Renderer {
     @Volatile
@@ -120,28 +123,41 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private var uShininess = 0
     private var uFresnel = 0
     private var uAlpha = 0
+    private var uFogColor = 0
+    private var uFogStart = 0
+    private var uFogEnd = 0
 
     private var suMvp = 0
     private var suTex = 0
     private var suAlpha = 0
 
     private lateinit var sphereMesh: GpuMesh
+    private lateinit var floorMesh: GpuMesh
     private lateinit var feltMesh: GpuMesh
     private lateinit var railLongMesh: GpuMesh
     private lateinit var railShortMesh: GpuMesh
+    private lateinit var cushionLongMesh: GpuMesh
+    private lateinit var cushionShortMesh: GpuMesh
     private lateinit var apronMesh: GpuMesh
+    private lateinit var legMesh: GpuMesh
+    private lateinit var footMesh: GpuMesh
     private lateinit var pocketMesh: GpuMesh
+    private lateinit var pocketRimMesh: GpuMesh
+    private lateinit var chalkMesh: GpuMesh
     private lateinit var diamondMesh: GpuMesh
     private lateinit var shadowMesh: GpuMesh
     private lateinit var cueShaftMesh: GpuMesh
     private lateinit var cueButtMesh: GpuMesh
+    private lateinit var cueFerruleMesh: GpuMesh
     private lateinit var cueTipMesh: GpuMesh
     private lateinit var ringMesh: GpuMesh
     private lateinit var aimSegMesh: GpuMesh
+    private lateinit var lampShadeMesh: GpuMesh
 
     private val ballTex = IntArray(16)
     private var feltTex = 0
     private var walnutTex = 0
+    private var floorTex = 0
     private var shadowTex = 0
 
     private var viewW = 1
@@ -151,7 +167,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private var builtHalfH = 0f
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES30.glClearColor(0.055f, 0.055f, 0.058f, 1f)
+        GLES30.glClearColor(0.06f, 0.052f, 0.048f, 1f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glCullFace(GLES30.GL_BACK)
@@ -171,22 +187,31 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         uShininess = GLES30.glGetUniformLocation(program, "uShininess")
         uFresnel = GLES30.glGetUniformLocation(program, "uFresnel")
         uAlpha = GLES30.glGetUniformLocation(program, "uAlpha")
+        uFogColor = GLES30.glGetUniformLocation(program, "uFogColor")
+        uFogStart = GLES30.glGetUniformLocation(program, "uFogStart")
+        uFogEnd = GLES30.glGetUniformLocation(program, "uFogEnd")
 
         shadowProgram = buildProgram(SHADOW_VERT, SHADOW_FRAG)
         suMvp = GLES30.glGetUniformLocation(shadowProgram, "uMvp")
         suTex = GLES30.glGetUniformLocation(shadowProgram, "uTex")
         suAlpha = GLES30.glGetUniformLocation(shadowProgram, "uAlpha")
 
-        sphereMesh = GpuMesh(Mesh3D.sphere(20, 32))
+        sphereMesh = GpuMesh(Mesh3D.sphere(22, 34))
+        floorMesh = GpuMesh(Mesh3D.quadXY(4.8f, 4.8f, 6.0f, 6.0f))
         shadowMesh = GpuMesh(Mesh3D.quadXY(1f, 1f))
-        diamondMesh = GpuMesh(Mesh3D.discXY(0.008f, 4))
-        ringMesh = GpuMesh(Mesh3D.discXY(1f, 28))
-        aimSegMesh = GpuMesh(Mesh3D.box(1f, 0.0045f, 0.002f))
+        diamondMesh = GpuMesh(Mesh3D.discXY(0.0085f, 4))
+        ringMesh = GpuMesh(Mesh3D.discXY(1f, 30))
+        aimSegMesh = GpuMesh(Mesh3D.box(1f, 0.0042f, 0.0018f))
+        legMesh = GpuMesh(Mesh3D.box(0.11f, 0.11f, 0.62f))
+        footMesh = GpuMesh(Mesh3D.discXY(0.075f, 16))
+        chalkMesh = GpuMesh(Mesh3D.box(0.024f, 0.024f, 0.022f))
+        lampShadeMesh = GpuMesh(Mesh3D.box(0.42f, 0.24f, 0.05f))
 
-        // Tapered cue stick split into blue chalk tip, maple shaft, dark butt wrap
-        cueTipMesh = GpuMesh(Mesh3D.taperedStick(0.006f, 0.0065f, 0.014f, 12))
-        cueShaftMesh = GpuMesh(Mesh3D.taperedStick(0.0065f, 0.011f, 0.62f, 14))
-        cueButtMesh = GpuMesh(Mesh3D.taperedStick(0.011f, 0.016f, 0.64f, 14))
+        // Responsive 4-part cue stick: chalk tip, ivory ferrule, maple shaft, dark walnut butt
+        cueTipMesh = GpuMesh(Mesh3D.taperedStick(0.0058f, 0.0063f, 0.011f, 14))
+        cueFerruleMesh = GpuMesh(Mesh3D.taperedStick(0.0063f, 0.0068f, 0.022f, 14))
+        cueShaftMesh = GpuMesh(Mesh3D.taperedStick(0.0068f, 0.0115f, 0.60f, 16))
+        cueButtMesh = GpuMesh(Mesh3D.taperedStick(0.0115f, 0.0165f, 0.66f, 16))
 
         for (id in 0..15) {
             val bmp = PoolBallTextures.ballTexture(id)
@@ -195,6 +220,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         }
         PoolBallTextures.feltTexture().let { feltTex = uploadTexture(it, repeat = true); it.recycle() }
         PoolBallTextures.walnutTexture().let { walnutTex = uploadTexture(it, repeat = true); it.recycle() }
+        PoolBallTextures.floorPlankTexture().let { floorTex = uploadTexture(it, repeat = true); it.recycle() }
         PoolBallTextures.shadowTexture().let { shadowTex = uploadTexture(it, repeat = false); it.recycle() }
 
         buildTableGeometry(0.88f, 0.44f, 0.062f, 0.068f)
@@ -203,12 +229,16 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private fun buildTableGeometry(hw: Float, hh: Float, railTopZ: Float, pocketR: Float) {
         builtHalfW = hw; builtHalfH = hh
         val railW = 0.095f
-        val railH = railTopZ + 0.02f
+        val cushW = 0.024f
+        val railH = railTopZ + 0.022f
         feltMesh = GpuMesh(Mesh3D.quadXY(hw, hh, 3.2f, 1.6f))
         railLongMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 2f, railW, railH))
         railShortMesh = GpuMesh(Mesh3D.box(railW, hh * 2f, railH))
-        apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 2.1f, hh * 2f + railW * 2.1f, 0.14f))
-        pocketMesh = GpuMesh(Mesh3D.discXY(pocketR * 0.96f, 22))
+        cushionLongMesh = GpuMesh(Mesh3D.box(hw * 1.96f, cushW, railTopZ * 0.72f))
+        cushionShortMesh = GpuMesh(Mesh3D.box(cushW, hh * 1.90f, railTopZ * 0.72f))
+        apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 2.15f, hh * 2f + railW * 2.15f, 0.16f))
+        pocketMesh = GpuMesh(Mesh3D.discXY(pocketR * 0.94f, 24))
+        pocketRimMesh = GpuMesh(Mesh3D.discXY(pocketR * 1.18f, 24))
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -230,9 +260,12 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val mvp = FloatArray(16)
 
         GLES30.glUseProgram(program)
-        GLES30.glUniform3f(uLight1, -s.halfW * 0.42f, 0f, 1.35f)
-        GLES30.glUniform3f(uLight2, s.halfW * 0.42f, 0f, 1.35f)
+        GLES30.glUniform3f(uLight1, -s.halfW * 0.44f, 0f, 1.28f)
+        GLES30.glUniform3f(uLight2, s.halfW * 0.44f, 0f, 1.28f)
         GLES30.glUniform3f(uEyePos, eye.x, eye.y, eye.z)
+        GLES30.glUniform3f(uFogColor, 0.055f, 0.048f, 0.044f)
+        GLES30.glUniform1f(uFogStart, 2.8f)
+        GLES30.glUniform1f(uFogEnd, 6.8f)
 
         fun drawMesh(
             mesh: GpuMesh,
@@ -260,36 +293,65 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             mesh.draw(0, 1, 2)
         }
 
-        // 1. Table apron & felt bed
-        drawMesh(apronMesh, Mat4.translate(0f, 0f, -0.072f), 0, 0.14f, 0.09f, 0.06f, 0.12f, 16f, 0f)
-        drawMesh(feltMesh, Mat4.identity(), feltTex, 1f, 1f, 1f, 0.05f, 8f, 0.04f)
-
-        // 2. Head string & kitchen zone highlight when ball-in-hand
-        val headX = -s.halfW * 0.5f
-        if (s.ballInHand && s.kitchenOnly) {
-            drawMesh(aimSegMesh, Mat4.multiply(Mat4.translate(headX, 0f, 0.002f), Mat4.multiply(Mat4.rotateZ((Math.PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 1.8f, 1f))), 0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0.85f)
-        } else {
-            drawMesh(aimSegMesh, Mat4.multiply(Mat4.translate(headX, 0f, 0.0015f), Mat4.multiply(Mat4.rotateZ((Math.PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 0.7f, 1f))), 0, 0.96f, 0.95f, 0.91f, 0f, 4f, 0f, 0.22f)
+        // 1. Pool-hall wood plank floor & table legs with brass feet
+        val floorZ = -0.76f
+        drawMesh(floorMesh, Mat4.translate(0f, 0f, floorZ), floorTex, 1f, 1f, 1f, 0.14f, 18f, 0.03f)
+        val legX = s.halfW * 0.78f
+        val legY = s.halfH * 0.72f
+        listOf(-legX to -legY, legX to -legY, -legX to legY, legX to legY).forEach { (lx, ly) ->
+            drawMesh(legMesh, Mat4.translate(lx, ly, -0.45f), walnutTex, 1f, 1f, 1f, 0.18f, 22f, 0.05f)
+            drawMesh(footMesh, Mat4.translate(lx, ly, floorZ + 0.002f), 0, 0.76f, 0.58f, 0.24f, 0.72f, 48f, 0.25f)
         }
 
-        // 3. Walnut rails
-        val railW = 0.095f
-        val railZ = s.railTopZ * 0.5f - 0.01f
-        drawMesh(railLongMesh, Mat4.translate(0f, s.halfH + railW * 0.5f, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.12f)
-        drawMesh(railLongMesh, Mat4.translate(0f, -s.halfH - railW * 0.5f, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.12f)
-        drawMesh(railShortMesh, Mat4.translate(-s.halfW - railW * 0.5f, 0f, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.12f)
-        drawMesh(railShortMesh, Mat4.translate(s.halfW + railW * 0.5f, 0f, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.12f)
+        // 2. Table apron & worsted baize felt
+        drawMesh(apronMesh, Mat4.translate(0f, 0f, -0.082f), walnutTex, 1f, 1f, 1f, 0.16f, 20f, 0.05f)
+        drawMesh(feltMesh, Mat4.identity(), feltTex, 1f, 1f, 1f, 0.06f, 10f, 0.04f)
 
-        // 4. Inlaid pearl diamond sights on top of rails
-        val dTopZ = s.railTopZ + 0.001f
+        // 3. Head string & kitchen zone highlight when ball-in-hand
+        val headX = -s.halfW * 0.5f
+        if (s.ballInHand && s.kitchenOnly) {
+            drawMesh(
+                aimSegMesh,
+                Mat4.multiply(Mat4.translate(headX, 0f, 0.002f), Mat4.multiply(Mat4.rotateZ((Math.PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 1.8f, 1f))),
+                0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0.85f,
+            )
+        } else {
+            drawMesh(
+                aimSegMesh,
+                Mat4.multiply(Mat4.translate(headX, 0f, 0.0015f), Mat4.multiply(Mat4.rotateZ((Math.PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 0.7f, 1f))),
+                0, 0.96f, 0.95f, 0.91f, 0f, 4f, 0f, 0.24f,
+            )
+        }
+
+        // 4. Walnut rails + emerald K66 rubber cushion noses
+        val railW = 0.095f
+        val railZ = s.railTopZ * 0.5f - 0.011f
+        drawMesh(railLongMesh, Mat4.translate(0f, s.halfH + railW * 0.5f, railZ), walnutTex, 1f, 1f, 1f, 0.34f, 44f, 0.16f)
+        drawMesh(railLongMesh, Mat4.translate(0f, -s.halfH - railW * 0.5f, railZ), walnutTex, 1f, 1f, 1f, 0.34f, 44f, 0.16f)
+        drawMesh(railShortMesh, Mat4.translate(-s.halfW - railW * 0.5f, 0f, railZ), walnutTex, 1f, 1f, 1f, 0.34f, 44f, 0.16f)
+        drawMesh(railShortMesh, Mat4.translate(s.halfW + railW * 0.5f, 0f, railZ), walnutTex, 1f, 1f, 1f, 0.34f, 44f, 0.16f)
+
+        val cushZ = s.railTopZ * 0.36f
+        drawMesh(cushionLongMesh, Mat4.translate(0f, s.halfH + 0.010f, cushZ), 0, 0.04f, 0.38f, 0.25f, 0.12f, 16f, 0.05f)
+        drawMesh(cushionLongMesh, Mat4.translate(0f, -s.halfH - 0.010f, cushZ), 0, 0.04f, 0.38f, 0.25f, 0.12f, 16f, 0.05f)
+        drawMesh(cushionShortMesh, Mat4.translate(-s.halfW - 0.010f, 0f, cushZ), 0, 0.04f, 0.38f, 0.25f, 0.12f, 16f, 0.05f)
+        drawMesh(cushionShortMesh, Mat4.translate(s.halfW + 0.010f, 0f, cushZ), 0, 0.04f, 0.38f, 0.25f, 0.12f, 16f, 0.05f)
+
+        // 5. Inlaid pearl diamond sights + Master blue chalk cube on foot rail
+        val dTopZ = s.railTopZ + 0.0012f
         for (i in 1..7) {
             if (i == 4) continue
             val dx = -s.halfW + s.halfW * 2f * (i / 8f)
-            drawMesh(diamondMesh, Mat4.translate(dx, s.halfH + railW * 0.5f, dTopZ), 0, 0.96f, 0.92f, 0.80f, 0.5f, 40f, 0.2f)
-            drawMesh(diamondMesh, Mat4.translate(dx, -s.halfH - railW * 0.5f, dTopZ), 0, 0.96f, 0.92f, 0.80f, 0.5f, 40f, 0.2f)
+            drawMesh(diamondMesh, Mat4.translate(dx, s.halfH + railW * 0.5f, dTopZ), 0, 0.96f, 0.92f, 0.80f, 0.56f, 44f, 0.22f)
+            drawMesh(diamondMesh, Mat4.translate(dx, -s.halfH - railW * 0.5f, dTopZ), 0, 0.96f, 0.92f, 0.80f, 0.56f, 44f, 0.22f)
         }
+        drawMesh(
+            chalkMesh,
+            Mat4.multiply(Mat4.translate(s.halfW + railW * 0.48f, s.halfH * 0.38f, s.railTopZ + 0.011f), Mat4.rotateZ(0.32f)),
+            0, 0.16f, 0.48f, 0.86f, 0.08f, 8f, 0f,
+        )
 
-        // 5. Six recessed pocket wells
+        // 6. Six recessed pocket wells with brushed brass rims
         val pockets = listOf(
             -s.halfW to -s.halfH,
             0f to -s.halfH - 0.01f,
@@ -299,10 +361,15 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             s.halfW to s.halfH,
         )
         pockets.forEach { (px, py) ->
-            drawMesh(pocketMesh, Mat4.translate(px, py, 0.001f), 0, 0.025f, 0.025f, 0.028f, 0.04f, 8f, 0f)
+            drawMesh(pocketRimMesh, Mat4.translate(px, py, 0.0008f), 0, 0.72f, 0.56f, 0.26f, 0.68f, 52f, 0.28f)
+            drawMesh(pocketMesh, Mat4.translate(px, py, 0.0014f), 0, 0.02f, 0.02f, 0.024f, 0.03f, 8f, 0f)
         }
 
-        // 6. Grounded contact shadows (depth write off so shadows blend smoothly onto felt)
+        // 7. Subtle overhead green-shaded lamp fixtures above table (pool-hall atmosphere)
+        drawMesh(lampShadeMesh, Mat4.translate(-s.halfW * 0.44f, 0f, 1.34f), 0, 0.06f, 0.24f, 0.16f, 0.35f, 36f, 0.12f)
+        drawMesh(lampShadeMesh, Mat4.translate(s.halfW * 0.44f, 0f, 1.34f), 0, 0.06f, 0.24f, 0.16f, 0.35f, 36f, 0.12f)
+
+        // 8. Grounded contact shadows (jump-aware height scaling)
         GLES30.glDepthMask(false)
         GLES30.glUseProgram(shadowProgram)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -310,8 +377,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform1i(suTex, 0)
         s.balls.forEach { b ->
             val hAbove = max(0f, b.z - s.ballR)
-            val rad = s.ballR * (1.28f + hAbove * 2.2f) * b.scale
-            val alpha = (0.72f * b.alpha / (1f + hAbove * 6f)).coerceIn(0f, 0.8f)
+            val rad = s.ballR * (1.30f + hAbove * 2.4f) * b.scale
+            val alpha = (0.76f * b.alpha / (1f + hAbove * 6f)).coerceIn(0f, 0.82f)
             val sm = Mat4.multiply(Mat4.translate(b.x, b.y, 0.0016f), Mat4.scale(rad, rad, 1f))
             Mat4.multiply(vp, sm, mvp)
             GLES30.glUniformMatrix4fv(suMvp, 1, false, mvp, 0)
@@ -320,7 +387,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         }
         GLES30.glDepthMask(true)
 
-        // 7. 3D UV-mapped billiard balls rotated by simulation quaternion
+        // 9. 3D UV-mapped billiard balls rotated by exact simulation quaternion
         GLES30.glUseProgram(program)
         s.balls.forEach { b ->
             val rot = Mat4.fromQuat(b.qx, b.qy, b.qz, b.qw)
@@ -328,20 +395,24 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             val tr = Mat4.translate(b.x, b.y, b.z)
             val model = Mat4.multiply(tr, Mat4.multiply(rot, sc))
             val texId = ballTex.getOrElse(b.id) { ballTex[0] }
-            drawMesh(sphereMesh, model, texId, 1f, 1f, 1f, 0.88f, 96f, 0.36f, b.alpha)
+            drawMesh(sphereMesh, model, texId, 1f, 1f, 1f, 0.92f, 108f, 0.38f, b.alpha)
         }
 
-        // 8. Aim line, ball-in-hand halo & 3D tapered cue stick
+        // 10. Aim line, ball-in-hand halo & responsive 3D cue stick (shifted by draw/follow/English!)
         val cue = s.balls.firstOrNull { it.id == 0 }
         if (cue != null && s.showCue) {
             if (s.ballInHand) {
-                val r = s.ballR * 1.55f
-                drawMesh(ringMesh, Mat4.multiply(Mat4.translate(cue.x, cue.y, 0.0024f), Mat4.scale(r, r, 1f)), 0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0.35f)
+                val r = s.ballR * 1.58f
+                drawMesh(
+                    ringMesh,
+                    Mat4.multiply(Mat4.translate(cue.x, cue.y, 0.0024f), Mat4.scale(r, r, 1f)),
+                    0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0.38f,
+                )
             }
             if (s.hasAimEnd) {
                 val dx = s.aimEndX - cue.x
                 val dy = s.aimEndY - cue.y
-                val len = kotlin.math.sqrt(dx * dx + dy * dy)
+                val len = sqrt(dx * dx + dy * dy)
                 if (len > s.ballR * 1.5f) {
                     val mx = (cue.x + s.aimEndX) * 0.5f
                     val my = (cue.y + s.aimEndY) * 0.5f
@@ -349,24 +420,35 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                         Mat4.translate(mx, my, 0.0028f),
                         Mat4.multiply(Mat4.rotateZ(s.aimYaw), Mat4.scale(len, 1f, 1f)),
                     )
-                    drawMesh(aimSegMesh, mAim, 0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0.55f)
+                    drawMesh(aimSegMesh, mAim, 0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0.58f)
                     val gR = s.ballR * 0.92f
-                    drawMesh(ringMesh, Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)), 0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0.25f)
+                    drawMesh(
+                        ringMesh,
+                        Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)),
+                        0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0.28f,
+                    )
                 }
             }
 
-            // Cue stick behind cue ball, elevated by pitch and pulled back by power
-            val pull = s.ballR * 1.35f + s.cuePullback * 0.28f
+            // Offset cue tip contact laterally (English: tipX) and vertically (follow/draw: tipY)
+            val pull = s.ballR * 1.25f + s.cuePullback * 0.34f
+            val tipOffY = s.tipX * s.ballR * 0.72f
+            val tipOffZ = s.tipY * s.ballR * 0.72f
             val base = Mat4.multiply(
                 Mat4.translate(cue.x, cue.y, cue.z),
                 Mat4.multiply(
                     Mat4.rotateZ(s.aimYaw),
-                    Mat4.multiply(Mat4.rotateY(-s.elevRad), Mat4.translate(-pull, 0f, 0f)),
+                    Mat4.multiply(
+                        Mat4.translate(0f, tipOffY, tipOffZ),
+                        Mat4.multiply(Mat4.rotateY(-s.elevRad), Mat4.translate(-pull, 0f, 0f)),
+                    ),
                 ),
             )
-            drawMesh(cueTipMesh, base, 0, 0.16f, 0.50f, 0.88f, 0.12f, 12f, 0f)
-            drawMesh(cueShaftMesh, Mat4.multiply(base, Mat4.translate(-0.014f, 0f, 0f)), 0, 0.90f, 0.78f, 0.58f, 0.42f, 38f, 0.08f)
-            drawMesh(cueButtMesh, Mat4.multiply(base, Mat4.translate(-0.634f, 0f, 0f)), 0, 0.15f, 0.13f, 0.12f, 0.55f, 52f, 0.16f)
+            val ca = s.cueAlpha.coerceIn(0f, 1f)
+            drawMesh(cueTipMesh, base, 0, 0.14f, 0.52f, 0.90f, 0.14f, 12f, 0f, ca)
+            drawMesh(cueFerruleMesh, Mat4.multiply(base, Mat4.translate(-0.011f, 0f, 0f)), 0, 0.96f, 0.95f, 0.92f, 0.45f, 40f, 0.12f, ca)
+            drawMesh(cueShaftMesh, Mat4.multiply(base, Mat4.translate(-0.033f, 0f, 0f)), 0, 0.92f, 0.80f, 0.60f, 0.48f, 44f, 0.10f, ca)
+            drawMesh(cueButtMesh, Mat4.multiply(base, Mat4.translate(-0.633f, 0f, 0f)), 0, 0.16f, 0.12f, 0.11f, 0.58f, 56f, 0.18f, ca)
         }
     }
 
@@ -437,26 +519,32 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             uniform float uShininess;
             uniform float uFresnel;
             uniform float uAlpha;
+            uniform vec3 uFogColor;
+            uniform float uFogStart;
+            uniform float uFogEnd;
             out vec4 fragColor;
             vec3 lamp(vec3 lp, vec3 n, vec3 v, vec3 albedo) {
                 vec3 lvec = lp - vWorldPos;
                 float dist = length(lvec);
                 vec3 l = lvec / max(dist, 0.001);
-                float atten = 1.0 / (1.0 + 0.14 * dist * dist);
+                float atten = 1.0 / (1.0 + 0.13 * dist * dist);
                 float diff = max(dot(n, l), 0.0);
                 vec3 h = normalize(l + v);
                 float spec = pow(max(dot(n, h), 0.0), uShininess) * uSpecular;
-                return (albedo * diff * 0.72 + vec3(1.0, 0.98, 0.93) * spec) * atten;
+                return (albedo * diff * 0.78 + vec3(1.0, 0.96, 0.88) * spec) * atten;
             }
             void main() {
                 vec3 albedo = uUseTex == 1 ? texture(uTex, vUv).rgb : uBaseColor;
                 vec3 n = normalize(vWorldNorm);
                 vec3 v = normalize(uEyePos - vWorldPos);
-                vec3 col = albedo * 0.30;
+                vec3 col = albedo * 0.28;
                 col += lamp(uLight1, n, v, albedo);
                 col += lamp(uLight2, n, v, albedo);
                 float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * uFresnel;
-                col += vec3(0.95, 0.96, 1.0) * rim;
+                col += vec3(0.95, 0.97, 1.0) * rim;
+                float eyeDist = length(uEyePos - vWorldPos);
+                float fog = clamp((eyeDist - uFogStart) / max(uFogEnd - uFogStart, 0.001), 0.0, 1.0);
+                col = mix(col, uFogColor, fog * 0.78);
                 fragColor = vec4(col, uAlpha);
             }
         """
