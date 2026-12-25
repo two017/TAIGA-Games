@@ -62,8 +62,9 @@ fun LudoGameScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
         val value = Random.nextInt(1, 7)
         val cmd = LudoCommand.Roll(
             commandId = "r_${cmdSeq++}",
-            actorId = state.currentPlayerId,
-            die = value,
+            playerId = state.currentPlayerId,
+            value = value,
+            expectedRevision = state.revision,
         )
         when (val res = LudoEngine.apply(state, cmd, rules)) {
             is LudoTransition.Accepted -> {
@@ -71,7 +72,7 @@ fun LudoGameScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                 lastEvent = if (res.events.any { it is LudoEvent.NoLegalMove }) {
                     "Rolled $value — no legal move. Turn passed."
                 } else {
-                    "${cmd.actorId} rolled $value."
+                    "${cmd.playerId} rolled $value."
                 }
                 haptic.performHapticFeedback(Hx.tick)
             }
@@ -83,16 +84,17 @@ fun LudoGameScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
         if (state.phase != LudoPhase.AWAIT_MOVE || tokenId !in legal) return
         val cmd = LudoCommand.MoveToken(
             commandId = "m_${cmdSeq++}",
-            actorId = state.currentPlayerId,
+            playerId = state.currentPlayerId,
             tokenId = tokenId,
+            expectedRevision = state.revision,
         )
         when (val res = LudoEngine.apply(state, cmd, rules)) {
             is LudoTransition.Accepted -> {
                 state = res.state
                 lastEvent = when {
-                    res.events.any { it is LudoEvent.TokenCaptured } -> "${cmd.actorId} captured a token."
-                    res.events.any { it is LudoEvent.TokenFinished } -> "${cmd.actorId} brought a token home."
-                    else -> "${cmd.actorId} moved $tokenId."
+                    res.events.any { it is LudoEvent.TokenCaptured } -> "${cmd.playerId} captured a token."
+                    res.events.any { it is LudoEvent.TokenFinished } -> "${cmd.playerId} brought a token home."
+                    else -> "${cmd.playerId} moved $tokenId."
                 }
                 haptic.performHapticFeedback(Hx.open)
             }
@@ -132,7 +134,8 @@ fun LudoGameScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                     drawLine(Paper.copy(alpha = 0.08f), Offset(0f, i * cell), Offset(size.width, i * cell), strokeWidth = 1f)
                 }
                 // Draw player yards & home lanes
-                rules.playerIds.forEach { pid ->
+                state.players.forEach { pl ->
+                    val pid = pl.id
                     val col = LUDO_COLORS[pid] ?: Orange
                     BoardLayout.yardCells(pid, rules).forEach { c ->
                         drawRect(col.copy(alpha = 0.22f), Offset(c.col * cell, c.row * cell), Size(cell, cell))
