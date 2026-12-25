@@ -161,9 +161,12 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private lateinit var pocketWellMesh: GpuMesh
     private lateinit var cornerCastMesh: GpuMesh
     private lateinit var sideCastMesh: GpuMesh
+    private lateinit var cornerLeatherMesh: GpuMesh
+    private lateinit var sideLeatherMesh: GpuMesh
     private lateinit var chalkMesh: GpuMesh
     private lateinit var diamondMesh: GpuMesh
     private lateinit var shadowMesh: GpuMesh
+    private lateinit var cueShadowMesh: GpuMesh
     private lateinit var cueShaftMesh: GpuMesh
     private lateinit var cueButtMesh: GpuMesh
     private lateinit var cueFerruleMesh: GpuMesh
@@ -221,9 +224,10 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         wallLongMesh = GpuMesh(Mesh3D.box(8.8f, 0.12f, 2.4f))
         wallShortMesh = GpuMesh(Mesh3D.box(0.12f, 7.2f, 2.4f))
         shadowMesh = GpuMesh(Mesh3D.quadXY(1f, 1f))
-        diamondMesh = GpuMesh(Mesh3D.discXY(0.0082f, 4))
+        cueShadowMesh = GpuMesh(Mesh3D.quadXY(0.58f, 0.015f))
+        diamondMesh = GpuMesh(Mesh3D.discXY(0.0068f, 4))
         ringMesh = GpuMesh(Mesh3D.discXY(1f, 32))
-        aimSegMesh = GpuMesh(Mesh3D.box(1f, 0.0040f, 0.0018f))
+        aimSegMesh = GpuMesh(Mesh3D.box(1f, 0.0038f, 0.0018f))
         legMesh = GpuMesh(Mesh3D.taperedVerticalZ(0.072f, 0.044f, 0.62f, 22))
         footMesh = GpuMesh(Mesh3D.taperedVerticalZ(0.056f, 0.074f, 0.036f, 22))
         chalkMesh = GpuMesh(Mesh3D.box(0.023f, 0.023f, 0.021f))
@@ -253,9 +257,9 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val railW = 0.092f
         val cushW = 0.022f
         val railH = railTopZ + 0.022f
-        val trimW = 0.016f
-        val cornerGap = pocketR * 1.15f
-        val sideGap = pocketR * 0.92f
+        val trimW = 0.012f
+        val cornerGap = pocketR * 1.12f
+        val sideGap = pocketR * 0.88f
 
         val halfLongLen = (hw - cornerGap - sideGap).coerceAtLeast(0.15f)
         val shortLen = (hh * 2f - cornerGap * 2f).coerceAtLeast(0.2f)
@@ -263,32 +267,52 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         feltMesh = GpuMesh(Mesh3D.quadXY(hw + 0.022f, hh + 0.022f, 3.2f, 1.6f))
         railHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, railW, railH))
         railShortMesh = GpuMesh(Mesh3D.box(railW, shortLen, railH))
-        trimHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, trimW, railH + 0.004f))
-        trimShortMesh = GpuMesh(Mesh3D.box(trimW, shortLen, railH + 0.004f))
+        trimHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, trimW, railH + 0.002f))
+        trimShortMesh = GpuMesh(Mesh3D.box(trimW, shortLen, railH + 0.002f))
         cushionHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen - 0.006f, cushW, railTopZ * 0.72f))
         cushionShortMesh = GpuMesh(Mesh3D.box(cushW, shortLen - 0.006f, railTopZ * 0.72f))
-        apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 2.04f, hh * 2f + railW * 2.04f, 0.17f))
-        pocketWellMesh = GpuMesh(Mesh3D.discXY(pocketR * 0.88f, 24))
+        apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 2.02f, hh * 2f + railW * 2.02f, 0.17f))
+        pocketWellMesh = GpuMesh(Mesh3D.discXY(pocketR * 0.82f, 24))
 
-        // Curved chrome-brass castings embedded cleanly inside the rail cutouts
+        // Flush low-profile antique-brass pocket castings (stay cleanly inside the rail footprint)
         cornerCastMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = pocketR * 0.84f,
-                outerR = pocketR * 1.48f,
-                height = railH + 0.006f,
-                startRad = (-PI * 0.18).toFloat(),
-                sweepRad = (PI * 1.36).toFloat(),
-                segs = 20,
+                innerR = pocketR * 0.88f,
+                outerR = pocketR * 1.24f,
+                height = railH + 0.003f,
+                startRad = (-PI * 0.12).toFloat(),
+                sweepRad = (PI * 1.24).toFloat(),
+                segs = 22,
+            ),
+        )
+        cornerLeatherMesh = GpuMesh(
+            Mesh3D.pocketCasting(
+                innerR = pocketR * 0.76f,
+                outerR = pocketR * 0.90f,
+                height = railH + 0.001f,
+                startRad = (-PI * 0.14).toFloat(),
+                sweepRad = (PI * 1.28).toFloat(),
+                segs = 22,
             ),
         )
         sideCastMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = pocketR * 0.82f,
-                outerR = pocketR * 1.32f,
-                height = railH + 0.006f,
+                innerR = pocketR * 0.84f,
+                outerR = pocketR * 1.12f,
+                height = railH + 0.003f,
                 startRad = 0f,
                 sweepRad = PI.toFloat(),
-                segs = 18,
+                segs = 20,
+            ),
+        )
+        sideLeatherMesh = GpuMesh(
+            Mesh3D.pocketCasting(
+                innerR = pocketR * 0.72f,
+                outerR = pocketR * 0.86f,
+                height = railH + 0.001f,
+                startRad = 0f,
+                sweepRad = PI.toFloat(),
+                segs = 20,
             ),
         )
     }
@@ -391,33 +415,33 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             )
         }
 
-        // 6. Segmented bar-box rails (real gaps at all 6 embedded pockets!), K66 cushions & brushed chrome-steel trim
+        // 6. Segmented bar-box rails (real gaps at all 6 embedded pockets!), K66 cushions & antique-brass trim
         val railW = 0.092f
         val railZ = s.railTopZ * 0.5f - 0.011f
         val cushZ = s.railTopZ * 0.36f
-        val cornerGap = s.pocketR * 1.15f
-        val sideGap = s.pocketR * 0.92f
+        val cornerGap = s.pocketR * 1.12f
+        val sideGap = s.pocketR * 0.88f
         val segCenterX = (s.halfW - cornerGap + sideGap) * 0.5f
         val longRailY = s.halfH + railW * 0.5f
         val shortRailX = s.halfW + railW * 0.5f
-        val trimLongY = s.halfH + railW + 0.005f
-        val trimShortX = s.halfW + railW + 0.005f
+        val trimLongY = s.halfH + railW + 0.004f
+        val trimShortX = s.halfW + railW + 0.004f
 
         for (sy in listOf(-1f, 1f)) {
             for (sx in listOf(-1f, 1f)) {
-                drawMesh(railHalfLongMesh, Mat4.translate(sx * segCenterX, sy * longRailY, railZ), walnutTex, 1f, 1f, 1f, 0.32f, 42f, 0.14f)
-                drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.76f, 0.77f, 0.80f, 0.95f, 84f, 0.45f, metallic = 0.92f)
-                drawMesh(cushionHalfLongMesh, Mat4.translate(sx * segCenterX, sy * (s.halfH + 0.009f), cushZ), 0, 0.04f, 0.36f, 0.24f, 0.10f, 14f, 0.05f)
+                drawMesh(railHalfLongMesh, Mat4.translate(sx * segCenterX, sy * longRailY, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.10f)
+                drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.44f, 0.32f, 0.18f, 0.72f, 52f, 0.34f, metallic = 0.86f)
+                drawMesh(cushionHalfLongMesh, Mat4.translate(sx * segCenterX, sy * (s.halfH + 0.009f), cushZ), 0, 0.03f, 0.30f, 0.21f, 0.08f, 12f, 0.04f)
             }
         }
         for (sx in listOf(-1f, 1f)) {
-            drawMesh(railShortMesh, Mat4.translate(sx * shortRailX, 0f, railZ), walnutTex, 1f, 1f, 1f, 0.32f, 42f, 0.14f)
-            drawMesh(trimShortMesh, Mat4.translate(sx * trimShortX, 0f, railZ), 0, 0.76f, 0.77f, 0.80f, 0.95f, 84f, 0.45f, metallic = 0.92f)
-            drawMesh(cushionShortMesh, Mat4.translate(sx * (s.halfW + 0.009f), 0f, cushZ), 0, 0.04f, 0.36f, 0.24f, 0.10f, 14f, 0.05f)
+            drawMesh(railShortMesh, Mat4.translate(sx * shortRailX, 0f, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.10f)
+            drawMesh(trimShortMesh, Mat4.translate(sx * trimShortX, 0f, railZ), 0, 0.44f, 0.32f, 0.18f, 0.72f, 52f, 0.34f, metallic = 0.86f)
+            drawMesh(cushionShortMesh, Mat4.translate(sx * (s.halfW + 0.009f), 0f, cushZ), 0, 0.03f, 0.30f, 0.21f, 0.08f, 12f, 0.04f)
         }
 
-        // 7. Embedded pockets & curved brushed-metal corner/side castings (wrapping OUTSIDE the cutout!)
-        val cOff = 0.018f
+        // 7. Embedded pockets: deep black drop well, stitched dark leather liner, and flush antique-brass casting
+        val cOff = 0.016f
         val corners = listOf(
             Triple(-s.halfW - cOff, -s.halfH - cOff, PI.toFloat() * 0.75f),
             Triple(s.halfW + cOff, -s.halfH - cOff, -PI.toFloat() * 0.75f),
@@ -425,35 +449,29 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             Triple(-s.halfW - cOff, s.halfH + cOff, PI.toFloat() * 0.25f),
         )
         corners.forEach { (px, py, rotZ) ->
-            // Deep black pocket hole recessed right inside the rail corner cutout
-            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0014f), 0, 0.016f, 0.016f, 0.018f, 0.02f, 6f, 0f)
-            // Brushed metallic corner casting wrapping cleanly around the outside corner of the rail
-            drawMesh(
-                cornerCastMesh,
-                Mat4.multiply(Mat4.translate(px, py, railZ + 0.002f), Mat4.rotateZ(rotZ)),
-                0, 0.78f, 0.76f, 0.72f, 0.98f, 92f, 0.52f, metallic = 0.94f,
-            )
+            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.001f), Mat4.rotateZ(rotZ))
+            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0014f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
+            drawMesh(cornerLeatherMesh, tMat, 0, 0.06f, 0.045f, 0.038f, 0.16f, 18f, 0.06f)
+            drawMesh(cornerCastMesh, tMat, 0, 0.56f, 0.40f, 0.20f, 0.78f, 60f, 0.42f, metallic = 0.90f)
         }
         val sides = listOf(
-            Triple(0f, -s.halfH - 0.026f, PI.toFloat()),
-            Triple(0f, s.halfH + 0.026f, 0f),
+            Triple(0f, -s.halfH - 0.022f, PI.toFloat()),
+            Triple(0f, s.halfH + 0.022f, 0f),
         )
         sides.forEach { (px, py, rotZ) ->
-            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0014f), 0, 0.016f, 0.016f, 0.018f, 0.02f, 6f, 0f)
-            drawMesh(
-                sideCastMesh,
-                Mat4.multiply(Mat4.translate(px, py, railZ + 0.002f), Mat4.rotateZ(rotZ)),
-                0, 0.78f, 0.76f, 0.72f, 0.98f, 92f, 0.52f, metallic = 0.94f,
-            )
+            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.001f), Mat4.rotateZ(rotZ))
+            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0014f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
+            drawMesh(sideLeatherMesh, tMat, 0, 0.06f, 0.045f, 0.038f, 0.16f, 18f, 0.06f)
+            drawMesh(sideCastMesh, tMat, 0, 0.56f, 0.40f, 0.20f, 0.78f, 60f, 0.42f, metallic = 0.90f)
         }
 
-        // 8. Inlaid pearl diamond sights + chalk cube on foot rail
+        // 8. Warm champagne-gold inlaid diamond sights + chalk cube on foot rail
         val dTopZ = s.railTopZ + 0.0012f
         for (i in 1..7) {
             if (i == 4) continue
             val dx = -s.halfW + s.halfW * 2f * (i / 8f)
-            drawMesh(diamondMesh, Mat4.translate(dx, s.halfH + railW * 0.5f, dTopZ), 0, 0.96f, 0.94f, 0.88f, 0.72f, 64f, 0.25f, metallic = 0.4f)
-            drawMesh(diamondMesh, Mat4.translate(dx, -s.halfH - railW * 0.5f, dTopZ), 0, 0.96f, 0.94f, 0.88f, 0.72f, 64f, 0.25f, metallic = 0.4f)
+            drawMesh(diamondMesh, Mat4.translate(dx, s.halfH + railW * 0.5f, dTopZ), 0, 0.80f, 0.68f, 0.42f, 0.62f, 52f, 0.24f, metallic = 0.65f)
+            drawMesh(diamondMesh, Mat4.translate(dx, -s.halfH - railW * 0.5f, dTopZ), 0, 0.80f, 0.68f, 0.42f, 0.62f, 52f, 0.24f, metallic = 0.65f)
         }
         drawMesh(
             chalkMesh,
@@ -570,6 +588,16 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                 ),
             )
             val ca = s.cueAlpha.coerceIn(0f, 1f)
+            // Soft shadow cast onto the felt beneath the cue shaft (spreads slightly when jacked up)
+            val shadowDist = pull + 0.58f
+            val shadowMat = Mat4.multiply(
+                Mat4.translate(cue.x, cue.y, 0.0018f),
+                Mat4.multiply(
+                    Mat4.rotateZ(s.aimYaw),
+                    Mat4.translate(-shadowDist, -ox, 0f),
+                ),
+            )
+            drawMesh(cueShadowMesh, shadowMat, 0, 0.0f, 0.0f, 0.0f, 0f, 4f, 0f, 0f, (0.28f * ca) / (1f + s.elevRad * 1.4f))
             drawMesh(cueTipMesh, base, 0, 0.14f, 0.52f, 0.92f, 0.14f, 12f, 0f, 0f, ca)
             drawMesh(cueFerruleMesh, Mat4.multiply(base, Mat4.translate(-0.011f, 0f, 0f)), 0, 0.96f, 0.95f, 0.92f, 0.45f, 40f, 0.12f, 0f, ca)
             drawMesh(cueShaftMesh, Mat4.multiply(base, Mat4.translate(-0.033f, 0f, 0f)), 0, 0.92f, 0.80f, 0.60f, 0.48f, 44f, 0.10f, 0f, ca)
@@ -674,20 +702,25 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                 vec3 envCol = mix(vec3(0.12, 0.095, 0.08), vec3(0.38, 0.36, 0.33), hemi);
                 vec3 col = albedo * envCol * (1.0 - uMetallic * 0.35);
 
-                // Subtle environment reflection sheen for polished chrome/brass castings
-                if (uMetallic > 0.01) {
+                // Procedural pool-hall pendant-lamp reflection for glossy balls & antique brass
+                if (uMetallic > 0.01 || uFresnel > 0.25) {
                     vec3 refl = reflect(-v, n);
-                    float skyBand = smoothstep(-0.15, 0.55, refl.z);
-                    vec3 metalEnv = mix(vec3(0.08, 0.07, 0.06), vec3(0.95, 0.92, 0.86), skyBand);
-                    col += metalEnv * albedo * uMetallic * 0.42;
+                    float skyBand = smoothstep(-0.18, 0.58, refl.z);
+                    float lampStrip = smoothstep(0.62, 0.92, refl.z) * smoothstep(0.55, 0.08, abs(refl.y));
+                    vec3 metalEnv = mix(vec3(0.06, 0.05, 0.04), vec3(0.72, 0.66, 0.56), skyBand) + vec3(0.55, 0.48, 0.36) * lampStrip;
+                    col += metalEnv * mix(vec3(1.0), albedo * 1.15, uMetallic) * (uMetallic * 0.46 + uFresnel * 0.22);
                 }
 
-                col += lamp(uLight1, vec3(1.0, 0.96, 0.88), n, v, albedo, uMetallic);
-                col += lamp(uLight2, vec3(1.0, 0.96, 0.88), n, v, albedo, uMetallic);
-                col += lamp(uLight3, vec3(0.76, 0.84, 0.98), n, v, albedo, uMetallic) * 0.42;
+                col += lamp(uLight1, vec3(1.0, 0.94, 0.84), n, v, albedo, uMetallic) * 0.85;
+                col += lamp(uLight2, vec3(1.0, 0.94, 0.84), n, v, albedo, uMetallic) * 0.85;
+                col += lamp(uLight3, vec3(0.74, 0.82, 0.96), n, v, albedo, uMetallic) * 0.38;
 
                 float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * uFresnel;
-                col += mix(vec3(0.96, 0.97, 1.0), albedo * 1.3, uMetallic) * rim;
+                col += mix(vec3(0.92, 0.94, 0.98), albedo * 1.2, uMetallic) * rim * 0.72;
+
+                // ACES filmic tone mapping prevents metallic brass/trim from blowing out to flat white
+                col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
+                col = clamp(col, 0.0, 1.0);
 
                 // Atmospheric pool-hall distance fog
                 float eyeDist = length(uEyePos - vWorldPos);

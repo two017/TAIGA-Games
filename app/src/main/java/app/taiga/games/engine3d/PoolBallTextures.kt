@@ -88,11 +88,12 @@ object PoolBallTextures {
         for (y in 0 until h) {
             for (x in 0 until w) {
                 val weave = (((x * 17 + y * 31) xor (x * 7)) and 15) - 7
-                val nap = (sin(x * 0.09) * 2.5).toInt()
-                val n = (weave * 0.48f).toInt() + nap
-                val r = (14 + n).coerceIn(0, 255)
-                val g = (108 + n).coerceIn(0, 255)
-                val b = (72 + n).coerceIn(0, 255)
+                val nap = (sin(x * 0.075 + y * 0.02) * 2.8).toInt()
+                val n = (weave * 0.42f).toInt() + nap
+                // Classic rich Simonis tournament green-teal worsted cloth
+                val r = (12 + n).coerceIn(0, 255)
+                val g = (94 + n).coerceIn(0, 255)
+                val b = (68 + n).coerceIn(0, 255)
                 px[y * w + x] = Color.rgb(r, g, b)
             }
         }
@@ -107,19 +108,19 @@ object PoolBallTextures {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
-            Color.rgb(88, 50, 28),
-            Color.rgb(52, 28, 16),
+            Color.rgb(74, 38, 20),
+            Color.rgb(38, 19, 10),
             Shader.TileMode.CLAMP,
         )
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         p.shader = null
-        p.color = Color.argb(46, 134, 84, 48)
-        p.strokeWidth = 2f
-        for (i in 0..16) {
-            val y0 = i * 8f
+        p.strokeWidth = 1.8f
+        for (i in 0..22) {
+            p.color = if (i % 3 == 0) Color.argb(54, 118, 66, 34) else Color.argb(38, 24, 11, 6)
+            val y0 = i * 6f
             var prevX = 0f; var prevY = y0
             for (x in 8..w step 8) {
-                val yy = y0 + sin((x * 0.04 + i * 1.1)).toFloat() * 2.6f
+                val yy = y0 + sin((x * 0.036 + i * 1.15)).toFloat() * 2.8f
                 c.drawLine(prevX, prevY, x.toFloat(), yy, p)
                 prevX = x.toFloat(); prevY = yy
             }

@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -60,28 +62,25 @@ fun MarbleRaceScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    var preset by remember { mutableStateOf(MarbleRaceEngine.TrackPreset.HAIRPIN) }
     var seed by remember { mutableLongStateOf(2026L) }
-    var race by remember { mutableStateOf(MarbleRaceEngine.startRace(seed)) }
+    var race by remember { mutableStateOf(MarbleRaceEngine.startRace(seed, preset)) }
     var running by remember { mutableStateOf(false) }
     var camMode by remember { mutableStateOf(MarbleCamMode.LEAD) }
     var orbitYaw by remember { mutableFloatStateOf(PI.toFloat()) }
     var orbitPitch by remember { mutableFloatStateOf(0.55f) }
 
-    val trackSegments = remember {
-        val samples = MarbleRaceEngine.buildTrackSamples(92)
-        MarbleRaceGLRenderer.buildSegments(
-            samples.map { it.s to (it.x to it.y) },
-            MarbleRaceEngine.TRACK_HALF_W,
-        )
+    val trackGeo = remember(preset, seed) {
+        MarbleRaceGLRenderer.buildGeometry(preset, race.obstacles)
     }
 
-    val renderer = remember { MarbleRaceGLRenderer(trackSegments) }
+    val renderer = remember { MarbleRaceGLRenderer() }
     val rig = remember {
         CameraRig(OrbitCamera(yawRad = PI.toFloat(), pitchRad = 0.55f, distance = 4.2f, target = Vec3(0.5f, 0f, 0f)))
     }
     var activeCam by remember { mutableStateOf(rig.current) }
 
-    LaunchedEffect(running, seed) {
+    LaunchedEffect(running, seed, preset) {
         var prev = 0L
         while (true) {
             withFrameNanos { ns ->
@@ -97,10 +96,12 @@ fun MarbleRaceScreen(
                 val desired = when (camMode) {
                     MarbleCamMode.LEAD -> {
                         val t = if (leader != null) Vec3(leader.x, leader.y, leader.z) else Vec3(0f, 0f, 0f)
+                        val tp = leader?.let { MarbleRaceEngine.trackPoint(it.s, preset) }
+                        val yaw = if (tp != null) CameraRig.followHeading(tp.tx, tp.ty, PI.toFloat()) else PI.toFloat()
                         OrbitCamera(
-                            yawRad = PI.toFloat() + 0.18f,
-                            pitchRad = 0.52f,
-                            distance = 3.6f,
+                            yawRad = yaw + if (race.finished) 0.65f else 0.14f,
+                            pitchRad = if (race.finished) 0.42f else 0.50f,
+                            distance = if (race.finished) 3.1f else 3.8f,
                             target = t,
                         )
                     }
@@ -111,7 +112,7 @@ fun MarbleRaceScreen(
                         OrbitCamera(
                             yawRad = PI.toFloat() * 0.72f,
                             pitchRad = 0.68f,
-                            distance = 5.4f,
+                            distance = 5.6f,
                             target = Vec3(cx, cy, cz),
                         )
                     }
@@ -120,7 +121,7 @@ fun MarbleRaceScreen(
                         OrbitCamera(
                             yawRad = orbitYaw,
                             pitchRad = orbitPitch,
-                            distance = 4.5f,
+                            distance = 4.6f,
                             target = t,
                         )
                     }
@@ -135,8 +136,10 @@ fun MarbleRaceScreen(
         marbles = race.marbles.map {
             MarbleRenderItem(it.x, it.y, it.z, it.r, it.g, it.b, MarbleRaceEngine.MARBLE_R)
         },
-        trackLen = MarbleRaceEngine.TRACK_LEN,
-        trackHalfW = MarbleRaceEngine.TRACK_HALF_W,
+        preset = preset,
+        trackSegments = trackGeo.first,
+        obstacles = trackGeo.second,
+        finishArch = trackGeo.third,
     )
 
     val viewRef = remember { arrayOfNulls<GLSurfaceView>(1) }
@@ -188,12 +191,38 @@ fun MarbleRaceScreen(
                     Pill(camMode.label, Orange, Black) { camMode = nextCam }
                     Pill("SEED #$seed", Paper.copy(alpha = 0.9f), Black) {
                         seed += 7L
-                        race = MarbleRaceEngine.startRace(seed)
+                        race = MarbleRaceEngine.startRace(seed, preset)
                         running = false
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            // Track preset selector strip
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MarbleRaceEngine.TrackPreset.entries.forEach { tp ->
+                    val on = tp == preset
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (on) Orange else Black.copy(alpha = 0.72f))
+                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.24f), RoundedCornerShape(50))
+                            .pointerInput(tp) {
+                                detectTapGestures {
+                                    preset = tp
+                                    race = MarbleRaceEngine.startRace(seed, tp)
+                                    running = false
+                                }
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                    ) {
+                        BasicText(tp.label, style = sans(800, 10.sp, if (on) Black else Paper, tracking = 0.8.sp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             // Compact live leaderboard
             Column(
                 Modifier
@@ -236,7 +265,7 @@ fun MarbleRaceScreen(
                     when {
                         race.finished -> "WINNER · ${race.winner ?: "-"}"
                         running -> String.format("RACING · %.1fs", race.time)
-                        else -> "READY · 3D TRACK"
+                        else -> "${preset.label} · READY"
                     },
                     style = geo(700, 11.sp, if (race.finished) Orange else Paper, tracking = 0.8.sp),
                 )
@@ -248,7 +277,7 @@ fun MarbleRaceScreen(
                     Pill(if (race.finished) "RACE AGAIN" else "START RACE", Orange, Black) {
                         if (race.finished) {
                             seed += 1L
-                            race = MarbleRaceEngine.startRace(seed)
+                            race = MarbleRaceEngine.startRace(seed, preset)
                         }
                         running = true
                     }

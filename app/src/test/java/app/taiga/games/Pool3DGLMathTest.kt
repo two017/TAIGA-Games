@@ -140,4 +140,25 @@ class Pool3DGLMathTest {
         assertEquals(offPt.x, roundTrip!!.x, 2e-3f)
         assertEquals(offPt.y, roundTrip.y, 2e-3f)
     }
+
+    @Test
+    fun computeAimShotFramesCueTargetAndPocket() {
+        val cue = Vec3(0.42f, -0.18f, 0.032f)
+        val target = Vec3(0.66f, 0.14f, 0.032f)
+        val pocket = Vec3(0.88f, 0.44f, 0.02f)
+        val cam = CameraRig.computeAimShot(
+            cuePos = cue,
+            aimYawRad = 0.92f,
+            targetPos = target,
+            pocketPos = pocket,
+            yawOffsetRad = 0f,
+            pitchRad = 0.56f,
+            userDistScale = 1f,
+            tableHalfW = 0.88f,
+            tableHalfH = 0.44f,
+        )
+        assertTrue("Expected camera target X to travel toward shot line (> 0.5), got ${cam.target.x}", cam.target.x > 0.5f)
+        assertTrue("Expected camera target Y to shift upward toward target/pocket (> 0.05), got ${cam.target.y}", cam.target.y > 0.05f)
+        assertTrue("Expected reasonable framing distance", cam.distance in 1.1f..2.6f)
+    }
 }

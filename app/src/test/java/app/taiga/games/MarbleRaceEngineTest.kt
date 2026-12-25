@@ -9,8 +9,8 @@ class MarbleRaceEngineTest {
 
     @Test
     fun sameSeedProducesIdenticalRaceResults() {
-        var a = MarbleRaceEngine.startRace(4242L)
-        var b = MarbleRaceEngine.startRace(4242L)
+        var a = MarbleRaceEngine.startRace(4242L, MarbleRaceEngine.TrackPreset.PINBALL)
+        var b = MarbleRaceEngine.startRace(4242L, MarbleRaceEngine.TrackPreset.PINBALL)
         repeat(600) {
             a = MarbleRaceEngine.step(a)
             b = MarbleRaceEngine.step(b)
@@ -23,14 +23,17 @@ class MarbleRaceEngineTest {
     }
 
     @Test
-    fun raceFinishesWithinTimeLimit() {
-        var state = MarbleRaceEngine.startRace(99L)
-        var steps = 0
-        while (!state.finished && steps < 1600) {
-            state = MarbleRaceEngine.step(state)
-            steps++
+    fun allTrackPresetsGenerateObstaclesAndFinish() {
+        MarbleRaceEngine.TrackPreset.entries.forEach { preset ->
+            var state = MarbleRaceEngine.startRace(99L, preset)
+            assertTrue("Expected obstacles for ${preset.label}", state.obstacles.isNotEmpty())
+            var steps = 0
+            while (!state.finished && steps < 1800) {
+                state = MarbleRaceEngine.step(state)
+                steps++
+            }
+            assertTrue("Expected ${preset.label} to finish within 1800 frames", state.finished)
+            assertNotNull("Expected a winner name for ${preset.label}", state.winner)
         }
-        assertTrue("Expected race to finish within 1600 frames", state.finished)
-        assertNotNull("Expected a winner name", state.winner)
     }
 }

@@ -2,6 +2,7 @@ package app.taiga.games.engine3d
 
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import app.taiga.games.MarbleRaceEngine
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
@@ -21,8 +22,10 @@ data class MarbleRenderItem(
 data class MarbleRaceSceneState(
     val camera: OrbitCamera,
     val marbles: List<MarbleRenderItem>,
-    val trackLen: Float,
-    val trackHalfW: Float,
+    val preset: MarbleRaceEngine.TrackPreset,
+    val trackSegments: List<MarbleRaceGLRenderer.TrackSegment>,
+    val obstacles: List<MarbleRaceGLRenderer.ObstacleVisual>,
+    val finishArch: MarbleRaceGLRenderer.FinishArch,
 )
 
 private class MarbleGpuMesh(data: MeshData) {
@@ -67,12 +70,11 @@ private class MarbleGpuMesh(data: MeshData) {
 }
 
 /**
- * Lightweight OpenGL ES 3.0 renderer for the 3D Marble Race.
- * Reuses TAIGA-Games engine3d math/meshes with warm overhead lighting and atmospheric fog.
+ * OpenGL ES 3.0 renderer for the 3D Marble Race with themed track presets,
+ * cylindrical bumpers, speed-boost pads, lane dividers, chicane gates, finish arch,
+ * ACES filmic tone mapping, and atmospheric depth fog.
  */
-class MarbleRaceGLRenderer(
-    private val trackSegments: List<TrackSegment>,
-) : GLSurfaceView.Renderer {
+class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
 
     data class TrackSegment(
         val cx: Float,
@@ -82,7 +84,22 @@ class MarbleRaceGLRenderer(
         val len: Float,
         val halfW: Float,
         val isFinish: Boolean = false,
-        val isBumper: Boolean = false,
+    )
+
+    data class ObstacleVisual(
+        val x: Float,
+        val y: Float,
+        val z: Float,
+        val yaw: Float,
+        val kind: MarbleRaceEngine.ObstacleKind,
+    )
+
+    data class FinishArch(
+        val x: Float,
+        val y: Float,
+        val z: Float,
+        val yaw: Float,
+        val halfW: Float,
     )
 
     @Volatile
@@ -93,6 +110,7 @@ class MarbleRaceGLRenderer(
     private var uModel = 0
     private var uColor = 0
     private var uEye = 0
+    private var uSpec = 0
     private var width = 1
     private var height = 1
     private val mvp = FloatArray(16)
@@ -101,20 +119,31 @@ class MarbleRaceGLRenderer(
     private lateinit var segMesh: MarbleGpuMesh
     private lateinit var railMesh: MarbleGpuMesh
     private lateinit var bumperMesh: MarbleGpuMesh
+    private lateinit var boostPadMesh: MarbleGpuMesh
+    private lateinit var dividerMesh: MarbleGpuMesh
+    private lateinit var chicaneMesh: MarbleGpuMesh
+    private lateinit var pillarMesh: MarbleGpuMesh
+    private lateinit var crossbarMesh: MarbleGpuMesh
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-        GLES30.glClearColor(0.06f, 0.06f, 0.07f, 1f)
+        GLES30.glClearColor(0.055f, 0.055f, 0.068f, 1f)
         program = buildProgram(VERT_SRC, FRAG_SRC)
         uMvp = GLES30.glGetUniformLocation(program, "uMvp")
         uModel = GLES30.glGetUniformLocation(program, "uModel")
         uColor = GLES30.glGetUniformLocation(program, "uColor")
         uEye = GLES30.glGetUniformLocation(program, "uEye")
+        uSpec = GLES30.glGetUniformLocation(program, "uSpec")
 
-        sphereMesh = MarbleGpuMesh(Mesh3D.sphere(14, 18))
-        segMesh = MarbleGpuMesh(Mesh3D.box(1.06f, 1.0f, 0.08f))
-        railMesh = MarbleGpuMesh(Mesh3D.box(1.08f, 0.09f, 0.22f))
-        bumperMesh = MarbleGpuMesh(Mesh3D.box(0.28f, 0.28f, 0.24f))
+        sphereMesh = MarbleGpuMesh(Mesh3D.sphere(18, 24))
+        segMesh = MarbleGpuMesh(Mesh3D.box(1.08f, 1.0f, 0.09f))
+        railMesh = MarbleGpuMesh(Mesh3D.box(1.10f, 0.095f, 0.24f))
+        bumperMesh = MarbleGpuMesh(Mesh3D.taperedVerticalZ(0.16f, 0.19f, 0.26f, 18))
+        boostPadMesh = MarbleGpuMesh(Mesh3D.box(0.86f, 0.44f, 0.024f))
+        dividerMesh = MarbleGpuMesh(Mesh3D.box(1.05f, 0.16f, 0.26f))
+        chicaneMesh = MarbleGpuMesh(Mesh3D.box(0.22f, 0.52f, 0.24f))
+        pillarMesh = MarbleGpuMesh(Mesh3D.box(0.14f, 0.14f, 1.15f))
+        crossbarMesh = MarbleGpuMesh(Mesh3D.box(0.18f, 1.0f, 0.18f))
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -126,6 +155,7 @@ class MarbleRaceGLRenderer(
     override fun onDrawFrame(gl: GL10?) {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         val s = scene ?: return
+        val p = s.preset
         val aspect = width.toFloat() / height.toFloat()
         val vp = s.camera.viewProjMatrix(aspect)
         val eye = s.camera.eye()
@@ -133,39 +163,61 @@ class MarbleRaceGLRenderer(
         GLES30.glUseProgram(program)
         GLES30.glUniform3f(uEye, eye.x, eye.y, eye.z)
 
-        fun draw(mesh: MarbleGpuMesh, model: FloatArray, r: Float, g: Float, b: Float) {
+        fun draw(mesh: MarbleGpuMesh, model: FloatArray, r: Float, g: Float, b: Float, spec: Float = 0.42f) {
             Mat4.multiply(vp, model, mvp)
             GLES30.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
             GLES30.glUniformMatrix4fv(uModel, 1, false, model, 0)
             GLES30.glUniform3f(uColor, r, g, b)
+            GLES30.glUniform1f(uSpec, spec)
             mesh.draw()
         }
 
-        // Draw track bed, side rails, bumpers & finish stripe
-        trackSegments.forEachIndexed { idx, seg ->
-            val base = Mat4.multiply(Mat4.translate(seg.cx, seg.cy, seg.cz - 0.04f), Mat4.rotateZ(seg.yaw))
+        // 1. Track bed + side guardrails
+        s.trackSegments.forEachIndexed { idx, seg ->
+            val base = Mat4.multiply(Mat4.translate(seg.cx, seg.cy, seg.cz - 0.045f), Mat4.rotateZ(seg.yaw))
             val bedCol = when {
-                seg.isFinish -> floatArrayOf(0.98f, 0.96f, 0.92f)
-                idx % 2 == 0 -> floatArrayOf(0.14f, 0.16f, 0.20f)
-                else -> floatArrayOf(0.18f, 0.20f, 0.25f)
+                seg.isFinish -> floatArrayOf(0.95f, 0.93f, 0.88f)
+                idx % 2 == 0 -> p.bedRgbA
+                else -> p.bedRgbB
             }
-            draw(segMesh, Mat4.multiply(base, Mat4.scale(seg.len, seg.halfW * 2f, 1f)), bedCol[0], bedCol[1], bedCol[2])
+            draw(segMesh, Mat4.multiply(base, Mat4.scale(seg.len, seg.halfW * 2f, 1f)), bedCol[0], bedCol[1], bedCol[2], spec = 0.16f)
 
-            val railL = Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, seg.halfW + 0.045f, 0.11f), Mat4.scale(seg.len, 1f, 1f)))
-            val railR = Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, -seg.halfW - 0.045f, 0.11f), Mat4.scale(seg.len, 1f, 1f)))
-            draw(railMesh, railL, 0.92f, 0.34f, 0.12f)
-            draw(railMesh, railR, 0.92f, 0.34f, 0.12f)
+            val railL = Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, seg.halfW + 0.048f, 0.11f), Mat4.scale(seg.len, 1f, 1f)))
+            val railR = Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, -seg.halfW - 0.048f, 0.11f), Mat4.scale(seg.len, 1f, 1f)))
+            draw(railMesh, railL, p.railRgb[0], p.railRgb[1], p.railRgb[2], spec = 0.52f)
+            draw(railMesh, railR, p.railRgb[0], p.railRgb[1], p.railRgb[2], spec = 0.52f)
+        }
 
-            if (seg.isBumper) {
-                val bMat = Mat4.multiply(base, Mat4.translate(0f, 0f, 0.14f))
-                draw(bumperMesh, bMat, 0.98f, 0.78f, 0.18f)
+        // 2. Obstacles: bumpers, boost pads, lane dividers, chicanes
+        s.obstacles.forEach { ob ->
+            val base = Mat4.multiply(Mat4.translate(ob.x, ob.y, ob.z), Mat4.rotateZ(ob.yaw))
+            when (ob.kind) {
+                MarbleRaceEngine.ObstacleKind.BUMPER ->
+                    draw(bumperMesh, Mat4.multiply(base, Mat4.translate(0f, 0f, 0.13f)), p.accentRgb[0], p.accentRgb[1], p.accentRgb[2], spec = 0.85f)
+                MarbleRaceEngine.ObstacleKind.BOOST ->
+                    draw(boostPadMesh, Mat4.multiply(base, Mat4.translate(0f, 0f, 0.015f)), 0.12f, 0.96f, 0.72f, spec = 0.92f)
+                MarbleRaceEngine.ObstacleKind.DIVIDER ->
+                    draw(dividerMesh, Mat4.multiply(base, Mat4.translate(0f, 0f, 0.13f)), 0.82f, 0.80f, 0.76f, spec = 0.45f)
+                MarbleRaceEngine.ObstacleKind.CHICANE_L, MarbleRaceEngine.ObstacleKind.CHICANE_R ->
+                    draw(chicaneMesh, Mat4.multiply(base, Mat4.translate(0f, 0f, 0.12f)), p.railRgb[0] * 0.92f, p.railRgb[1] * 0.92f, p.railRgb[2] * 0.92f, spec = 0.5f)
             }
         }
 
-        // Draw marbles
+        // 3. Finish gantry arch
+        val arch = s.finishArch
+        val archBase = Mat4.multiply(Mat4.translate(arch.x, arch.y, arch.z), Mat4.rotateZ(arch.yaw))
+        draw(pillarMesh, Mat4.multiply(archBase, Mat4.translate(0f, arch.halfW + 0.06f, 0.56f)), 0.88f, 0.86f, 0.82f, spec = 0.65f)
+        draw(pillarMesh, Mat4.multiply(archBase, Mat4.translate(0f, -arch.halfW - 0.06f, 0.56f)), 0.88f, 0.86f, 0.82f, spec = 0.65f)
+        draw(
+            crossbarMesh,
+            Mat4.multiply(archBase, Mat4.multiply(Mat4.translate(0f, 0f, 1.08f), Mat4.scale(1f, arch.halfW * 2.35f, 1f))),
+            p.accentRgb[0], p.accentRgb[1], p.accentRgb[2], spec = 0.75f,
+        )
+
+        // 4. Glossy marbles
         s.marbles.forEach { m ->
             val model = Mat4.multiply(Mat4.translate(m.x, m.y, m.z), Mat4.scale(m.radius, m.radius, m.radius))
-            draw(sphereMesh, model, m.r, m.g, m.b)
+            draw(sphereMesh, model, m.r, m.g, m.b, spec = 0.95f)
         }
     }
 
@@ -209,45 +261,70 @@ class MarbleRaceGLRenderer(
             in vec3 vWorldNorm;
             uniform vec3 uColor;
             uniform vec3 uEye;
+            uniform float uSpec;
             out vec4 fragColor;
             void main() {
                 vec3 N = normalize(vWorldNorm);
-                vec3 L = normalize(vec3(-0.35, -0.45, 0.85));
+                vec3 L = normalize(vec3(-0.32, -0.44, 0.86));
                 vec3 V = normalize(uEye - vWorldPos);
                 vec3 H = normalize(L + V);
                 float diff = max(dot(N, L), 0.0);
-                float spec = pow(max(dot(N, H), 0.0), 48.0) * 0.55;
-                float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.18;
-                vec3 lit = uColor * (0.34 + 0.72 * diff) + vec3(spec) + vec3(rim * 0.9, rim * 0.6, rim * 0.4);
+                float spec = pow(max(dot(N, H), 0.0), 56.0) * uSpec;
+                float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.22;
+                vec3 lit = uColor * (0.30 + 0.82 * diff) + vec3(spec) + vec3(rim * 0.95, rim * 0.72, rim * 0.45);
+                // ACES filmic tone mapping for crisp glossy marbles & track highlights
+                lit = (lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14);
+                lit = clamp(lit, 0.0, 1.0);
                 float dist = length(uEye - vWorldPos);
-                float fog = clamp((dist - 7.0) / 18.0, 0.0, 1.0);
-                vec3 finalCol = mix(lit, vec3(0.06, 0.06, 0.07), fog);
+                float fog = clamp((dist - 7.5) / 20.0, 0.0, 1.0);
+                vec3 finalCol = mix(lit, vec3(0.055, 0.055, 0.068), fog);
                 fragColor = vec4(finalCol, 1.0);
             }
         """.trimIndent()
 
-        fun buildSegments(samples: List<Pair<Float, Pair<Float, Float>>>, halfW: Float): List<MarbleRaceGLRenderer.TrackSegment> {
-            val out = ArrayList<TrackSegment>(samples.size)
+        fun buildGeometry(
+            preset: MarbleRaceEngine.TrackPreset,
+            obstacles: List<MarbleRaceEngine.Obstacle>,
+        ): Triple<List<TrackSegment>, List<ObstacleVisual>, FinishArch> {
+            val samples = MarbleRaceEngine.buildTrackSamples(preset, 112)
+            val segs = ArrayList<TrackSegment>(samples.size)
             for (i in 0 until samples.size - 1) {
-                val (s0, p0) = samples[i]
-                val (_, p1) = samples[i + 1]
-                val dx = p1.first - p0.first
-                val dy = p1.second - p0.second
+                val p0 = samples[i]
+                val p1 = samples[i + 1]
+                val dx = p1.x - p0.x
+                val dy = p1.y - p0.y
                 val len = kotlin.math.hypot(dx, dy).coerceAtLeast(0.05f)
-                out.add(
+                segs.add(
                     TrackSegment(
-                        cx = (p0.first + p1.first) * 0.5f,
-                        cy = (p0.second + p1.second) * 0.5f,
-                        cz = -s0 * 0.16f + kotlin.math.sin(s0 * 0.34f) * 0.28f,
+                        cx = (p0.x + p1.x) * 0.5f,
+                        cy = (p0.y + p1.y) * 0.5f,
+                        cz = (p0.z + p1.z) * 0.5f,
                         yaw = atan2(dy, dx),
                         len = len,
-                        halfW = halfW,
+                        halfW = (p0.halfW + p1.halfW) * 0.5f,
                         isFinish = i >= samples.size - 4,
-                        isBumper = (i > 4 && i < samples.size - 6 && i % 10 == 0),
                     ),
                 )
             }
-            return out
+            val obs = obstacles.map { ob ->
+                val tp = MarbleRaceEngine.trackPoint(ob.s, preset)
+                ObstacleVisual(
+                    x = tp.x + tp.rx * ob.lat,
+                    y = tp.y + tp.ry * ob.lat,
+                    z = tp.z,
+                    yaw = atan2(tp.ty, tp.tx),
+                    kind = ob.kind,
+                )
+            }
+            val fin = MarbleRaceEngine.trackPoint(MarbleRaceEngine.TRACK_LEN - 0.7f, preset)
+            val arch = FinishArch(
+                x = fin.x,
+                y = fin.y,
+                z = fin.z,
+                yaw = atan2(fin.ty, fin.tx),
+                halfW = fin.halfW,
+            )
+            return Triple(segs, obs, arch)
         }
     }
 }

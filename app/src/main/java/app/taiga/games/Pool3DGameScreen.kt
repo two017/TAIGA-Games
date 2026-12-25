@@ -383,24 +383,74 @@ fun Pool3DGameScreen(
                     }
                     else -> {
                         val cb = balls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }
-                        val baseYaw = if (cb != null && !isSpectator && !shooting) {
-                            (aimYaw + PI).toFloat() + camYawOffset
+                        if (cb != null && !isSpectator && !shooting) {
+                            val fx = cos(aimYaw)
+                            val fy = sin(aimYaw)
+                            var bestT = 1.65
+                            var hitBall: Pool3D.Ball? = null
+                            balls.forEach { b ->
+                                if (b.id == 0 || b.status != Pool3D.BallStatus.ON_TABLE) return@forEach
+                                val dx = b.x - cb.x
+                                val dy = b.y - cb.y
+                                val proj = dx * fx + dy * fy
+                                if (proj <= 0.0) return@forEach
+                                val perp2 = (dx * dx + dy * dy) - proj * proj
+                                val minD = Pool3D.BALL_R * 2.0
+                                if (perp2 < minD * minD) {
+                                    val t = proj - sqrt(minD * minD - perp2)
+                                    if (t in 0.0..bestT) {
+                                        bestT = t
+                                        hitBall = b
+                                    }
+                                }
+                            }
+                            val targetPos = hitBall?.let { Vec3(it.x.toFloat(), it.y.toFloat(), it.z.toFloat()) }
+                            val pocketPos = hitBall?.let { hb ->
+                                val gx = cb.x + fx * bestT
+                                val gy = cb.y + fy * bestT
+                                val nx = hb.x - gx
+                                val ny = hb.y - gy
+                                val nLen = hypot(nx, ny).coerceAtLeast(1e-6)
+                                val ox = nx / nLen
+                                val oy = ny / nLen
+                                // Pick the pocket best aligned with the object ball's departure direction
+                                Pool3D.POCKETS
+                                    .map { (px, py) ->
+                                        val pdx = px - hb.x
+                                        val pdy = py - hb.y
+                                        val pLen = hypot(pdx, pdy).coerceAtLeast(1e-6)
+                                        val align = (pdx * ox + pdy * oy) / pLen
+                                        Triple(px, py, align)
+                                    }
+                                    .filter { it.third > 0.72 }
+                                    .maxByOrNull { it.third }
+                                    ?.let { Vec3(it.first.toFloat(), it.second.toFloat(), 0.02f) }
+                            }
+                            CameraRig.computeAimShot(
+                                cuePos = Vec3(cb.x.toFloat(), cb.y.toFloat(), cb.z.toFloat()),
+                                aimYawRad = aimYaw.toFloat(),
+                                targetPos = targetPos,
+                                pocketPos = pocketPos,
+                                yawOffsetRad = camYawOffset,
+                                pitchRad = camPitch,
+                                userDistScale = camDist / 1.88f,
+                                tableHalfW = Pool3D.HALF_W.toFloat(),
+                                tableHalfH = Pool3D.HALF_H.toFloat(),
+                            )
                         } else {
-                            (-PI / 2.0).toFloat() + camYawOffset
+                            OrbitCamera(
+                                yawRad = (-PI / 2.0).toFloat() + camYawOffset,
+                                pitchRad = camPitch,
+                                distance = camDist,
+                                target = Vec3(0f, 0f, 0.03f),
+                            )
                         }
-                        OrbitCamera(
-                            yawRad = baseYaw,
-                            pitchRad = camPitch,
-                            distance = camDist,
-                            target = if (cb != null && !shooting) Vec3(cb.x.toFloat() * 0.32f, cb.y.toFloat() * 0.32f, 0.03f)
-                            else Vec3(0f, 0f, 0.03f),
-                        )
                     }
                 }
                 val resp = when {
                     camMode == CameraRig.Mode.TOP -> 7.0f
                     shooting -> 3.8f
-                    else -> 8.5f
+                    else -> 6.8f
                 }
                 activeCam = rig.update(desired, dt, resp)
             }

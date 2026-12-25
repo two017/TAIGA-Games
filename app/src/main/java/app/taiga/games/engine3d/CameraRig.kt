@@ -112,5 +112,65 @@ class CameraRig(
         /** Computes a side-on follow camera heading along the dominant velocity vector (great for Marble Race). */
         fun followHeading(velX: Float, velY: Float, fallbackYaw: Float): Float =
             if (hypot(velX, velY) > 0.08f) atan2(velY, velX) + PI.toFloat() else fallbackYaw
+
+        /**
+         * Frames the aiming camera along the shot line so the cue ball, the target ball
+         * (if any), and the nearest pocket along the object ball's path are all clearly visible
+         * instead of leaving the camera glued to the center of the table.
+         */
+        fun computeAimShot(
+            cuePos: Vec3,
+            aimYawRad: Float,
+            targetPos: Vec3?,
+            pocketPos: Vec3?,
+            yawOffsetRad: Float,
+            pitchRad: Float,
+            userDistScale: Float,
+            tableHalfW: Float,
+            tableHalfH: Float,
+        ): OrbitCamera {
+            // Focus point travels from the cue ball toward what it is aiming at (and the pocket when lined up)
+            val fx: Float
+            val fy: Float
+            var span: Float
+            when {
+                targetPos != null && pocketPos != null -> {
+                    fx = cuePos.x * 0.40f + targetPos.x * 0.34f + pocketPos.x * 0.26f
+                    fy = cuePos.y * 0.40f + targetPos.y * 0.34f + pocketPos.y * 0.26f
+                    val d1 = hypot(cuePos.x - fx, cuePos.y - fy)
+                    val d2 = hypot(targetPos.x - fx, targetPos.y - fy)
+                    val d3 = hypot(pocketPos.x - fx, pocketPos.y - fy)
+                    span = maxOf(d1, d2, d3)
+                }
+                targetPos != null -> {
+                    fx = cuePos.x * 0.56f + targetPos.x * 0.44f
+                    fy = cuePos.y * 0.56f + targetPos.y * 0.44f
+                    span = hypot(targetPos.x - cuePos.x, targetPos.y - cuePos.y) * 0.52f
+                }
+                else -> {
+                    val dirX = cos(aimYawRad)
+                    val dirY = sin(aimYawRad)
+                    fx = (cuePos.x + dirX * 0.34f).coerceIn(-tableHalfW * 0.85f, tableHalfW * 0.85f)
+                    fy = (cuePos.y + dirY * 0.34f).coerceIn(-tableHalfH * 0.80f, tableHalfH * 0.80f)
+                    span = 0.42f
+                }
+            }
+            // Pull back cleanly enough that all 2–3 landmarks fit inside a portrait phone viewport
+            val baseDist = (0.98f + span * 1.48f).coerceIn(1.12f, 2.35f)
+            val dist = (baseDist * userDistScale.coerceIn(0.62f, 1.55f)).coerceIn(0.88f, 3.1f)
+            val yaw = aimYawRad + PI.toFloat() + yawOffsetRad
+            // Slight right-hand shift moves the cue ball slightly left of the vertical power slider
+            val rx = sin(aimYawRad)
+            val ry = -cos(aimYawRad)
+            val bias = 0.045f * (dist / 1.8f)
+            val tx = (fx + rx * bias).coerceIn(-tableHalfW * 0.92f, tableHalfW * 0.92f)
+            val ty = (fy + ry * bias).coerceIn(-tableHalfH * 0.88f, tableHalfH * 0.88f)
+            return OrbitCamera(
+                yawRad = yaw,
+                pitchRad = pitchRad.coerceIn(0.24f, 1.44f),
+                distance = dist,
+                target = Vec3(tx, ty, 0.032f),
+            )
+        }
     }
 }
