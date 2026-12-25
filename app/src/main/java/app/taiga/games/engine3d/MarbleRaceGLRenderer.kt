@@ -128,7 +128,7 @@ class MarbleRaceGLRenderer(
         val s = scene ?: return
         val aspect = width.toFloat() / height.toFloat()
         val vp = s.camera.viewProjMatrix(aspect)
-        val eye = s.camera.eyePosition()
+        val eye = s.camera.eye()
 
         GLES30.glUseProgram(program)
         GLES30.glUniform3f(uEye, eye.x, eye.y, eye.z)
