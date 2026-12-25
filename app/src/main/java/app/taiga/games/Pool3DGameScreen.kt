@@ -185,6 +185,10 @@ fun Pool3DGameScreen(
         haptic.performHapticFeedback(Hx.tick)
     }
 
+    val cueConstraint = remember(balls, aimYaw) { Pool3D.cueConstraint(balls, aimYaw) }
+    val effectiveElevDeg = elevDeg.coerceIn(cueConstraint.minElevationDeg, 75.0)
+    val effectiveTipY = tipY.coerceIn(cueConstraint.minTipY, 0.75)
+
     fun fireShot(power: Float) {
         if (shooting || striking) return
         if (balls.none { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }) return
@@ -196,9 +200,9 @@ fun Pool3DGameScreen(
         }
         val shot = Pool3D.ShotInput(
             aimYaw = aimYaw,
-            elevationDeg = elevDeg,
+            elevationDeg = effectiveElevDeg,
             tipX = tipX,
-            tipY = tipY,
+            tipY = effectiveTipY,
             power = power.coerceIn(0.05f, 1f).toDouble(),
         )
         val pre = balls
@@ -408,9 +412,9 @@ fun Pool3DGameScreen(
         balls = renderBalls,
         camera = activeCam,
         aimYaw = aimYaw.toFloat(),
-        elevRad = Math.toRadians(elevDeg).toFloat(),
+        elevRad = Math.toRadians(effectiveElevDeg).toFloat(),
         tipX = tipX.toFloat(),
-        tipY = tipY.toFloat(),
+        tipY = effectiveTipY.toFloat(),
         powerFrac = powerFrac,
         cuePullback = if (striking) cueStrikeAnim else cuePull,
         cueAlpha = if (striking) cueAlpha else 1f,
@@ -458,6 +462,17 @@ fun Pool3DGameScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Pill("BACK", Paper, Black, onTap = onBack)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (lastShot != null && !shooting && !striking) {
+                        Pill("REPLAY", Paper, Black) {
+                            val pre = lastShotPreBalls.ifEmpty { balls }
+                            val sh = lastShot ?: return@Pill
+                            simResult = Pool3D.simulate(pre, sh)
+                            simFloatFrame = 0f
+                            camYawOffset = 0f
+                            isReplay = true
+                            shooting = true
+                        }
+                    }
                     val nextCam = when (camMode) {
                         CameraRig.Mode.FOLLOW -> CameraRig.Mode.ORBIT
                         CameraRig.Mode.ORBIT -> CameraRig.Mode.TOP
@@ -576,7 +591,7 @@ fun Pool3DGameScreen(
             }
         }
 
-        // Bottom control deck
+        // Bottom control deck (compact layout so SHOOT never clips on narrow phones)
         Row(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -584,19 +599,25 @@ fun Pool3DGameScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 Modifier
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Black.copy(alpha = 0.78f))
+                    .background(Black.copy(alpha = 0.80f))
                     .border(1.dp, Paper.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    BasicText("PITCH ${elevDeg.roundToInt()}°", style = geo(700, 9.sp, Paper.copy(alpha = 0.7f)))
+                Column(horizontalAlignment = Alignment.Start) {
+                    val autoLifted = effectiveElevDeg > elevDeg + 0.5 && cueConstraint.reason != null
+                    BasicText(
+                        if (autoLifted) "PITCH ${effectiveElevDeg.roundToInt()}° · ${cueConstraint.reason}"
+                        else "PITCH ${effectiveElevDeg.roundToInt()}°",
+                        style = geo(700, 9.sp, if (autoLifted) Orange else Paper.copy(alpha = 0.72f)),
+                        maxLines = 1,
+                    )
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf(6.0, 22.0, 44.0).forEach { deg ->
@@ -611,7 +632,7 @@ fun Pool3DGameScreen(
                         }
                     }
                 }
-                // Spin pad: live-updates 3D cue stick contact point on the cue ball!
+                // Spin pad: live-updates 3D cue stick contact point with true left/right English!
                 Box(
                     Modifier
                         .size(46.dp)
@@ -635,26 +656,13 @@ fun Pool3DGameScreen(
                         val cy = size.height * 0.5f
                         drawLine(Black.copy(alpha = 0.16f), Offset(cx, 6f), Offset(cx, size.height - 6f), 1f)
                         drawLine(Black.copy(alpha = 0.16f), Offset(6f, cy), Offset(size.width - 6f, cy), 1f)
-                        drawCircle(Orange, radius = 5.dp.toPx(), center = Offset(cx + tipX.toFloat() * cx * 0.76f, cy - tipY.toFloat() * cy * 0.76f))
+                        drawCircle(Orange, radius = 5.dp.toPx(), center = Offset(cx + tipX.toFloat() * cx * 0.76f, cy - effectiveTipY.toFloat() * cy * 0.76f))
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (lastShot != null && !shooting && !striking) {
-                    Pill("REPLAY", Paper, Black) {
-                        val pre = lastShotPreBalls.ifEmpty { balls }
-                        val sh = lastShot ?: return@Pill
-                        simResult = Pool3D.simulate(pre, sh)
-                        simFloatFrame = 0f
-                        camYawOffset = 0f
-                        isReplay = true
-                        shooting = true
-                    }
-                }
-                if (!shooting && !striking && !isSpectator && myTurn) {
-                    Pill("SHOOT", Orange, Black) { fireShot(powerFrac) }
-                }
+            if (!shooting && !striking && !isSpectator && myTurn) {
+                Pill("SHOOT", Orange, Black) { fireShot(powerFrac) }
             }
         }
 

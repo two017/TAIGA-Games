@@ -70,4 +70,52 @@ class Pool3DGLMathTest {
         assertTrue("Expected damped move between start and desired", stepped.target.x > 0f && stepped.target.x < desired.target.x)
         assertTrue("Expected replay sweep angle to differ from base yaw", abs(desired.yawRad - 0.2f) > 0.3f)
     }
+
+    @Test
+    fun cueStickPositiveRotateYRaisesButtUpwardAndRightEnglishHitsRightSide() {
+        val rot = Mat4.rotateY(Math.toRadians(44.0).toFloat())
+        val butt = Mat4.transformPoint(rot, -1.0f, 0f, 0f)
+        assertTrue("Expected butt to lift above slate (+Z), got z=${butt.z}", butt.z > 0.6f)
+        assertTrue("Expected butt behind cue ball (-X), got x=${butt.x}", butt.x < -0.6f)
+
+        // With cue facing +X (yaw = 0), right side of ball is -Y
+        val cueRight = Mat4.transformPoint(Mat4.rotateZ(0f), 0f, -1f, 0f)
+        assertEquals(0f, cueRight.x, 1e-4f)
+        assertEquals(-1f, cueRight.y, 1e-4f)
+    }
+
+    @Test
+    fun physicsRightEnglishProducesRunningRightReboundOffFarRail() {
+        val balls = listOf(Pool3D.Ball(0, 0.40, 0.0))
+        // Right English (+tipX) aimed straight at the far +X rail produces CCW (wz > 0) spin and rebounds toward -Y (right)
+        val res = Pool3D.simulate(balls, Pool3D.ShotInput(aimYaw = 0.0, elevationDeg = 4.0, tipX = 0.55, tipY = 0.0, power = 0.6))
+        val endCue = res.finalBalls.first { it.id == 0 }
+        assertTrue("Expected right english to deflect cue toward -Y (right) after +X rail hit, got y=${endCue.y}", endCue.y < -0.02)
+    }
+
+    @Test
+    fun cueConstraintElevatesForRailAndObstacleBallBehindCue() {
+        val nearRail = listOf(Pool3D.Ball(0, -Pool3D.HALF_W + Pool3D.BALL_R + 0.01, 0.0))
+        val cRail = Pool3D.cueConstraint(nearRail, aimYaw = 0.0)
+        assertEquals("RAIL", cRail.reason)
+        assertTrue("Expected steep rail elevation, got ${cRail.minElevationDeg}", cRail.minElevationDeg > 35.0)
+
+        val blockedBehind = listOf(Pool3D.Ball(0, 0.0, 0.0), Pool3D.Ball(6, -0.11, 0.0))
+        val cBall = Pool3D.cueConstraint(blockedBehind, aimYaw = 0.0)
+        assertEquals("BALL", cBall.reason)
+        assertTrue("Expected elevation to clear obstacle ball, got ${cBall.minElevationDeg}", cBall.minElevationDeg > 25.0)
+    }
+
+    @Test
+    fun cornerCastingAndConicalLegMeshesHaveValidIndices() {
+        val cast = Mesh3D.pocketCasting(0.05f, 0.09f, 0.08f, 0f, Math.PI.toFloat(), 16)
+        val vc = cast.vertices.size / Mesh3D.FLOATS_PER_VERTEX
+        assertTrue(cast.indices.isNotEmpty())
+        assertTrue(cast.indices.all { it in 0 until vc })
+
+        val leg = Mesh3D.taperedVerticalZ(0.07f, 0.045f, 0.62f, 18)
+        val vl = leg.vertices.size / Mesh3D.FLOATS_PER_VERTEX
+        assertTrue(leg.indices.isNotEmpty())
+        assertTrue(leg.indices.all { it in 0 until vl })
+    }
 }

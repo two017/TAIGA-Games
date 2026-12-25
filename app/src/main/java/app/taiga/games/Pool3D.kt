@@ -215,9 +215,10 @@ object Pool3D {
             else -> Double.POSITIVE_INFINITY
         }
         val dRail = min(tx, ty)
-        if (dRail in 0.001..0.85) {
-            // Distance from cue center to rail edge along shaft; cue butt rests above RAIL_TOP_Z
-            val elev = atan2((RAIL_TOP_Z - BALL_R).coerceAtLeast(0.0), dRail)
+        if (dRail in 0.001..0.95) {
+            // Distance from cue center to rail edge along shaft; cue butt bottom edge must clear RAIL_TOP_Z
+            val clearance = (RAIL_TOP_Z - BALL_R + 0.012).coerceAtLeast(0.0)
+            val elev = atan2(clearance, dRail)
             if (elev > minElevRad) {
                 minElevRad = elev
                 reason = "RAIL"
@@ -230,12 +231,12 @@ object Pool3D {
             val dx = other.x - cue.x
             val dy = other.y - cue.y
             val proj = dx * bx + dy * by
-            if (proj <= BALL_R || proj > 0.70) return@forEach
+            if (proj <= BALL_R * 0.8 || proj > 0.85) return@forEach
             val perp = abs(dx * (-by) + dy * bx)
-            if (perp < BALL_R * 1.55) {
-                // Shaft must clear the top of the obstructing ball
-                val clearDist = (proj - BALL_R * 0.4).coerceAtLeast(0.02)
-                val elev = atan2(BALL_R * 1.45, clearDist)
+            if (perp < BALL_R * 1.65) {
+                // Shaft bottom edge must clear the top of the obstructing ball
+                val clearDist = (proj - BALL_R * 0.35).coerceAtLeast(0.025)
+                val elev = atan2(BALL_R * 1.55 + 0.010, clearDist)
                 if (elev > minElevRad) {
                     minElevRad = elev
                     reason = "BALL"
@@ -243,8 +244,8 @@ object Pool3D {
             }
         }
 
-        val minDeg = Math.toDegrees(minElevRad).coerceIn(0.0, 62.0)
-        // When forced steeply upward (e.g. frozen to rail), the lower half of the ball becomes unreachable.
+        val minDeg = Math.toDegrees(minElevRad).coerceIn(0.0, 68.0)
+        // When forced steeply upward (e.g. frozen to rail or blocked closely), the lower half is unreachable.
         val minTipY = if (minDeg > 10.0) {
             ((minDeg - 10.0) / 50.0 * 0.55).coerceIn(0.0, 0.52)
         } else {
@@ -275,9 +276,9 @@ object Pool3D {
         val fy = cos(theta) * sin(phi)
         val fz = -sin(theta)
 
-        // Cue local right & up vectors
-        val rx = -sin(phi)
-        val ry = cos(phi)
+        // Cue local right (f x up) & up vectors in right-handed Z-up coordinates
+        val rx = sin(phi)
+        val ry = -cos(phi)
         val rz = 0.0
         val ux = sin(theta) * cos(phi)
         val uy = sin(theta) * sin(phi)
@@ -438,7 +439,7 @@ object Pool3D {
                                 wy = wy * 0.45 + targetWy * 0.55
                                 // Side english shifts angle parallel to the rail; subtle rubber drag damps tangent speed
                                 val railSign = if (x > 0) 1.0 else -1.0
-                                vy = vy * RAIL_TANGENT_KEEP + wz * BALL_R * 0.28 * railSign
+                                vy = vy * RAIL_TANGENT_KEEP - wz * BALL_R * 0.28 * railSign
                                 wz *= 0.58
                                 events.add(ShotEvent.RailHit(b.id))
                             }
@@ -457,7 +458,7 @@ object Pool3D {
                                 val targetWx = -vy / BALL_R
                                 wx = wx * 0.45 + targetWx * 0.55
                                 val railSign = if (y > 0) 1.0 else -1.0
-                                vx = vx * RAIL_TANGENT_KEEP - wz * BALL_R * 0.28 * railSign
+                                vx = vx * RAIL_TANGENT_KEEP + wz * BALL_R * 0.28 * railSign
                                 wz *= 0.58
                                 events.add(ShotEvent.RailHit(b.id))
                             }

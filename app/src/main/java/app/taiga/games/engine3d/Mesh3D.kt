@@ -118,4 +118,78 @@ object Mesh3D {
         }
         return MeshData(verts.toFloatArray(), idx.toShortArray())
     }
+
+    /**
+     * Vertical tapered cylinder centered at Z=0 spanning [-height/2 .. +height/2].
+     * Used for conical bar-box table legs, flared leveling feet, and recessed pocket wells.
+     */
+    fun taperedVerticalZ(rTop: Float, rBot: Float, height: Float, segs: Int = 20): MeshData {
+        val hz = height * 0.5f
+        val verts = ArrayList<Float>((segs + 1) * 2 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 6)
+        for (i in 0..segs) {
+            val u = i.toFloat() / segs
+            val a = u * (2f * PI.toFloat())
+            val nx = cos(a); val ny = sin(a)
+            verts.addAll(listOf(rTop * nx, rTop * ny, hz, nx, ny, 0.15f, u, 0f))
+            verts.addAll(listOf(rBot * nx, rBot * ny, -hz, nx, ny, 0.15f, u, 1f))
+        }
+        for (i in 0 until segs) {
+            val a = (i * 2).toShort()
+            val b = (a + 1).toShort()
+            val c = (a + 3).toShort()
+            val d = (a + 2).toShort()
+            idx.addAll(listOf(a, b, d, b, c, d))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /**
+     * Curved extruded arc collar (like a real brass/chrome pocket casting embedded around a pocket cutout).
+     * Centered on the pocket well at Z=0 spanning [-height/2 .. +height/2].
+     */
+    fun pocketCasting(
+        innerR: Float,
+        outerR: Float,
+        height: Float,
+        startRad: Float,
+        sweepRad: Float,
+        segs: Int = 18,
+    ): MeshData {
+        val hz = height * 0.5f
+        val verts = ArrayList<Float>((segs + 1) * 8 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 24)
+        fun pushV(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float): Short {
+            val id = (verts.size / FLOATS_PER_VERTEX).toShort()
+            verts.addAll(listOf(x, y, z, nx, ny, nz, u, v))
+            return id
+        }
+        for (i in 0 until segs) {
+            val u0 = i.toFloat() / segs
+            val u1 = (i + 1).toFloat() / segs
+            val a0 = startRad + sweepRad * u0
+            val a1 = startRad + sweepRad * u1
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            // Top cap
+            val t0 = pushV(c0 * innerR, s0 * innerR, hz, 0f, 0f, 1f, u0, 0f)
+            val t1 = pushV(c0 * outerR, s0 * outerR, hz, 0f, 0f, 1f, u0, 1f)
+            val t2 = pushV(c1 * outerR, s1 * outerR, hz, 0f, 0f, 1f, u1, 1f)
+            val t3 = pushV(c1 * innerR, s1 * innerR, hz, 0f, 0f, 1f, u1, 0f)
+            idx.addAll(listOf(t0, t1, t2, t0, t2, t3))
+            // Outer rim wall
+            val o0 = pushV(c0 * outerR, s0 * outerR, hz, c0, s0, 0f, u0, 0f)
+            val o1 = pushV(c0 * outerR, s0 * outerR, -hz, c0, s0, 0f, u0, 1f)
+            val o2 = pushV(c1 * outerR, s1 * outerR, -hz, c1, s1, 0f, u1, 1f)
+            val o3 = pushV(c1 * outerR, s1 * outerR, hz, c1, s1, 0f, u1, 0f)
+            idx.addAll(listOf(o0, o1, o2, o0, o2, o3))
+            // Inner pocket wall (facing inward into the pocket hole)
+            val n0 = pushV(c1 * innerR, s1 * innerR, hz, -c1, -s1, 0f, u1, 0f)
+            val n1 = pushV(c1 * innerR, s1 * innerR, -hz, -c1, -s1, 0f, u1, 1f)
+            val n2 = pushV(c0 * innerR, s0 * innerR, -hz, -c0, -s0, 0f, u0, 1f)
+            val n3 = pushV(c0 * innerR, s0 * innerR, hz, -c0, -s0, 0f, u0, 0f)
+            idx.addAll(listOf(n0, n1, n2, n0, n2, n3))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
 }
