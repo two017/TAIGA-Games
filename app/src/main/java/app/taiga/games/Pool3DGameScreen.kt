@@ -114,6 +114,9 @@ fun Pool3DGameScreen(
     var simFloatFrame by remember { mutableFloatStateOf(0f) }
     var shooting by remember { mutableStateOf(false) }
     var isReplay by remember { mutableStateOf(false) }
+    var replayPaused by remember { mutableStateOf(false) }
+    var replaySpeed by remember { mutableFloatStateOf(0.65f) }
+    var audioMuted by remember { mutableStateOf(PoolAudio.muted) }
     var lastShot by remember { mutableStateOf<Pool3D.ShotInput?>(null) }
     var lastShotPreBalls by remember { mutableStateOf<List<Pool3D.Ball>>(emptyList()) }
     var shotBaseYaw by remember { mutableFloatStateOf(PI.toFloat()) }
@@ -220,6 +223,7 @@ fun Pool3DGameScreen(
         placeCueMode = false
         draggingBall = false
         haptic.performHapticFeedback(Hx.open)
+        PoolAudio.playStrike(power)
 
         if (og != null && canOnline) {
             val res = simResult!!
@@ -253,19 +257,32 @@ fun Pool3DGameScreen(
         cueStrikeAnim = 0f
     }
 
-    // Smooth playback of 300 Hz simulation frames (stride=5 => 60fps real-time; 0.65x slow-mo during replay!)
+    // Smooth playback of 300 Hz simulation frames (stride=5 => 60fps real-time; variable speed during replay)
     LaunchedEffect(shooting, simResult, isReplay) {
         val res = simResult ?: return@LaunchedEffect
         if (!shooting) return@LaunchedEffect
-        val speedScale = if (isReplay) 0.65f else 1.0f
-        val fps = 60f * speedScale
         var prev = 0L
+        var lastSoundIdx = -1
+        var pocketedSeen = res.frames.firstOrNull()?.count { it.status == Pool3D.BallStatus.POCKETED } ?: 0
         while (shooting && simFloatFrame < res.frames.size - 1) {
             withFrameNanos { ns ->
                 if (prev == 0L) prev = ns
                 val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.05f)
                 prev = ns
-                simFloatFrame += dt * fps
+                if (!isReplay || !replayPaused) {
+                    val speedScale = if (isReplay) replaySpeed else 1.0f
+                    simFloatFrame = (simFloatFrame + dt * 60f * speedScale).coerceAtMost((res.frames.size - 1).toFloat())
+                }
+                val idx = simFloatFrame.roundToInt().coerceIn(0, res.frames.size - 1)
+                if (idx > lastSoundIdx && idx > 0) {
+                    val curF = res.frames[idx]
+                    val pkt = curF.count { it.status == Pool3D.BallStatus.POCKETED }
+                    if (pkt > pocketedSeen) {
+                        pocketedSeen = pkt
+                        PoolAudio.playPocket()
+                    }
+                    lastSoundIdx = idx
+                }
             }
         }
         val activeState = activeOnline?.match ?: match
@@ -282,6 +299,7 @@ fun Pool3DGameScreen(
         }
         shooting = false
         isReplay = false
+        replayPaused = false
         cuePull = 0f
         cueAlpha = 1f
     }
@@ -389,11 +407,12 @@ fun Pool3DGameScreen(
         }
     }
 
-    val aimEnd = remember(cueRender, aimYaw, renderBalls) {
+    val aimGuide = remember(cueRender, aimYaw, renderBalls, effectiveTipY) {
         if (cueRender == null) null else {
             val fx = cos(aimYaw)
             val fy = sin(aimYaw)
             var bestT = 1.6
+            var hitBall: BallRenderState? = null
             renderBalls.forEach { b ->
                 if (b.id == 0) return@forEach
                 val dx = b.x - cueRender.x
@@ -404,15 +423,49 @@ fun Pool3DGameScreen(
                 val minD = Pool3D.BALL_R * 2.0
                 if (perp2 < minD * minD) {
                     val t = proj - sqrt(minD * minD - perp2)
-                    if (t in 0.0..bestT) bestT = t
+                    if (t in 0.0..bestT) {
+                        bestT = t
+                        hitBall = b
+                    }
                 }
             }
             val maxTx = if (fx > 1e-4) (Pool3D.HALF_W - Pool3D.BALL_R - cueRender.x) / fx
             else if (fx < -1e-4) (-Pool3D.HALF_W + Pool3D.BALL_R - cueRender.x) / fx else 9.0
             val maxTy = if (fy > 1e-4) (Pool3D.HALF_H - Pool3D.BALL_R - cueRender.y) / fy
             else if (fy < -1e-4) (-Pool3D.HALF_H + Pool3D.BALL_R - cueRender.y) / fy else 9.0
-            val t = minOf(bestT, maxTx, maxTy).coerceAtLeast(0.05)
-            Pair((cueRender.x + fx * t).toFloat(), (cueRender.y + fy * t).toFloat())
+            val railT = minOf(maxTx, maxTy).coerceAtLeast(0.05)
+            val hitIsRail = railT < bestT
+            val t = if (hitIsRail) railT else bestT.coerceAtLeast(0.05)
+            val gx = cueRender.x + fx * t
+            val gy = cueRender.y + fy * t
+
+            var objEx = 0.0; var objEy = 0.0; var hasObj = false
+            var defEx = 0.0; var defEy = 0.0; var hasDef = false
+            val hb = if (!hitIsRail) hitBall else null
+            if (hb != null) {
+                val nx = hb.x - gx
+                val ny = hb.y - gy
+                val nLen = hypot(nx, ny).coerceAtLeast(1e-6)
+                val ox = nx / nLen
+                val oy = ny / nLen
+                val oLen = 0.34
+                objEx = (gx + ox * oLen).coerceIn(-Pool3D.HALF_W, Pool3D.HALF_W)
+                objEy = (gy + oy * oLen).coerceIn(-Pool3D.HALF_H, Pool3D.HALF_H)
+                hasObj = true
+
+                // Tangent 90-degree rule, gently biased forward/back by follow/draw input
+                var tx = -oy
+                var ty = ox
+                if (tx * fx + ty * fy < 0.0) { tx = -tx; ty = -ty }
+                val bias = (effectiveTipY * 0.45).coerceIn(-0.4, 0.4)
+                val dx = tx + ox * bias
+                val dy = ty + oy * bias
+                val dLen = hypot(dx, dy).coerceAtLeast(1e-6)
+                defEx = (gx + (dx / dLen) * 0.24).coerceIn(-Pool3D.HALF_W, Pool3D.HALF_W)
+                defEy = (gy + (dy / dLen) * 0.24).coerceIn(-Pool3D.HALF_H, Pool3D.HALF_H)
+                hasDef = true
+            }
+            listOf(gx.toFloat(), gy.toFloat(), objEx.toFloat(), objEy.toFloat(), if (hasObj) 1f else 0f, defEx.toFloat(), defEy.toFloat(), if (hasDef) 1f else 0f)
         }
     }
 
@@ -435,9 +488,15 @@ fun Pool3DGameScreen(
         ballInHand = ballInHandActive,
         placeCueMode = ballInHandActive && placeCueMode,
         kitchenOnly = kitchenOnly,
-        aimEndX = aimEnd?.first ?: 0f,
-        aimEndY = aimEnd?.second ?: 0f,
-        hasAimEnd = aimEnd != null && !shooting && !striking,
+        aimEndX = aimGuide?.get(0) ?: 0f,
+        aimEndY = aimGuide?.get(1) ?: 0f,
+        hasAimEnd = aimGuide != null && !shooting && !striking,
+        objEndX = aimGuide?.get(2) ?: 0f,
+        objEndY = aimGuide?.get(3) ?: 0f,
+        hasObjPath = aimGuide != null && aimGuide[4] > 0.5f && !shooting && !striking,
+        cueDeflectX = aimGuide?.get(5) ?: 0f,
+        cueDeflectY = aimGuide?.get(6) ?: 0f,
+        hasCueDeflect = aimGuide != null && aimGuide[7] > 0.5f && !shooting && !striking,
     )
 
     Box(Modifier.fillMaxSize().background(Black)) {
@@ -513,6 +572,10 @@ fun Pool3DGameScreen(
                         camMode = nextCam
                         camYawOffset = 0f
                     }
+                    Pill(if (audioMuted) "MUTE" else "SFX", if (audioMuted) Black else Paper, if (audioMuted) Paper else Black) {
+                        audioMuted = !audioMuted
+                        PoolAudio.muted = audioMuted
+                    }
                     if (canOnline) {
                         Pill("ONLINE", if (activeOnline != null) Orange else Paper, Black) { showOnline = !showOnline }
                     }
@@ -575,6 +638,24 @@ fun Pool3DGameScreen(
                         )
                     }
                 }
+                if (isReplay) {
+                    Pill(if (replayPaused) "PLAY" else "PAUSE", Orange, Black) {
+                        replayPaused = !replayPaused
+                    }
+                    val speedLabel = when (replaySpeed) {
+                        0.5f -> "0.5×"
+                        1.0f -> "1×"
+                        2.0f -> "2×"
+                        else -> "${replaySpeed}×"
+                    }
+                    Pill(speedLabel, Paper, Black) {
+                        replaySpeed = when {
+                            replaySpeed < 0.8f -> 1.0f
+                            replaySpeed < 1.5f -> 2.0f
+                            else -> 0.5f
+                        }
+                    }
+                }
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))
@@ -583,7 +664,7 @@ fun Pool3DGameScreen(
                 ) {
                     BasicText(
                         when {
-                            isReplay -> "REPLAY · 0.65×"
+                            isReplay -> if (replayPaused) "REPLAY · PAUSED" else "REPLAY · ${replaySpeed}×"
                             activeMatch.winner != null -> "${activeMatch.winner} WON"
                             ballInHandActive && kitchenOnly -> "DRAG CUE · KITCHEN"
                             ballInHandActive -> "BALL IN HAND"

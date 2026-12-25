@@ -50,6 +50,12 @@ data class Pool3DSceneState(
     val aimEndX: Float = 0f,
     val aimEndY: Float = 0f,
     val hasAimEnd: Boolean = false,
+    val objEndX: Float = 0f,
+    val objEndY: Float = 0f,
+    val hasObjPath: Boolean = false,
+    val cueDeflectX: Float = 0f,
+    val cueDeflectY: Float = 0f,
+    val hasCueDeflect: Boolean = false,
 )
 
 private class GpuMesh(data: MeshData) {
@@ -516,8 +522,34 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                     drawMesh(
                         ringMesh,
                         Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)),
-                        0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, 0.30f,
+                        0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, 0.34f,
                     )
+                }
+                if (s.hasObjPath) {
+                    val odx = s.objEndX - s.aimEndX
+                    val ody = s.objEndY - s.aimEndY
+                    val olen = sqrt(odx * odx + ody * ody)
+                    if (olen > 0.03f) {
+                        val oYaw = kotlin.math.atan2(ody, odx)
+                        val mObj = Mat4.multiply(
+                            Mat4.translate((s.aimEndX + s.objEndX) * 0.5f, (s.aimEndY + s.objEndY) * 0.5f, 0.0029f),
+                            Mat4.multiply(Mat4.rotateZ(oYaw), Mat4.scale(olen, 1.15f, 1f)),
+                        )
+                        drawMesh(aimSegMesh, mObj, 0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, 0.72f)
+                    }
+                }
+                if (s.hasCueDeflect) {
+                    val cdx = s.cueDeflectX - s.aimEndX
+                    val cdy = s.cueDeflectY - s.aimEndY
+                    val clen = sqrt(cdx * cdx + cdy * cdy)
+                    if (clen > 0.03f) {
+                        val cYaw = kotlin.math.atan2(cdy, cdx)
+                        val mDef = Mat4.multiply(
+                            Mat4.translate((s.aimEndX + s.cueDeflectX) * 0.5f, (s.aimEndY + s.cueDeflectY) * 0.5f, 0.0027f),
+                            Mat4.multiply(Mat4.rotateZ(cYaw), Mat4.scale(clen, 0.78f, 1f)),
+                        )
+                        drawMesh(aimSegMesh, mDef, 0, 0.78f, 0.92f, 1.0f, 0f, 4f, 0f, 0f, 0.44f)
+                    }
                 }
             }
 

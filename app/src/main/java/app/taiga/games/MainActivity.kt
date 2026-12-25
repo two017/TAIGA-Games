@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class GameRoute { HOME, POOL3D, HAND_CRICKET, LUDO, DOTS, DAILY_WORD, SIGNAL_ROOM }
+private enum class GameRoute { HOME, POOL3D, MARBLE_RACE, HAND_CRICKET, LUDO, DOTS, DAILY_WORD, SIGNAL_ROOM }
 
 private data class GameTile(
     val route: GameRoute,
@@ -64,8 +64,15 @@ private val GAME_TILES = listOf(
         "pool",
         "Pool 3D",
         "OPENGL ES 3.0 · 3D",
-        "8-Ball & 2–5P Cutthroat, action-following broadcast camera, 0.65× slow-mo replay, animated draw/follow/English cue stick, pool-hall lighting & online sync.",
+        "8-Ball & 2–5P Cutthroat, ghost target & deflection lines, procedural audio foley, replay speed/pause controls, action camera & online sync.",
         highlight = true,
+    ),
+    GameTile(
+        GameRoute.MARBLE_RACE,
+        "duel",
+        "Marble Race",
+        "OPENGL ES 3.0 · 3D",
+        "Seeded 5-marble downhill 3D track with bumpers, guardrails, LEAD/PACK/ORBIT broadcast camera, and live leaderboard.",
     ),
     GameTile(
         GameRoute.HAND_CRICKET,
@@ -209,6 +216,7 @@ fun TaigaGamesApp() {
             }
         }
         GameRoute.POOL3D -> Pool3DGameScreen(who, onlineReady) { route = GameRoute.HOME }
+        GameRoute.MARBLE_RACE -> MarbleRaceScreen(who) { route = GameRoute.HOME }
         GameRoute.HAND_CRICKET -> HandCricketLive(who, matchRepo, verified) { route = GameRoute.HOME }
         GameRoute.LUDO -> LudoHub(who, matchRepo, verified) { route = GameRoute.HOME }
         GameRoute.DOTS -> DotsBoxesScreen(who, onlineReady) { route = GameRoute.HOME }
