@@ -1,0 +1,2 @@
+-keep class app.taiga.games.** { *; }
+-dontwarn com.google.firebase.**

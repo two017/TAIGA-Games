@@ -1,0 +1,121 @@
+package app.taiga.games.engine3d
+
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Interleaved vertex buffer: position(3), normal(3), uv(2) = 8 floats per vertex. */
+class MeshData(val vertices: FloatArray, val indices: ShortArray)
+
+object Mesh3D {
+    const val FLOATS_PER_VERTEX = 8
+
+    /** Builds a unit UV sphere (radius = 1) with smooth normals and equirectangular UVs. */
+    fun sphere(stacks: Int = 20, slices: Int = 32): MeshData {
+        val verts = ArrayList<Float>((stacks + 1) * (slices + 1) * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(stacks * slices * 6)
+        for (i in 0..stacks) {
+            val v = i.toFloat() / stacks
+            val phi = v * PI.toFloat()
+            val sinP = sin(phi)
+            val cosP = cos(phi)
+            for (j in 0..slices) {
+                val u = j.toFloat() / slices
+                val theta = u * (2f * PI.toFloat())
+                val x = sinP * cos(theta)
+                val y = sinP * sin(theta)
+                val z = cosP
+                verts.add(x); verts.add(y); verts.add(z)
+                verts.add(x); verts.add(y); verts.add(z)
+                verts.add(u); verts.add(v)
+            }
+        }
+        val row = slices + 1
+        for (i in 0 until stacks) {
+            for (j in 0 until slices) {
+                val a = (i * row + j).toShort()
+                val b = ((i + 1) * row + j).toShort()
+                val c = ((i + 1) * row + j + 1).toShort()
+                val d = (i * row + j + 1).toShort()
+                idx.add(a); idx.add(b); idx.add(d)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /** Builds a flat horizontal quad centered at (0, 0, 0) spanning [-hw..hw] x [-hh..hh]. */
+    fun quadXY(hw: Float, hh: Float, uScale: Float = 1f, vScale: Float = 1f): MeshData {
+        val v = floatArrayOf(
+            -hw, -hh, 0f, 0f, 0f, 1f, 0f, vScale,
+            hw, -hh, 0f, 0f, 0f, 1f, uScale, vScale,
+            hw, hh, 0f, 0f, 0f, 1f, uScale, 0f,
+            -hw, hh, 0f, 0f, 0f, 1f, 0f, 0f,
+        )
+        val i = shortArrayOf(0, 1, 2, 0, 2, 3)
+        return MeshData(v, i)
+    }
+
+    /** Builds an axis-aligned box with flat-shaded face normals. */
+    fun box(sx: Float, sy: Float, sz: Float): MeshData {
+        val hx = sx * 0.5f; val hy = sy * 0.5f; val hz = sz * 0.5f
+        val verts = ArrayList<Float>(24 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(36)
+        fun face(nx: Float, ny: Float, nz: Float, p0: FloatArray, p1: FloatArray, p2: FloatArray, p3: FloatArray) {
+            val base = (verts.size / FLOATS_PER_VERTEX).toShort()
+            verts.addAll(listOf(p0[0], p0[1], p0[2], nx, ny, nz, 0f, 1f))
+            verts.addAll(listOf(p1[0], p1[1], p1[2], nx, ny, nz, 1f, 1f))
+            verts.addAll(listOf(p2[0], p2[1], p2[2], nx, ny, nz, 1f, 0f))
+            verts.addAll(listOf(p3[0], p3[1], p3[2], nx, ny, nz, 0f, 0f))
+            idx.addAll(listOf(base, (base + 1).toShort(), (base + 2).toShort(), base, (base + 2).toShort(), (base + 3).toShort()))
+        }
+        face(0f, 0f, 1f, floatArrayOf(-hx, -hy, hz), floatArrayOf(hx, -hy, hz), floatArrayOf(hx, hy, hz), floatArrayOf(-hx, hy, hz))
+        face(0f, 0f, -1f, floatArrayOf(-hx, hy, -hz), floatArrayOf(hx, hy, -hz), floatArrayOf(hx, -hy, -hz), floatArrayOf(-hx, -hy, -hz))
+        face(1f, 0f, 0f, floatArrayOf(hx, -hy, -hz), floatArrayOf(hx, hy, -hz), floatArrayOf(hx, hy, hz), floatArrayOf(hx, -hy, hz))
+        face(-1f, 0f, 0f, floatArrayOf(-hx, hy, -hz), floatArrayOf(-hx, -hy, -hz), floatArrayOf(-hx, -hy, hz), floatArrayOf(-hx, hy, hz))
+        face(0f, 1f, 0f, floatArrayOf(hx, hy, -hz), floatArrayOf(-hx, hy, -hz), floatArrayOf(-hx, hy, hz), floatArrayOf(hx, hy, hz))
+        face(0f, -1f, 0f, floatArrayOf(-hx, -hy, -hz), floatArrayOf(hx, -hy, -hz), floatArrayOf(hx, -hy, hz), floatArrayOf(-hx, -hy, hz))
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /**
+     * Builds a tapered cylinder along the -X axis (tip at x = 0 with radius r0, butt at x = -length with radius r1).
+     * Used for the 3D wooden cue stick!
+     */
+    fun taperedStick(r0: Float, r1: Float, length: Float, segs: Int = 16): MeshData {
+        val verts = ArrayList<Float>((segs + 1) * 2 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 6)
+        for (i in 0..segs) {
+            val u = i.toFloat() / segs
+            val a = u * (2f * PI.toFloat())
+            val ny = cos(a)
+            val nz = sin(a)
+            verts.addAll(listOf(0f, r0 * ny, r0 * nz, 0f, ny, nz, u, 0f))
+            verts.addAll(listOf(-length, r1 * ny, r1 * nz, 0f, ny, nz, u, 1f))
+        }
+        for (i in 0 until segs) {
+            val a = (i * 2).toShort()
+            val b = (a + 1).toShort()
+            val c = (a + 3).toShort()
+            val d = (a + 2).toShort()
+            idx.addAll(listOf(a, b, d, b, c, d))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /** Builds a flat disc on Z = 0 for pocket wells and table diamonds. */
+    fun discXY(radius: Float, segs: Int = 20): MeshData {
+        val verts = ArrayList<Float>((segs + 2) * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 3)
+        verts.addAll(listOf(0f, 0f, 0f, 0f, 0f, 1f, 0.5f, 0.5f))
+        for (i in 0..segs) {
+            val a = (i.toFloat() / segs) * (2f * PI.toFloat())
+            val x = cos(a); val y = sin(a)
+            verts.addAll(listOf(x * radius, y * radius, 0f, 0f, 0f, 1f, 0.5f + x * 0.5f, 0.5f + y * 0.5f))
+        }
+        for (i in 1..segs) {
+            idx.addAll(listOf(0, i.toShort(), (i + 1).toShort()))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+}
