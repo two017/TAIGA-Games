@@ -20,6 +20,21 @@ class CameraRig(
         TOP("TOP"),
     }
 
+    enum class DirectorEventKind { POCKET, SCRATCH, CLEAR, OFF_TABLE }
+
+    data class DirectorEvent(
+        val frameIdx: Int,
+        val ballId: Int,
+        val kind: DirectorEventKind,
+        val x: Float,
+        val y: Float,
+    )
+
+    data class DirectedFrame(
+        val camera: OrbitCamera,
+        val timeScale: Float,
+    )
+
     var current: OrbitCamera = initial
         private set
 
@@ -198,21 +213,6 @@ class CameraRig(
         }
 
         // ───────── Trajectory-aware cinematic shot director ─────────
-
-        enum class DirectorEventKind { POCKET, SCRATCH, CLEAR, OFF_TABLE }
-
-        data class DirectorEvent(
-            val frameIdx: Int,
-            val ballId: Int,
-            val kind: DirectorEventKind,
-            val x: Float,
-            val y: Float,
-        )
-
-        data class DirectedFrame(
-            val camera: OrbitCamera,
-            val timeScale: Float,
-        )
 
         /**
          * Directs the live shot or replay camera from the precomputed simulation trajectory:
