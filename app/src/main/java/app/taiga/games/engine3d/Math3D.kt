@@ -96,6 +96,16 @@ object Mat4 {
         )
     }
 
+    fun rotateX(rad: Float): FloatArray {
+        val c = cos(rad); val s = sin(rad)
+        return floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, c, s, 0f,
+            0f, -s, c, 0f,
+            0f, 0f, 0f, 1f,
+        )
+    }
+
     fun rotateZ(rad: Float): FloatArray {
         val c = cos(rad); val s = sin(rad)
         return floatArrayOf(
