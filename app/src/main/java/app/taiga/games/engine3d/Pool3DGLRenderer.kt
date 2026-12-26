@@ -57,6 +57,7 @@ data class Pool3DSceneState(
     val hasCueDeflect: Boolean = false,
     val tableCallText: String = "",
     val tableCallIsFoul: Boolean = false,
+    val isSnooker: Boolean = false,
 )
 
 private class GpuMesh(data: MeshData) {
@@ -150,11 +151,13 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private lateinit var wallLongMesh: GpuMesh
     private lateinit var wallShortMesh: GpuMesh
     private lateinit var feltMesh: GpuMesh
-    private lateinit var railHalfLongMesh: GpuMesh
+    private lateinit var railHalfLongLMesh: GpuMesh
+    private lateinit var railHalfLongRMesh: GpuMesh
     private lateinit var railShortMesh: GpuMesh
     private lateinit var trimHalfLongMesh: GpuMesh
     private lateinit var trimShortMesh: GpuMesh
-    private lateinit var cushionHalfLongMesh: GpuMesh
+    private lateinit var cushionHalfLongLMesh: GpuMesh
+    private lateinit var cushionHalfLongRMesh: GpuMesh
     private lateinit var cushionShortMesh: GpuMesh
     private lateinit var apronMesh: GpuMesh
     private lateinit var apronEndSlotMesh: GpuMesh
@@ -186,6 +189,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private var callDecalTex = 0
     private var lastCallKey = ""
     private lateinit var kitchenQuadMesh: GpuMesh
+    private lateinit var snookerDDiscMesh: GpuMesh
+    private lateinit var snookerDArcMesh: GpuMesh
     private lateinit var callDecalMesh: GpuMesh
 
     private var viewW = 1
@@ -275,62 +280,74 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val railW = 0.092f
         val cushW = 0.022f
         val railH = railTopZ + 0.022f
-        val trimW = 0.012f
-        val cornerGap = 0.066f
-        val sideGap = 0.056f
+        val trimW = 0.010f
+        // Pull rails closer around pockets so castings wrap flush with zero overhanging ears
+        val cornerGap = 0.044f
+        val sideGap = 0.042f
 
         val halfLongLen = (hw - cornerGap - sideGap).coerceAtLeast(0.15f)
         val shortLen = (hh * 2f - cornerGap * 2f).coerceAtLeast(0.2f)
 
-        feltMesh = GpuMesh(Mesh3D.quadXY(hw + 0.022f, hh + 0.022f, 3.2f, 1.6f))
+        feltMesh = GpuMesh(Mesh3D.quadXY(hw + 0.020f, hh + 0.020f, 3.2f, 1.6f))
         kitchenQuadMesh = GpuMesh(Mesh3D.quadXY(hw * 0.25f, hh, 1.5f, 3.0f))
-        // Matches 640×192 texture aspect ratio cleanly for wrapped multi-line felt text
-        callDecalMesh = GpuMesh(Mesh3D.quadXY(0.32f, 0.096f, 1f, 1f))
-        railHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, railW, railH))
-        railShortMesh = GpuMesh(Mesh3D.box(railW, shortLen, railH))
-        trimHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, trimW, railH + 0.002f))
-        trimShortMesh = GpuMesh(Mesh3D.box(trimW, shortLen, railH + 0.002f))
-        cushionHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen - 0.004f, cushW, railTopZ * 0.72f))
-        cushionShortMesh = GpuMesh(Mesh3D.box(cushW, shortLen - 0.004f, railTopZ * 0.72f))
-        apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 2.0f, hh * 2f + railW * 2.0f, 0.17f))
-        pocketWellMesh = GpuMesh(Mesh3D.discXY(0.052f, 24))
+        snookerDDiscMesh = GpuMesh(Mesh3D.semiDiscNegX(0.15f, 32))
+        snookerDArcMesh = GpuMesh(Mesh3D.semiArcNegX(0.15f, 0.0042f, 36))
+        // Matches 960×288 texture aspect ratio laid BIG across the long X-axis of the table!
+        callDecalMesh = GpuMesh(Mesh3D.quadXY(0.56f, 0.168f, 1f, 1f))
 
-        // Corner pocket: flush brushed chrome corner plate + molded dark rubber U-liner (matches real table corner!)
+        // Tapered wooden rails meeting the corner/side pocket throats organically
+        railHalfLongLMesh = GpuMesh(Mesh3D.beveledBarX(halfLongLen, railW, railH, bevelLeft = 0.028f, bevelRight = 0.018f))
+        railHalfLongRMesh = GpuMesh(Mesh3D.beveledBarX(halfLongLen, railW, railH, bevelLeft = 0.018f, bevelRight = 0.028f))
+        railShortMesh = GpuMesh(Mesh3D.beveledBarX(shortLen, railW, railH, bevelLeft = 0.028f, bevelRight = 0.028f))
+
+        trimHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, trimW, railH + 0.001f))
+        trimShortMesh = GpuMesh(Mesh3D.box(trimW, shortLen, railH + 0.001f))
+
+        // Angled rubber cushion jaws (like real Diamond/Supreme/Brunswick pocket throats!)
+        val cushH = railTopZ * 0.72f
+        cushionHalfLongLMesh = GpuMesh(Mesh3D.beveledBarX(halfLongLen + 0.008f, cushW, cushH, bevelLeft = 0.026f, bevelRight = 0.016f))
+        cushionHalfLongRMesh = GpuMesh(Mesh3D.beveledBarX(halfLongLen + 0.008f, cushW, cushH, bevelLeft = 0.016f, bevelRight = 0.026f))
+        cushionShortMesh = GpuMesh(Mesh3D.beveledBarX(shortLen + 0.008f, cushW, cushH, bevelLeft = 0.026f, bevelRight = 0.026f))
+
+        apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 1.98f, hh * 2f + railW * 1.98f, 0.17f))
+        pocketWellMesh = GpuMesh(Mesh3D.pocketWell(0.050f, 0.11f, 24))
+
+        // Corner pocket: flush brushed satin-brass/gunmetal wrap hugging rail outer edge with zero ear overhang!
         cornerCastMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = 0.056f,
-                outerR = 0.092f,
-                height = railH + 0.002f,
-                startRad = (-PI * 0.08).toFloat(),
-                sweepRad = (PI * 1.16).toFloat(),
+                innerR = 0.054f,
+                outerR = railW + 0.004f,
+                height = railH + 0.0015f,
+                startRad = (PI * 0.06).toFloat(),
+                sweepRad = (PI * 0.88).toFloat(),
                 segs = 24,
             ),
         )
         cornerLeatherMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = 0.048f,
-                outerR = 0.058f,
+                innerR = 0.047f,
+                outerR = 0.055f,
                 height = railH + 0.001f,
-                startRad = (-PI * 0.12).toFloat(),
-                sweepRad = (PI * 1.24).toFloat(),
+                startRad = (PI * 0.02).toFloat(),
+                sweepRad = (PI * 0.96).toFloat(),
                 segs = 24,
             ),
         )
-        // Side pocket: tight dark molded rubber U-liner sitting 100% flush INSIDE the walnut rail width!
+        // Side pocket: tight flush molded liner whose outer edge lands cleanly inside the long rail edge!
         sideCastMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = 0.053f,
-                outerR = 0.068f,
+                innerR = 0.051f,
+                outerR = railW - 0.012f,
                 height = railH + 0.0015f,
-                startRad = 0f,
-                sweepRad = PI.toFloat(),
+                startRad = 0.02f,
+                sweepRad = (PI - 0.04).toFloat(),
                 segs = 22,
             ),
         )
         sideLeatherMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = 0.046f,
-                outerR = 0.055f,
+                innerR = 0.044f,
+                outerR = 0.052f,
                 height = railH + 0.001f,
                 startRad = 0f,
                 sweepRad = PI.toFloat(),
@@ -423,8 +440,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         // 4. Worsted tournament baize felt
         drawMesh(feltMesh, Mat4.identity(), feltTex, 1f, 1f, 1f, 0.05f, 8f, 0.04f)
 
-        // 5. Head string, diagonal-hatched kitchen zone & on-felt last-shot call stencil
-        val headX = -s.halfW * 0.5f
+        // 5. Head string / baulk line, diagonal-hatched kitchen (or Snooker D) & big light-green felt call
+        val headX = if (s.isSnooker) -s.halfW * 0.52f else -s.halfW * 0.5f
         val callKey = "${s.tableCallIsFoul}|${s.tableCallText}"
         if (callKey != lastCallKey) {
             lastCallKey = callKey
@@ -435,59 +452,88 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             }
         }
         if (s.ballInHand && s.kitchenOnly) {
-            drawMesh(
-                kitchenQuadMesh,
-                Mat4.translate(-s.halfW * 0.75f, 0f, 0.0014f),
-                kitchenHatchTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.85f, unlit = true,
-            )
-            drawMesh(
-                aimSegMesh,
-                Mat4.multiply(Mat4.translate(headX, 0f, 0.002f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 1.5f, 1f))),
-                0, 0.66f, 0.94f, 0.75f, 0f, 4f, 0f, 0f, 0.78f, unlit = true,
-            )
+            if (s.isSnooker) {
+                drawMesh(
+                    snookerDDiscMesh,
+                    Mat4.translate(headX, 0f, 0.0014f),
+                    kitchenHatchTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.92f, unlit = true,
+                )
+                drawMesh(
+                    snookerDArcMesh,
+                    Mat4.translate(headX, 0f, 0.0020f),
+                    0, 0.68f, 0.98f, 0.78f, 0f, 4f, 0f, 0f, 0.88f, unlit = true,
+                )
+                drawMesh(
+                    aimSegMesh,
+                    Mat4.multiply(Mat4.translate(headX, 0f, 0.002f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 1.3f, 1f))),
+                    0, 0.68f, 0.98f, 0.78f, 0f, 4f, 0f, 0f, 0.76f, unlit = true,
+                )
+            } else {
+                drawMesh(
+                    kitchenQuadMesh,
+                    Mat4.translate(-s.halfW * 0.75f, 0f, 0.0014f),
+                    kitchenHatchTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.90f, unlit = true,
+                )
+                drawMesh(
+                    aimSegMesh,
+                    Mat4.multiply(Mat4.translate(headX, 0f, 0.002f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 1.4f, 1f))),
+                    0, 0.68f, 0.98f, 0.78f, 0f, 4f, 0f, 0f, 0.80f, unlit = true,
+                )
+            }
         } else {
             drawMesh(
                 aimSegMesh,
                 Mat4.multiply(Mat4.translate(headX, 0f, 0.0015f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 0.7f, 1f))),
-                0, 0.96f, 0.95f, 0.91f, 0f, 4f, 0f, 0f, 0.22f, unlit = true,
+                0, 0.90f, 0.98f, 0.92f, 0f, 4f, 0f, 0f, 0.28f, unlit = true,
             )
+            if (s.isSnooker) {
+                drawMesh(
+                    snookerDArcMesh,
+                    Mat4.translate(headX, 0f, 0.0016f),
+                    0, 0.90f, 0.98f, 0.92f, 0f, 4f, 0f, 0f, 0.30f, unlit = true,
+                )
+            }
         }
         if (s.tableCallText.isNotBlank() && callDecalTex != 0) {
-            // Rotate -90 deg so the text reads cleanly left-to-right on portrait phones!
+            // Laid BIG across the long X-axis of the table (easy to read, subtle light green on dark baize!)
             drawMesh(
                 callDecalMesh,
-                Mat4.multiply(Mat4.translate(0.10f, 0f, 0.0017f), Mat4.rotateZ((-PI / 2.0).toFloat())),
-                callDecalTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.90f, unlit = true,
+                Mat4.translate(0.0f, 0f, 0.0018f),
+                callDecalTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.92f, unlit = true,
             )
         }
 
-        // 6. Segmented bar-box rails (tight pocket cutouts matching real tables!)
+        // 6. Segmented beveled bar-box rails & angled rubber cushion jaws
         val railW = 0.092f
         val railZ = s.railTopZ * 0.5f - 0.011f
-        val cushZ = s.railTopZ * 0.36f
-        val cornerGap = 0.066f
-        val sideGap = 0.056f
+        val cushZ = if (s.isSnooker) s.ballR * 0.82f else s.railTopZ * 0.36f
+        val cornerGap = 0.044f
+        val sideGap = 0.042f
         val segCenterX = (s.halfW - cornerGap + sideGap) * 0.5f
         val longRailY = s.halfH + railW * 0.5f
         val shortRailX = s.halfW + railW * 0.5f
-        val trimLongY = s.halfH + railW + 0.004f
-        val trimShortX = s.halfW + railW + 0.004f
+        val trimLongY = s.halfH + railW + 0.003f
+        val trimShortX = s.halfW + railW + 0.003f
 
         for (sy in listOf(-1f, 1f)) {
+            val rot = if (sy > 0f) 0f else PI.toFloat()
             for (sx in listOf(-1f, 1f)) {
-                drawMesh(railHalfLongMesh, Mat4.translate(sx * segCenterX, sy * longRailY, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.10f)
-                drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.54f, 0.54f, 0.56f, 0.72f, 56f, 0.34f, metallic = 0.88f)
-                drawMesh(cushionHalfLongMesh, Mat4.translate(sx * segCenterX, sy * (s.halfH + 0.009f), cushZ), 0, 0.03f, 0.30f, 0.21f, 0.08f, 12f, 0.04f)
+                val railMesh = if (sx * sy < 0f) railHalfLongLMesh else railHalfLongRMesh
+                val cushMesh = if (sx * sy < 0f) cushionHalfLongLMesh else cushionHalfLongRMesh
+                drawMesh(railMesh, Mat4.multiply(Mat4.translate(sx * segCenterX, sy * longRailY, railZ), Mat4.rotateZ(rot)), walnutTex, 1f, 1f, 1f, 0.30f, 38f, 0.12f)
+                drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.62f, 0.55f, 0.40f, 0.78f, 60f, 0.40f, metallic = 0.88f)
+                drawMesh(cushMesh, Mat4.multiply(Mat4.translate(sx * segCenterX, sy * (s.halfH + 0.008f), cushZ), Mat4.rotateZ(rot)), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
             }
         }
         for (sx in listOf(-1f, 1f)) {
-            drawMesh(railShortMesh, Mat4.translate(sx * shortRailX, 0f, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.10f)
-            drawMesh(trimShortMesh, Mat4.translate(sx * trimShortX, 0f, railZ), 0, 0.54f, 0.54f, 0.56f, 0.72f, 56f, 0.34f, metallic = 0.88f)
-            drawMesh(cushionShortMesh, Mat4.translate(sx * (s.halfW + 0.009f), 0f, cushZ), 0, 0.03f, 0.30f, 0.21f, 0.08f, 12f, 0.04f)
+            val rot = if (sx < 0f) (PI / 2.0).toFloat() else (-PI / 2.0).toFloat()
+            drawMesh(railShortMesh, Mat4.multiply(Mat4.translate(sx * shortRailX, 0f, railZ), Mat4.rotateZ(rot)), walnutTex, 1f, 1f, 1f, 0.30f, 38f, 0.12f)
+            drawMesh(trimShortMesh, Mat4.translate(sx * trimShortX, 0f, railZ), 0, 0.62f, 0.55f, 0.40f, 0.78f, 60f, 0.40f, metallic = 0.88f)
+            drawMesh(cushionShortMesh, Mat4.multiply(Mat4.translate(sx * (s.halfW + 0.008f), 0f, cushZ), Mat4.rotateZ(rot)), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
         }
 
-        // 7. Embedded pockets: brushed chrome corner plates + flush molded charcoal rubber liners (zero bulge!)
-        val cOff = 0.006f
+        // 7. Embedded flush pockets: satin-brass corner wraps + flush molded dark liners + recessed deep wells
+        val cOff = 0.004f
         val corners = listOf(
             Triple(-s.halfW - cOff, -s.halfH - cOff, PI.toFloat() * 0.75f),
             Triple(s.halfW + cOff, -s.halfH - cOff, -PI.toFloat() * 0.75f),
@@ -495,20 +541,20 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             Triple(-s.halfW - cOff, s.halfH + cOff, PI.toFloat() * 0.25f),
         )
         corners.forEach { (px, py, rotZ) ->
-            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.001f), Mat4.rotateZ(rotZ))
-            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0014f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
-            drawMesh(cornerLeatherMesh, tMat, 0, 0.06f, 0.06f, 0.065f, 0.20f, 20f, 0.06f)
-            drawMesh(cornerCastMesh, tMat, 0, 0.62f, 0.63f, 0.66f, 0.82f, 64f, 0.44f, metallic = 0.90f)
+            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.0005f), Mat4.rotateZ(rotZ))
+            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0008f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
+            drawMesh(cornerLeatherMesh, tMat, 0, 0.045f, 0.042f, 0.045f, 0.20f, 20f, 0.06f)
+            drawMesh(cornerCastMesh, tMat, 0, 0.72f, 0.60f, 0.36f, 0.88f, 72f, 0.46f, metallic = 0.92f)
         }
         val sides = listOf(
-            Triple(0f, -s.halfH - 0.022f, PI.toFloat()),
-            Triple(0f, s.halfH + 0.022f, 0f),
+            Triple(0f, -s.halfH - 0.012f, PI.toFloat()),
+            Triple(0f, s.halfH + 0.012f, 0f),
         )
         sides.forEach { (px, py, rotZ) ->
-            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.001f), Mat4.rotateZ(rotZ))
-            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0014f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
-            drawMesh(sideLeatherMesh, tMat, 0, 0.05f, 0.05f, 0.056f, 0.18f, 18f, 0.05f)
-            drawMesh(sideCastMesh, tMat, 0, 0.14f, 0.14f, 0.155f, 0.36f, 34f, 0.16f, metallic = 0.42f)
+            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.0005f), Mat4.rotateZ(rotZ))
+            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0008f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
+            drawMesh(sideLeatherMesh, tMat, 0, 0.045f, 0.042f, 0.045f, 0.18f, 18f, 0.05f)
+            drawMesh(sideCastMesh, tMat, 0, 0.18f, 0.16f, 0.15f, 0.42f, 38f, 0.18f, metallic = 0.55f)
         }
 
         // 8. Warm champagne-gold inlaid diamond sights + chalk cube on foot rail

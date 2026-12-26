@@ -368,6 +368,10 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
                 verts.addAll(listOf(rx, ry, p.z, nx, ny, nz, u, 1f))
             }
             for (i in 0 until samples.size - 1) {
+                if (preset.hasFunnel) {
+                    val midS = (samples[i].s + samples[i + 1].s) * 0.5f
+                    if (midS > MarbleRaceEngine.FUNNEL_ENTRY_S + 0.05f && midS < MarbleRaceEngine.FUNNEL_EXIT_S - 0.15f) continue
+                }
                 val a = (i * 2).toShort()
                 val b = (a + 1).toShort()
                 val c = (a + 2).toShort()
@@ -401,6 +405,10 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
                     verts.addAll(listOf(ox, oy, p.z, -nx, -ny, 0.2f, u, 1f))
                 }
                 for (i in 0 until samples.size - 1) {
+                    if (preset.hasFunnel) {
+                        val midS = (samples[i].s + samples[i + 1].s) * 0.5f
+                        if (midS > MarbleRaceEngine.FUNNEL_ENTRY_S + 0.05f && midS < MarbleRaceEngine.FUNNEL_EXIT_S - 0.15f) continue
+                    }
                     val b0 = baseOffset + i * 4
                     val b1 = baseOffset + (i + 1) * 4
                     // inner face

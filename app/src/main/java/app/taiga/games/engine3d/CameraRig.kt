@@ -196,5 +196,138 @@ class CameraRig(
                 target = Vec3(tx, ty, 0.032f),
             )
         }
+
+        // ───────── Trajectory-aware cinematic shot director ─────────
+
+        enum class DirectorEventKind { POCKET, SCRATCH, CLEAR, OFF_TABLE }
+
+        data class DirectorEvent(
+            val frameIdx: Int,
+            val ballId: Int,
+            val kind: DirectorEventKind,
+            val x: Float,
+            val y: Float,
+        )
+
+        data class DirectedFrame(
+            val camera: OrbitCamera,
+            val timeScale: Float,
+        )
+
+        /**
+         * Directs the live shot or replay camera from the precomputed simulation trajectory:
+         * - Single ball dropping in a pocket -> tracks that ball & pocket cleanly
+         * - Scratch / cue off table -> focuses on the cue ball
+         * - Jump clearance -> low side glide highlighting the cue ball sailing over the blocker
+         * - 2+ concurrent events within ~0.67 s -> top-down overview of the full table
+         * - Automatically slows playback around clearances, pockets, and scratches!
+         */
+        fun directActionShot(
+            events: List<DirectorEvent>,
+            curFrameIdx: Int,
+            positionsById: Map<Int, Vec3>,
+            speedsById: Map<Int, Float>,
+            baseYawRad: Float,
+            isReplay: Boolean,
+            replayProgress: Float,
+            tableHalfW: Float,
+            tableHalfH: Float,
+        ): DirectedFrame {
+            // Look ahead slightly (~0.45 s) and behind (~0.35 s) so camera anticipates action smoothly
+            val window = events.filter { it.frameIdx in (curFrameIdx - 22)..(curFrameIdx + 34) }
+            val distinctBeats = window.distinctBy { it.kind to it.ballId }
+
+            // Compute smooth automatic slow-motion scale inside key moments
+            var timeScale = 1.0f
+            for (ev in events) {
+                val df = kotlin.math.abs(ev.frameIdx - curFrameIdx)
+                val radius = when (ev.kind) {
+                    DirectorEventKind.CLEAR -> 20
+                    DirectorEventKind.POCKET, DirectorEventKind.SCRATCH -> 22
+                    DirectorEventKind.OFF_TABLE -> 18
+                }
+                if (df < radius) {
+                    val targetMin = when (ev.kind) {
+                        DirectorEventKind.CLEAR -> 0.34f
+                        DirectorEventKind.SCRATCH -> 0.40f
+                        DirectorEventKind.POCKET -> 0.44f
+                        DirectorEventKind.OFF_TABLE -> 0.48f
+                    }
+                    val t = df.toFloat() / radius.toFloat()
+                    // Smoothstep ease out of slow-mo back to 1.0x
+                    val ease = t * t * (3f - 2f * t)
+                    val s = targetMin + (1f - targetMin) * ease
+                    if (s < timeScale) timeScale = s
+                }
+            }
+
+            // Multiple simultaneous notable events -> crisp top-down overview of the entire table
+            if (distinctBeats.size >= 2) {
+                val cam = OrbitCamera(
+                    yawRad = (-PI / 2.0).toFloat(),
+                    pitchRad = 1.44f,
+                    distance = 2.24f,
+                    target = Vec3(0f, 0f, 0.02f),
+                )
+                return DirectedFrame(cam, timeScale)
+            }
+
+            // Single high-drama beat -> frame the star of the moment directly!
+            val primary = distinctBeats.firstOrNull()
+            if (primary != null) {
+                val pNow = positionsById[primary.ballId] ?: Vec3(primary.x, primary.y, 0.032f)
+                val targetPt = Vec3(
+                    pNow.x * 0.55f + primary.x * 0.45f,
+                    pNow.y * 0.55f + primary.y * 0.45f,
+                    pNow.z.coerceIn(0.02f, 0.16f),
+                )
+                val cam = when (primary.kind) {
+                    DirectorEventKind.CLEAR -> OrbitCamera(
+                        // Low side-angle sweep so clearing the obstacle ball pops visually in 3D
+                        yawRad = baseYawRad + (PI / 2.0).toFloat() * 0.72f,
+                        pitchRad = 0.32f,
+                        distance = 1.18f,
+                        target = targetPt,
+                    )
+                    DirectorEventKind.SCRATCH -> OrbitCamera(
+                        yawRad = baseYawRad + 0.34f,
+                        pitchRad = 0.64f,
+                        distance = 1.32f,
+                        target = targetPt,
+                    )
+                    DirectorEventKind.POCKET -> OrbitCamera(
+                        yawRad = baseYawRad + 0.42f,
+                        pitchRad = 0.62f,
+                        distance = 1.28f,
+                        target = targetPt,
+                    )
+                    DirectorEventKind.OFF_TABLE -> OrbitCamera(
+                        yawRad = baseYawRad + 0.50f,
+                        pitchRad = 0.46f,
+                        distance = 1.56f,
+                        target = targetPt,
+                    )
+                }
+                return DirectedFrame(cam, timeScale)
+            }
+
+            // Default flowing speed-weighted action tracking
+            val posList = ArrayList<Vec3>(positionsById.size)
+            val speedList = ArrayList<Float>(positionsById.size)
+            positionsById.forEach { (id, pos) ->
+                posList.add(pos)
+                speedList.add(speedsById[id] ?: 0f)
+            }
+            val cam = computeActionShot(
+                positions = posList,
+                speeds = speedList,
+                baseYawRad = baseYawRad,
+                isReplay = isReplay,
+                replayProgress = replayProgress,
+                tableHalfW = tableHalfW,
+                tableHalfH = tableHalfH,
+            )
+            return DirectedFrame(cam, timeScale)
+        }
     }
 }

@@ -7,12 +7,12 @@ import kotlin.math.PI
 
 class Pool3DTest {
     @Test
-    fun railFrozenCueAllowsLevelPitchAndForcesUpperHit() {
+    fun railFrozenCueForcesElevatedPitchToClearWood() {
         val balls = Pool3D.presetBalls(Pool3D.Preset.RAIL)
         // Aiming directly across the table (+X) while frozen against the left rail (-HALF_W)
         val c = Pool3D.cueConstraint(balls, aimYaw = 0.0)
         assertEquals("RAIL", c.reason)
-        assertEquals("Rail allows straight-on level cue pitch", 0.0, c.minElevationDeg, 0.001)
+        assertTrue("Cue stick must elevate to clear the wooden rail (got ${c.minElevationDeg})", c.minElevationDeg > 15.0)
         assertTrue("Expected lower hemisphere blocked (minTipY > 0), got ${c.minTipY}", c.minTipY > 0.0)
     }
 
@@ -371,5 +371,113 @@ class Pool3DTest {
         val m5 = Pool3DRules.startMatch(Pool3DRules.GameMode.CUTTHROAT, EXTENDED_PLAYERS)
         assertEquals(listOf(3, 3, 3, 3, 3), m5.unassignedGroups.map { it.size })
         assertTrue(m5.discardedBalls.isEmpty())
+    }
+
+    @Test
+    fun snookerRedToColorAndFinalRedBonusAndDEnforcement() {
+        val start = Pool3DRules.startMatch(Pool3DRules.GameMode.SNOOKER, listOf("ARYR", "ARYK")).copy(isBreak = false)
+        assertTrue(Pool3DRules.isValidCuePlacement(Pool3D.buildSnookerRack(), Pool3D.SNOOKER_HEAD_X - 0.05, 0.04, kitchenOnly = true, ballR = Pool3D.SNOOKER_BALL_R, isSnookerD = true))
+        assertTrue(!Pool3DRules.isValidCuePlacement(Pool3D.buildSnookerRack(), Pool3D.SNOOKER_HEAD_X - 0.05, 0.30, kitchenOnly = true, ballR = Pool3D.SNOOKER_BALL_R, isSnookerD = true))
+
+        // Potting the final red grants ONE free choice of ANY color (respotted!)
+        val finalRed = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(
+                Pool3D.Ball(0, 0.0, 0.0, z = Pool3D.SNOOKER_BALL_R),
+                Pool3D.Ball(101, 0.0, 0.0, z = Pool3D.SNOOKER_BALL_R, status = Pool3D.BallStatus.POCKETED),
+                Pool3D.Ball(Pool3D.SNOOKER_YELLOW, -0.4, -0.15, z = Pool3D.SNOOKER_BALL_R),
+                Pool3D.Ball(Pool3D.SNOOKER_BLACK, 0.7, 0.0, z = Pool3D.SNOOKER_BALL_R),
+            ),
+            events = listOf(Pool3D.ShotEvent.BallHit(101), Pool3D.ShotEvent.Pocketed(101, 0)),
+            maxCueHeight = Pool3D.SNOOKER_BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 101,
+        )
+        val (afterRed, ballsAfterRed) = Pool3DRules.evaluateShot(start, finalRed)
+        assertTrue("Potting final red must set snookerNeedColor=true", afterRed.snookerNeedColor)
+        assertEquals(1, afterRed.scores["ARYR"])
+
+        val bonusBlack = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = ballsAfterRed.map { if (it.id == Pool3D.SNOOKER_BLACK) it.copy(status = Pool3D.BallStatus.POCKETED) else it },
+            events = listOf(Pool3D.ShotEvent.BallHit(Pool3D.SNOOKER_BLACK), Pool3D.ShotEvent.Pocketed(Pool3D.SNOOKER_BLACK, 2)),
+            maxCueHeight = Pool3D.SNOOKER_BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = Pool3D.SNOOKER_BLACK,
+        )
+        val (afterBlack, ballsAfterBlack) = Pool3DRules.evaluateShot(afterRed, bonusBlack)
+        assertEquals("Final-red bonus black must be legal and award 7 pts", 8, afterBlack.scores["ARYR"])
+        assertEquals("snookerNeedColor must clear after bonus color", false, afterBlack.snookerNeedColor)
+        assertEquals("Bonus black must be respotted", Pool3D.BallStatus.ON_TABLE, ballsAfterBlack.first { it.id == Pool3D.SNOOKER_BLACK }.status)
+    }
+
+    @Test
+    fun killerReRacksWhenTableClearedAndMultiplePlayersLive() {
+        val start = Pool3DRules.startMatch(Pool3DRules.GameMode.KILLER, listOf("ARYR", "ARYK", "NIKK")).copy(isBreak = false)
+        val lastBallPot = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(
+                Pool3D.Ball(0, 0.0, 0.0),
+                Pool3D.Ball(15, 0.0, 0.0, status = Pool3D.BallStatus.POCKETED),
+            ),
+            events = listOf(Pool3D.ShotEvent.BallHit(15), Pool3D.ShotEvent.Pocketed(15, 2)),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 15,
+        )
+        val (next, nextBalls) = Pool3DRules.evaluateShot(start, lastBallPot)
+        assertEquals(null, next.winner)
+        assertTrue("Re-rack should reset isBreak=true", next.isBreak)
+        assertEquals("Re-rack must put all 16 balls back on table", 16, nextBalls.count { it.status == Pool3D.BallStatus.ON_TABLE })
+    }
+
+    @Test
+    fun eightBallCleanBreakRespotAndNineBallThreeFoulAndOnlineTourney() {
+        val brk = Pool3DRules.startMatch(Pool3DRules.GameMode.EIGHT_BALL, listOf("ARYR", "ARYK"))
+        val clean8Break = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(Pool3D.Ball(0, 0.0, 0.0), Pool3D.Ball(8, 0.0, 0.0, status = Pool3D.BallStatus.POCKETED), Pool3D.Ball(1, 0.3, 0.0)),
+            events = listOf(Pool3D.ShotEvent.BallHit(1), Pool3D.ShotEvent.Pocketed(8, 5)),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 1,
+            breakRailIds = setOf(1, 2, 3, 4),
+        )
+        val (after8Break, balls8) = Pool3DRules.evaluateShot(brk, clean8Break)
+        assertEquals("Clean 8 on break must NOT lose", null, after8Break.winner)
+        assertEquals(Pool3D.BallStatus.ON_TABLE, balls8.first { it.id == 8 }.status)
+
+        val nine = Pool3DRules.startMatch(Pool3DRules.GameMode.NINE_BALL, listOf("ARYR", "ARYK")).copy(isBreak = false, foulStreak = mapOf("ARYR" to 2))
+        val foul3 = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(Pool3D.Ball(0, 0.0, 0.0, status = Pool3D.BallStatus.POCKETED), Pool3D.Ball(1, 0.3, 0.0)),
+            events = listOf(Pool3D.ShotEvent.Pocketed(0, 0), Pool3D.ShotEvent.Foul("SCRATCH")),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 1,
+        )
+        val (after3, _) = Pool3DRules.evaluateShot(nine, foul3)
+        assertEquals("ARYK", after3.winner)
+
+        // Online round-trip preserves Cutthroat unassignedGroups, Snooker snookerNeedColor, scores & Killer lives
+        val cut = newOnlinePool3DGame(Pool3DRules.GameMode.CUTTHROAT, listOf("ARYR", "ARYK", "NIKK"), nowMs = 1L)
+        val cutDec = pool3dOnlineFrom(cut.id, pool3dOnlineToMap(cut)) ?: error("cut decode null")
+        assertEquals(3, cutDec.match.unassignedGroups.size)
+
+        val kil = newOnlinePool3DGame(Pool3DRules.GameMode.KILLER, listOf("ARYR", "ARYK", "NIKK"), nowMs = 2L)
+        val kilDec = pool3dOnlineFrom(kil.id, pool3dOnlineToMap(kil)) ?: error("kil decode null")
+        assertEquals(3, kilDec.match.lives["NIKK"])
+
+        // 2P tournament bracket auto-creates final after round-robin
+        var t = newPool3DTourney(Pool3DRules.GameMode.SNOOKER, listOf("ARYR", "ARYK", "NIKK"), nowMs = 10L)
+        assertEquals(3, t.fixtures.size)
+        val withIds = t.fixtures.mapIndexed { idx, fx -> fx.copy(matchId = "m$idx") }
+        t = t.copy(fixtures = withIds)
+        t = pool3dTourneySyncResult(t, "m0", "ARYR")
+        t = pool3dTourneySyncResult(t, "m1", "ARYR")
+        t = pool3dTourneySyncResult(t, "m2", "ARYK")
+        val finalFx = t.fixtures.firstOrNull { it.key == "F" } ?: error("Expected Final fixture")
+        assertEquals("ARYR", finalFx.a)
+        assertEquals("ARYK", finalFx.b)
     }
 }

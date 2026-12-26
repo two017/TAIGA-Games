@@ -192,4 +192,126 @@ object Mesh3D {
         }
         return MeshData(verts.toFloatArray(), idx.toShortArray())
     }
+
+    /** Semicircle disc on Z=0 facing -X (for Snooker "D" baulk area hatching). */
+    fun semiDiscNegX(radius: Float, segs: Int = 28): MeshData {
+        val verts = ArrayList<Float>((segs + 2) * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 3)
+        verts.addAll(listOf(0f, 0f, 0f, 0f, 0f, 1f, 0.5f, 0.5f))
+        for (i in 0..segs) {
+            val a = (PI * 0.5 + PI * (i.toDouble() / segs)).toFloat()
+            val x = cos(a); val y = sin(a)
+            verts.addAll(listOf(x * radius, y * radius, 0f, 0f, 0f, 1f, 0.5f + x * 0.5f, 0.5f + y * 0.5f))
+        }
+        for (i in 1..segs) {
+            idx.addAll(listOf(0, i.toShort(), (i + 1).toShort()))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /** Thin semicircular arc ribbon on Z=0 facing -X (for Snooker "D" outline). */
+    fun semiArcNegX(radius: Float, width: Float, segs: Int = 32): MeshData {
+        val rIn = (radius - width * 0.5f).coerceAtLeast(0.001f)
+        val rOut = radius + width * 0.5f
+        val verts = ArrayList<Float>((segs + 1) * 2 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 6)
+        for (i in 0..segs) {
+            val u = i.toFloat() / segs
+            val a = (PI * 0.5 + PI * u).toFloat()
+            val c = cos(a); val s = sin(a)
+            verts.addAll(listOf(c * rIn, s * rIn, 0f, 0f, 0f, 1f, u, 0f))
+            verts.addAll(listOf(c * rOut, s * rOut, 0f, 0f, 0f, 1f, u, 1f))
+        }
+        for (i in 0 until segs) {
+            val a = (i * 2).toShort()
+            val b = (a + 1).toShort()
+            val c = (a + 3).toShort()
+            val d = (a + 2).toShort()
+            idx.addAll(listOf(a, b, c, a, c, d))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /**
+     * Beveled extruded rail/cushion segment centered on (0, 0, 0) spanning along X.
+     * - Outer edge sits at y = +depth/2 from [-outerHalfLen .. +outerHalfLen]
+     * - Inner edge sits at y = -depth/2 angled inward with [bevelLeft] and [bevelRight]
+     *   so rails & rubber cushions taper organically into pocket throats instead of ending flat!
+     */
+    fun beveledBarX(
+        length: Float,
+        depth: Float,
+        height: Float,
+        bevelLeft: Float,
+        bevelRight: Float,
+    ): MeshData {
+        val hx = length * 0.5f
+        val hy = depth * 0.5f
+        val hz = height * 0.5f
+        val bl = bevelLeft.coerceIn(-hx * 0.6f, hx * 0.6f)
+        val br = bevelRight.coerceIn(-hx * 0.6f, hx * 0.6f)
+        // CCW top-view vertices: inner-left, inner-right, outer-right, outer-left
+        val p0 = floatArrayOf(-hx + bl, -hy)
+        val p1 = floatArrayOf(hx - br, -hy)
+        val p2 = floatArrayOf(hx, hy)
+        val p3 = floatArrayOf(-hx, hy)
+        val verts = ArrayList<Float>(24 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(36)
+        fun face(nx: Float, ny: Float, nz: Float, a: FloatArray, b: FloatArray, c: FloatArray, d: FloatArray, uMax: Float = 1f) {
+            val base = (verts.size / FLOATS_PER_VERTEX).toShort()
+            verts.addAll(listOf(a[0], a[1], a[2], nx, ny, nz, 0f, 1f))
+            verts.addAll(listOf(b[0], b[1], b[2], nx, ny, nz, uMax, 1f))
+            verts.addAll(listOf(c[0], c[1], c[2], nx, ny, nz, uMax, 0f))
+            verts.addAll(listOf(d[0], d[1], d[2], nx, ny, nz, 0f, 0f))
+            idx.addAll(listOf(base, (base + 1).toShort(), (base + 2).toShort(), base, (base + 2).toShort(), (base + 3).toShort()))
+        }
+        fun sideNormal(ax: Float, ay: Float, bx: Float, by: Float): Pair<Float, Float> {
+            val dx = bx - ax; val dy = by - ay
+            val len = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1e-5f)
+            return (dy / len) to (-dx / len)
+        }
+        // Top cap (+Z)
+        face(0f, 0f, 1f, floatArrayOf(p0[0], p0[1], hz), floatArrayOf(p1[0], p1[1], hz), floatArrayOf(p2[0], p2[1], hz), floatArrayOf(p3[0], p3[1], hz), uMax = 2f)
+        // Bottom cap (-Z)
+        face(0f, 0f, -1f, floatArrayOf(p3[0], p3[1], -hz), floatArrayOf(p2[0], p2[1], -hz), floatArrayOf(p1[0], p1[1], -hz), floatArrayOf(p0[0], p0[1], -hz))
+        val pts = listOf(p0, p1, p2, p3)
+        for (i in 0 until 4) {
+            val a = pts[i]
+            val b = pts[(i + 1) % 4]
+            val (nx, ny) = sideNormal(a[0], a[1], b[0], b[1])
+            face(nx, ny, 0f, floatArrayOf(a[0], a[1], -hz), floatArrayOf(b[0], b[1], -hz), floatArrayOf(b[0], b[1], hz), floatArrayOf(a[0], a[1], hz))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /** Recessed dark pocket liner wall + bottom well extending downward below Z=0. */
+    fun pocketWell(radius: Float, depth: Float, segs: Int = 24): MeshData {
+        val verts = ArrayList<Float>((segs + 1) * 3 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 9)
+        for (i in 0..segs) {
+            val u = i.toFloat() / segs
+            val a = u * (2f * PI.toFloat())
+            val c = cos(a); val s = sin(a)
+            // Inner wall top & bottom facing inward toward center
+            verts.addAll(listOf(c * radius, s * radius, 0f, -c, -s, 0.1f, u, 0f))
+            verts.addAll(listOf(c * radius, s * radius, -depth, -c, -s, 0.1f, u, 1f))
+        }
+        for (i in 0 until segs) {
+            val t0 = (i * 2).toShort()
+            val b0 = (t0 + 1).toShort()
+            val t1 = (t0 + 2).toShort()
+            val b1 = (t0 + 3).toShort()
+            idx.addAll(listOf(t0, t1, b1, t0, b1, b0))
+        }
+        val baseCenter = (verts.size / FLOATS_PER_VERTEX).toShort()
+        verts.addAll(listOf(0f, 0f, -depth, 0f, 0f, 1f, 0.5f, 0.5f))
+        for (i in 0..segs) {
+            val a = (i.toFloat() / segs) * (2f * PI.toFloat())
+            verts.addAll(listOf(cos(a) * radius, sin(a) * radius, -depth, 0f, 0f, 1f, 0.5f, 0.5f))
+        }
+        for (i in 1..segs) {
+            idx.addAll(listOf(baseCenter, (baseCenter + i).toShort(), (baseCenter + i + 1).toShort()))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
 }

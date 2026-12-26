@@ -83,12 +83,12 @@ private fun ballToMap(b: Pool3D.Ball): Map<String, Any> = mapOf(
     "st" to b.status.name,
 )
 
-private fun ballFromMap(raw: Any?): Pool3D.Ball? {
+private fun ballFromMap(raw: Any?, defaultZ: Double = Pool3D.BALL_R): Pool3D.Ball? {
     val m = raw as? Map<*, *> ?: return null
     val id = (m["id"] as? Number)?.toInt() ?: return null
     val x = (m["x"] as? Number)?.toDouble() ?: return null
     val y = (m["y"] as? Number)?.toDouble() ?: return null
-    val z = (m["z"] as? Number)?.toDouble() ?: Pool3D.BALL_R
+    val z = (m["z"] as? Number)?.toDouble() ?: defaultZ
     val qx = (m["qx"] as? Number)?.toDouble() ?: 0.0
     val qy = (m["qy"] as? Number)?.toDouble() ?: 0.0
     val qz = (m["qz"] as? Number)?.toDouble() ?: 0.0
@@ -100,12 +100,20 @@ private fun ballFromMap(raw: Any?): Pool3D.Ball? {
 
 fun pool3dOnlineToMap(g: Pool3DOnlineGame): Map<String, Any> {
     val m = linkedMapOf<String, Any>(
+        "docType" to "match",
         "mode" to g.match.mode.name,
         "players" to g.match.players,
         "turnIdx" to g.match.turnIdx,
         "groups" to g.match.groups.mapValues { it.value.name },
         "assignedBalls" to g.match.assignedBalls,
+        // Firestore forbids nested arrays — wrap each unassigned group in a map!
+        "unassignedGroups" to g.match.unassignedGroups.map { mapOf("b" to it) },
         "discardedBalls" to g.match.discardedBalls,
+        "pendingGroupPicker" to (g.match.pendingGroupPicker ?: ""),
+        "scores" to g.match.scores,
+        "lives" to g.match.lives,
+        "snookerNeedColor" to g.match.snookerNeedColor,
+        "foulStreak" to g.match.foulStreak,
         "isBreak" to g.match.isBreak,
         "ballInHand" to g.match.ballInHand,
         "kitchenOnly" to g.match.kitchenOnly,
@@ -131,9 +139,20 @@ fun pool3dOnlineToMap(g: Pool3DOnlineGame): Map<String, Any> {
     return m
 }
 
+private fun intMapFrom(raw: Any?): Map<String, Int> {
+    val src = raw as? Map<*, *> ?: return emptyMap()
+    return src.entries.mapNotNull { (k, v) ->
+        val key = k?.toString() ?: return@mapNotNull null
+        val n = (v as? Number)?.toInt() ?: return@mapNotNull null
+        key to n
+    }.toMap()
+}
+
 fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
+    if (d["docType"]?.toString() == "tourney") return null
     val modeName = d["mode"]?.toString() ?: Pool3DRules.GameMode.EIGHT_BALL.name
     val mode = runCatching { Pool3DRules.GameMode.valueOf(modeName) }.getOrDefault(Pool3DRules.GameMode.EIGHT_BALL)
+    val defaultZ = Pool3DRules.ballRadiusFor(mode)
     val players = (d["players"] as? List<*>)?.map { it.toString() }?.filter { it in EXTENDED_PLAYERS }.orEmpty()
     if (players.size < 2) return null
 
@@ -149,13 +168,29 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
         val list = (v as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
         if (list.isEmpty()) null else key to list
     }.toMap()
+    val unassignedGroups = (d["unassignedGroups"] as? List<*>)?.mapNotNull { raw ->
+        val list = when (raw) {
+            is Map<*, *> -> (raw["b"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }
+            is List<*> -> raw.mapNotNull { (it as? Number)?.toInt() }
+            else -> null
+        }
+        list?.takeIf { it.isNotEmpty() }
+    }.orEmpty()
     val discardedBalls = (d["discardedBalls"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
+    val pendingGroupPicker = d["pendingGroupPicker"]?.toString()?.takeIf { it.isNotBlank() }
 
-    val balls = (d["balls"] as? List<*>)?.mapNotNull { ballFromMap(it) }.orEmpty()
-        .ifEmpty { Pool3D.buildEightBallRack() }
+    val scores = intMapFrom(d["scores"]).let { if (it.isEmpty()) players.associateWith { 0 } else it }
+    val lives = intMapFrom(d["lives"]).let {
+        if (it.isEmpty() && mode == Pool3DRules.GameMode.KILLER) players.associateWith { 3 } else it
+    }
+    val foulStreak = intMapFrom(d["foulStreak"])
+    val snookerNeedColor = d["snookerNeedColor"] as? Boolean ?: false
+
+    val balls = (d["balls"] as? List<*>)?.mapNotNull { ballFromMap(it, defaultZ) }.orEmpty()
+        .ifEmpty { Pool3DRules.startingBallsFor(Pool3DRules.startMatch(mode, players)) }
 
     val lastShot = (d["lastShot"] as? Map<*, *>)?.let { sm ->
-        val pre = (sm["preBalls"] as? List<*>)?.mapNotNull { ballFromMap(it) }.orEmpty()
+        val pre = (sm["preBalls"] as? List<*>)?.mapNotNull { ballFromMap(it, defaultZ) }.orEmpty()
         if (pre.isEmpty()) return@let null
         Pool3DShotRecord(
             by = sm["by"]?.toString() ?: "",
@@ -176,10 +211,16 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
         turnIdx = ((d["turnIdx"] as? Number)?.toInt() ?: 0).coerceIn(0, players.lastIndex),
         groups = groups,
         assignedBalls = assignedBalls,
+        unassignedGroups = unassignedGroups,
         discardedBalls = discardedBalls,
+        pendingGroupPicker = pendingGroupPicker,
+        scores = scores,
+        lives = lives,
+        snookerNeedColor = snookerNeedColor,
         isBreak = d["isBreak"] as? Boolean ?: false,
         ballInHand = d["ballInHand"] as? Boolean ?: false,
         kitchenOnly = d["kitchenOnly"] as? Boolean ?: false,
+        foulStreak = foulStreak,
         winner = winner,
         lastCall = d["lastCall"]?.toString() ?: "",
         lastFoul = d["lastFoul"] as? Boolean ?: false,
@@ -190,6 +231,112 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
         match = match,
         balls = balls,
         lastShot = lastShot,
+        updatedAt = (d["updatedAt"] as? Number)?.toLong() ?: 0L,
+    )
+}
+
+// ───────── Online 2P-variant Tournament Bracket (stored in pool3d with docType="tourney") ─────────
+
+data class Pool3DTourneyFixture(
+    val key: String,
+    val a: String,
+    val b: String,
+    val matchId: String = "",
+    val winner: String = "",
+)
+
+data class Pool3DTourney(
+    val id: String,
+    val mode: Pool3DRules.GameMode,
+    val players: List<String>,
+    val fixtures: List<Pool3DTourneyFixture>,
+    val champion: String = "",
+    val updatedAt: Long = 0L,
+)
+
+fun newPool3DTourney(
+    mode: Pool3DRules.GameMode,
+    players: List<String>,
+    nowMs: Long = System.currentTimeMillis(),
+): Pool3DTourney {
+    val clean = players.distinct().take(5)
+    val fixtures = mutableListOf<Pool3DTourneyFixture>()
+    var idx = 1
+    for (i in clean.indices) {
+        for (j in i + 1 until clean.size) {
+            fixtures.add(Pool3DTourneyFixture(key = "R${idx++}", a = clean[i], b = clean[j]))
+        }
+    }
+    return Pool3DTourney(
+        id = "p3t_$nowMs",
+        mode = mode,
+        players = clean,
+        fixtures = fixtures,
+        updatedAt = nowMs,
+    )
+}
+
+fun pool3dTourneyStandings(t: Pool3DTourney): List<Pair<String, Int>> {
+    val wins = t.players.associateWith { 0 }.toMutableMap()
+    t.fixtures.forEach { f ->
+        if (f.winner.isNotBlank()) wins[f.winner] = (wins[f.winner] ?: 0) + 1
+    }
+    return t.players.map { it to (wins[it] ?: 0) }.sortedByDescending { it.second }
+}
+
+fun pool3dTourneySyncResult(t: Pool3DTourney, matchId: String, winner: String, nowMs: Long = System.currentTimeMillis()): Pool3DTourney {
+    val nextFx = t.fixtures.map { f ->
+        if (f.matchId == matchId && f.winner.isBlank() && winner.isNotBlank()) f.copy(winner = winner) else f
+    }.toMutableList()
+    val groupDone = nextFx.filter { it.key.startsWith("R") }.all { it.winner.isNotBlank() }
+    var champ = t.champion
+    val finalFx = nextFx.firstOrNull { it.key == "F" }
+    if (finalFx != null && finalFx.winner.isNotBlank()) {
+        champ = finalFx.winner
+    } else if (groupDone && finalFx == null) {
+        val ranked = pool3dTourneyStandings(t.copy(fixtures = nextFx))
+        if (ranked.size >= 2) {
+            nextFx.add(Pool3DTourneyFixture(key = "F", a = ranked[0].first, b = ranked[1].first))
+        } else if (ranked.size == 1) {
+            champ = ranked[0].first
+        }
+    }
+    return t.copy(fixtures = nextFx, champion = champ, updatedAt = nowMs)
+}
+
+fun pool3dTourneyToMap(t: Pool3DTourney): Map<String, Any> = mapOf(
+    "docType" to "tourney",
+    "mode" to t.mode.name,
+    "players" to t.players,
+    "champion" to t.champion,
+    "updatedAt" to t.updatedAt,
+    "fixtures" to t.fixtures.map { f ->
+        mapOf("key" to f.key, "a" to f.a, "b" to f.b, "matchId" to f.matchId, "winner" to f.winner)
+    },
+)
+
+fun pool3dTourneyFrom(id: String, d: Map<String, Any?>): Pool3DTourney? {
+    if (d["docType"]?.toString() != "tourney") return null
+    val modeName = d["mode"]?.toString() ?: Pool3DRules.GameMode.EIGHT_BALL.name
+    val mode = runCatching { Pool3DRules.GameMode.valueOf(modeName) }.getOrDefault(Pool3DRules.GameMode.EIGHT_BALL)
+    val players = (d["players"] as? List<*>)?.map { it.toString() }?.filter { it in EXTENDED_PLAYERS }.orEmpty()
+    if (players.size < 2) return null
+    val fixtures = (d["fixtures"] as? List<*>)?.mapNotNull { raw ->
+        val m = raw as? Map<*, *> ?: return@mapNotNull null
+        Pool3DTourneyFixture(
+            key = m["key"]?.toString() ?: return@mapNotNull null,
+            a = m["a"]?.toString() ?: return@mapNotNull null,
+            b = m["b"]?.toString() ?: return@mapNotNull null,
+            matchId = m["matchId"]?.toString() ?: "",
+            winner = m["winner"]?.toString() ?: "",
+        )
+    }.orEmpty()
+    return Pool3DTourney(
+        id = id,
+        mode = mode,
+        players = players,
+        fixtures = fixtures,
+        champion = d["champion"]?.toString() ?: "",
         updatedAt = (d["updatedAt"] as? Number)?.toLong() ?: 0L,
     )
 }

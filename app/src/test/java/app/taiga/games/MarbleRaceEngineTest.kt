@@ -65,12 +65,19 @@ class MarbleRaceEngineTest {
         MarbleRaceEngine.TrackPreset.entries.forEach { preset ->
             var state = MarbleRaceEngine.startRace(99L, preset)
             assertTrue("Expected obstacles for ${preset.label}", state.obstacles.isNotEmpty())
+            var sawFunnelOrbit = false
             var steps = 0
-            while (!state.finished && steps < 2200) {
+            while (!state.finished && steps < 2600) {
                 state = MarbleRaceEngine.step(state)
+                if (state.marbles.any { it.inFunnel }) sawFunnelOrbit = true
                 steps++
             }
-            assertTrue("Expected ${preset.label} to finish within 2200 frames", state.finished)
+            if (preset == MarbleRaceEngine.TrackPreset.PINBALL) {
+                assertTrue("Expected PINBALL to capture marbles in orbital vortex funnel", sawFunnelOrbit)
+            } else {
+                assertTrue("Only PINBALL should have the vortex funnel (not ${preset.label})", !sawFunnelOrbit)
+            }
+            assertTrue("Expected ${preset.label} to finish within 2600 frames", state.finished)
             assertNotNull("Expected a winner name for ${preset.label}", state.winner)
         }
     }

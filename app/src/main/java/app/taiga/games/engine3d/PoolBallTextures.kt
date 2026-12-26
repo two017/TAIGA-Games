@@ -90,10 +90,10 @@ object PoolBallTextures {
                 val weave = (((x * 17 + y * 31) xor (x * 7)) and 15) - 7
                 val nap = (sin(x * 0.075 + y * 0.02) * 2.8).toInt()
                 val n = (weave * 0.42f).toInt() + nap
-                // Classic rich Simonis tournament green-teal worsted cloth
-                val r = (12 + n).coerceIn(0, 255)
-                val g = (94 + n).coerceIn(0, 255)
-                val b = (68 + n).coerceIn(0, 255)
+                // Classic rich Simonis tournament green worsted cloth (deeper so light-green markings read cleanly)
+                val r = (9 + n).coerceIn(0, 255)
+                val g = (76 + n).coerceIn(0, 255)
+                val b = (54 + n).coerceIn(0, 255)
                 px[y * w + x] = Color.rgb(r, g, b)
             }
         }
@@ -208,38 +208,39 @@ object PoolBallTextures {
         val c = Canvas(bmp)
         c.drawColor(Color.TRANSPARENT)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(128, 168, 238, 192)
-            strokeWidth = 3.5f
+            color = Color.argb(148, 174, 248, 198)
+            strokeWidth = 4.2f
         }
         var x = -h
         while (x < w + h) {
             c.drawLine(x.toFloat(), 0f, (x - h).toFloat(), h.toFloat(), p)
-            x += 32
+            x += 30
         }
         return bmp
     }
 
-    /** Subtle light-green stencil text painted directly onto the felt, cleanly wrapped at · / • bullets. */
+    /** Crisp subtle light-green stencil text painted directly onto the felt, cleanly wrapped at · / • bullets. */
     fun tableCallTexture(text: String, isFoul: Boolean): Bitmap {
-        val w = 640; val h = 192
+        val w = 960; val h = 288
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(Color.TRANSPARENT)
         if (text.isBlank()) return bmp
 
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isFoul) Color.argb(185, 255, 196, 152) else Color.argb(165, 178, 244, 200)
+            // Always crisp light green directly on the dark green baize (slightly brighter on fouls)
+            color = if (isFoul) Color.argb(228, 196, 255, 214) else Color.argb(198, 164, 242, 188)
             textAlign = Paint.Align.CENTER
-            textSize = 30f
-            letterSpacing = 0.08f
+            textSize = 54f
+            letterSpacing = 0.06f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
 
-        // Split into natural lines at bullet separators so long calls never clip!
+        // Split cleanly at bullet separators so long calls wrap nicely without clipping
         val parts = text.uppercase().split("·", "•").map { it.trim() }.filter { it.isNotEmpty() }
         val lines = mutableListOf<String>()
         var cur = ""
-        val maxLineW = w - 48f
+        val maxLineW = w - 64f
         for (part in parts) {
             val cand = if (cur.isEmpty()) part else "$cur · $part"
             if (cur.isNotEmpty() && tp.measureText(cand) > maxLineW) {
@@ -251,12 +252,12 @@ object PoolBallTextures {
         }
         if (cur.isNotEmpty()) lines.add(cur)
 
-        // Scale down font slightly if more than 3 lines or a single wide segment
+        // Scale down gently if more than 3 lines or a single wide segment
         val widest = lines.maxOfOrNull { tp.measureText(it) } ?: 1f
-        if (widest > maxLineW) tp.textSize *= (maxLineW / widest).coerceAtLeast(0.55f)
-        if (lines.size > 3) tp.textSize *= (3f / lines.size).coerceAtLeast(0.62f)
+        if (widest > maxLineW) tp.textSize *= (maxLineW / widest).coerceAtLeast(0.50f)
+        if (lines.size > 3) tp.textSize *= (3f / lines.size).coerceAtLeast(0.58f)
 
-        val lineH = tp.textSize * 1.38f
+        val lineH = tp.textSize * 1.30f
         val fm = tp.fontMetrics
         val totalH = lineH * lines.size
         var y = (h - totalH) * 0.5f + lineH * 0.5f - (fm.ascent + fm.descent) * 0.5f

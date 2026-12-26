@@ -20,7 +20,7 @@ object Pool3DRules {
         CUTTHROAT("CUTTHROAT", 3, 2, 5),
         NINE_BALL("9-BALL", 2, 2, 2),
         SNOOKER("SNOOKER", 2, 2, 2),
-        ROTATION("ROTATION", 2, 2, 2),
+        ROTATION("ROTATION", 2, 2, 5),
         KILLER("KILLER", 3, 2, 5),
     }
 
@@ -127,9 +127,12 @@ object Pool3DRules {
     }
 
     /** Lets a Cutthroat player claim one of the open groups to defend. */
-    fun pickCutthroatGroup(state: MatchState, player: String, groupIndex: Int): MatchState {
+    fun pickCutthroatGroup(state: MatchState, player: String, groupIndex: Int, balls: List<Pool3D.Ball> = emptyList()): MatchState {
         if (state.mode != GameMode.CUTTHROAT) return state
         val picked = state.unassignedGroups.getOrNull(groupIndex) ?: return state
+        if (balls.isNotEmpty() && picked.none { id -> balls.any { it.id == id && it.status == Pool3D.BallStatus.ON_TABLE } }) {
+            return state
+        }
         val nextAssigned = state.assignedBalls.toMutableMap().apply { put(player, picked) }
         val nextUnassigned = state.unassignedGroups.filterIndexed { idx, _ -> idx != groupIndex }.toMutableList()
         val label = if (picked.size == 1) "#${picked.first()}" else "${picked.first()}–${picked.last()}"
@@ -211,11 +214,18 @@ object Pool3DRules {
         y: Double,
         kitchenOnly: Boolean,
         ballR: Double = Pool3D.BALL_R,
+        isSnookerD: Boolean = false,
     ): Boolean {
         val xLim = Pool3D.HALF_W - ballR - 0.004
         val yLim = Pool3D.HALF_H - ballR - 0.004
         if (abs(x) > xLim || abs(y) > yLim) return false
-        if (kitchenOnly && x > -Pool3D.HALF_W * 0.50) return false
+        if (kitchenOnly) {
+            if (isSnookerD) {
+                if (!Pool3D.isInSnookerD(x, y)) return false
+            } else if (x > -Pool3D.HALF_W * 0.50) {
+                return false
+            }
+        }
         return balls.none {
             it.id != 0 && it.status == Pool3D.BallStatus.ON_TABLE && hypot(it.x - x, it.y - y) < ballR * 2.08
         }
@@ -225,8 +235,21 @@ object Pool3DRules {
         balls: List<Pool3D.Ball>,
         kitchenOnly: Boolean,
         ballR: Double = Pool3D.BALL_R,
+        isSnookerD: Boolean = false,
     ): Pair<Double, Double> {
-        val candidates = buildList {
+        val candidates = if (kitchenOnly && isSnookerD) {
+            val hx = Pool3D.SNOOKER_HEAD_X
+            listOf(
+                hx - 0.06 to 0.0,
+                hx - 0.06 to 0.06,
+                hx - 0.06 to -0.06,
+                hx - 0.10 to 0.0,
+                hx - 0.10 to 0.06,
+                hx - 0.10 to -0.06,
+                hx - 0.04 to 0.10,
+                hx - 0.04 to -0.10,
+            )
+        } else buildList {
             add(-Pool3D.HALF_W * 0.50 to 0.0)
             for (dy in listOf(0.14, -0.14, 0.28, -0.28, 0.40, -0.40)) add(-Pool3D.HALF_W * 0.50 to dy)
             for (dx in listOf(-Pool3D.HALF_W * 0.68, -Pool3D.HALF_W * 0.32, 0.0, Pool3D.HALF_W * 0.32)) {
@@ -234,8 +257,72 @@ object Pool3DRules {
                 for (dy in listOf(0.0, 0.18, -0.18, 0.34, -0.34)) add(dx to dy)
             }
         }
-        return candidates.firstOrNull { (x, y) -> isValidCuePlacement(balls, x, y, kitchenOnly, ballR) }
-            ?: (-Pool3D.HALF_W * 0.50 to 0.0)
+        return candidates.firstOrNull { (x, y) -> isValidCuePlacement(balls, x, y, kitchenOnly, ballR, isSnookerD) }
+            ?: if (isSnookerD) (Pool3D.SNOOKER_HEAD_X - 0.06 to 0.0) else (-Pool3D.HALF_W * 0.50 to 0.0)
+    }
+
+    /** Finds a non-overlapping spot on the table starting from (prefX, prefY), nudging toward +X (foot cushion). */
+    private fun findFreeSpot(
+        balls: List<Pool3D.Ball>,
+        prefX: Double,
+        prefY: Double,
+        ballR: Double,
+        ignoreId: Int,
+    ): Pair<Double, Double> {
+        val xLim = Pool3D.HALF_W - ballR - 0.01
+        val yLim = Pool3D.HALF_H - ballR - 0.01
+        fun free(x: Double, y: Double): Boolean {
+            if (abs(x) > xLim || abs(y) > yLim) return false
+            return balls.none {
+                it.id != ignoreId && it.status == Pool3D.BallStatus.ON_TABLE && hypot(it.x - x, it.y - y) < ballR * 2.08
+            }
+        }
+        if (free(prefX, prefY)) return prefX to prefY
+        val step = ballR * 1.15
+        for (k in 1..24) {
+            val candX = prefX + k * step
+            if (free(candX, prefY)) return candX to prefY
+        }
+        for (k in 1..24) {
+            val candX = prefX - k * step
+            if (free(candX, prefY)) return candX to prefY
+        }
+        for (dy in listOf(ballR * 2.2, -ballR * 2.2, ballR * 4.4, -ballR * 4.4)) {
+            if (free(prefX, prefY + dy)) return prefX to (prefY + dy)
+        }
+        return prefX.coerceIn(-xLim, xLim) to prefY.coerceIn(-yLim, yLim)
+    }
+
+    private fun respotSnookerColor(balls: List<Pool3D.Ball>, colorId: Int, ballR: Double): Pool3D.Ball {
+        val (ox, oy) = Pool3D.snookerSpot(colorId)
+        val occupiedOwn = balls.any {
+            it.id != colorId && it.status == Pool3D.BallStatus.ON_TABLE && hypot(it.x - ox, it.y - oy) < ballR * 2.08
+        }
+        if (!occupiedOwn) return Pool3D.Ball(colorId, ox, oy, z = ballR)
+        // Standard Snooker rule: highest-value vacant color spot (Black -> Pink -> Blue -> Brown -> Green -> Yellow)
+        val order = listOf(
+            Pool3D.SNOOKER_BLACK, Pool3D.SNOOKER_PINK, Pool3D.SNOOKER_BLUE,
+            Pool3D.SNOOKER_BROWN, Pool3D.SNOOKER_GREEN, Pool3D.SNOOKER_YELLOW,
+        )
+        for (candId in order) {
+            val (sx, sy) = Pool3D.snookerSpot(candId)
+            val occ = balls.any {
+                it.id != colorId && it.status == Pool3D.BallStatus.ON_TABLE && hypot(it.x - sx, it.y - sy) < ballR * 2.08
+            }
+            if (!occ) return Pool3D.Ball(colorId, sx, sy, z = ballR)
+        }
+        val (fx, fy) = findFreeSpot(balls, ox, oy, ballR, colorId)
+        return Pool3D.Ball(colorId, fx, fy, z = ballR)
+    }
+
+    fun snookerColorName(id: Int): String = when (id) {
+        Pool3D.SNOOKER_YELLOW -> "YELLOW"
+        Pool3D.SNOOKER_GREEN -> "GREEN"
+        Pool3D.SNOOKER_BROWN -> "BROWN"
+        Pool3D.SNOOKER_BLUE -> "BLUE"
+        Pool3D.SNOOKER_PINK -> "PINK"
+        Pool3D.SNOOKER_BLACK -> "BLACK"
+        else -> "COLOR"
     }
 
     /** Evaluates a completed shot against match rules and returns the updated state + final balls. */
@@ -318,15 +405,24 @@ object Pool3DRules {
         if (eightOff) {
             return state.copy(winner = opp, lastCall = "8 OFF TABLE · $opp WINS", lastFoul = true, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
         }
+        var ballsOut = finalBalls
+        var eightBreakRespot = false
         if (eightPotted) {
-            val legalWin = shootingForEight && foulReason == null && !state.isBreak
-            val winner = if (legalWin) shooter else opp
-            val call = when {
-                legalWin -> "$shooter POTS 8 · WINS"
-                foulReason != null -> "FOUL ON 8 · $opp WINS"
-                else -> "EARLY 8 · $opp WINS"
+            if (state.isBreak && foulReason == null) {
+                // Standard WPA 8-ball: 8-ball pocketed on a clean break is re-spotted, shooter continues!
+                val (sx, sy) = findFreeSpot(ballsOut, Pool3D.HALF_W * 0.44, 0.0, Pool3D.BALL_R, 8)
+                ballsOut = ballsOut.map { if (it.id == 8) Pool3D.Ball(8, sx, sy) else it }
+                eightBreakRespot = true
+            } else {
+                val legalWin = shootingForEight && foulReason == null && !state.isBreak
+                val winner = if (legalWin) shooter else opp
+                val call = when {
+                    legalWin -> "$shooter POTS 8 · WINS"
+                    foulReason != null -> "FOUL ON 8 · $opp WINS"
+                    else -> "EARLY 8 · $opp WINS"
+                }
+                return state.copy(winner = winner, lastCall = call, lastFoul = !legalWin, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(ballsOut, false)
             }
-            return state.copy(winner = winner, lastCall = call, lastFoul = !legalWin, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
         }
 
         var assignedNote: String? = null
@@ -339,16 +435,20 @@ object Pool3DRules {
         }
 
         val updatedMyGroup = groups[shooter] ?: Group.OPEN
-        val keptTurn = foulReason == null && objPotted.any {
+        val keptTurn = eightBreakRespot || (foulReason == null && objPotted.any {
             if (updatedMyGroup == Group.OPEN) true else it in ballIdsForGroup(updatedMyGroup)
-        }
+        })
         val nextTurn = if (keptTurn) state.turnIdx else oppIdx
         val nextPlayer = state.players[nextTurn]
         val kitchen = (scratch || foulReason == "SOFT BREAK") && state.isBreak
+        val nextStreaks = state.foulStreak.toMutableMap().apply {
+            put(shooter, if (foulReason != null) (get(shooter) ?: 0) + 1 else 0)
+        }
         val hopMm = ((result.maxCueHeight - Pool3D.BALL_R) * 1000.0).toInt()
         val notes = buildList {
             if (hopMm >= 12) add("HOP ${hopMm}MM")
             if (result.clearedIds.isNotEmpty()) add("CLEARED #${result.clearedIds.sorted().joinToString(",")}")
+            if (eightBreakRespot) add("8 RESPOTTED")
             when {
                 foulReason != null -> add("$foulReason · BALL IN HAND ($nextPlayer)")
                 assignedNote != null -> add(assignedNote)
@@ -359,9 +459,10 @@ object Pool3DRules {
         return state.copy(
             turnIdx = nextTurn, groups = groups, isBreak = false,
             ballInHand = foulReason != null, kitchenOnly = kitchen,
+            foulStreak = nextStreaks,
             lastCall = notes.joinToString(" · "), lastFoul = foulReason != null,
             shotCount = state.shotCount + 1,
-        ) to respotCueIfGone(finalBalls, kitchen)
+        ) to respotCueIfGone(ballsOut, kitchen)
     }
 
     private fun evalCutthroat(state: MatchState, result: Pool3D.ShotResult): Pair<MatchState, List<Pool3D.Ball>> {
@@ -388,9 +489,12 @@ object Pool3DRules {
             foulReason = checkCommonBreakAndRail(state, result, objPotted)
         }
 
-        // Open Cutthroat selection: if shooter legally pots a ball and hasn't chosen a group yet, prompt them!
+        // Open Cutthroat selection: only offer non-empty groups still on the table
+        val liveUnassigned = state.unassignedGroups.filter { grp ->
+            grp.any { id -> finalBalls.any { it.id == id && it.status == Pool3D.BallStatus.ON_TABLE } }
+        }
         val needsPick = foulReason == null && !state.isBreak && objPotted.isNotEmpty() &&
-            myOwnIds.isEmpty() && state.unassignedGroups.isNotEmpty()
+            myOwnIds.isEmpty() && liveUnassigned.isNotEmpty()
 
         val alive = if (state.assignedBalls.size >= state.players.size) {
             state.players.filter { p -> remainingForPlayer(state, finalBalls, p) > 0 }
@@ -456,23 +560,40 @@ object Pool3DRules {
             foulReason = checkCommonBreakAndRail(state, result, objPotted)
         }
 
-        if (9 in pocketed && foulReason == null) {
-            return state.copy(winner = shooter, lastCall = "$shooter POTS #9 · WINS", lastFoul = false, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
+        val nextStreaks = state.foulStreak.toMutableMap()
+        val shooterStreak = if (foulReason != null) (nextStreaks[shooter] ?: 0) + 1 else 0
+        nextStreaks[shooter] = shooterStreak
+
+        // Standard 9-ball 3-consecutive-foul rule
+        if (shooterStreak >= 3) {
+            return state.copy(
+                winner = opp, foulStreak = nextStreaks,
+                lastCall = "3 FOULS · $opp WINS", lastFoul = true,
+                isBreak = false, ballInHand = false, kitchenOnly = false,
+                shotCount = state.shotCount + 1,
+            ) to respotCueIfGone(finalBalls, false)
         }
-        // On foul, respot the 9-ball if it went down
-        val respotted = if (9 in pocketed && foulReason != null) {
-            finalBalls.map { if (it.id == 9) Pool3D.Ball(9, Pool3D.HALF_W * 0.44, 0.0) else it }
-        } else finalBalls
+
+        if (9 in pocketed && foulReason == null) {
+            return state.copy(winner = shooter, foulStreak = nextStreaks, lastCall = "$shooter POTS #9 · WINS", lastFoul = false, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
+        }
+        // On foul (or off-table #9), respot the 9-ball on foot spot (occupancy-aware!)
+        var respotted = finalBalls
+        if (9 in pocketed || 9 in offTable) {
+            val (sx, sy) = findFreeSpot(respotted, Pool3D.HALF_W * 0.44, 0.0, Pool3D.BALL_R, 9)
+            respotted = respotted.map { if (it.id == 9) Pool3D.Ball(9, sx, sy) else it }
+        }
         val keptTurn = foulReason == null && objPotted.isNotEmpty()
         val nextTurn = if (keptTurn) state.turnIdx else oppIdx
         val nextPlayer = state.players[nextTurn]
         val kitchen = (scratch || foulReason == "SOFT BREAK") && state.isBreak
+        val streakNote = if (shooterStreak == 2) " (2 FOULS)" else ""
         val call = when {
-            foulReason != null -> "$foulReason · BALL IN HAND ($nextPlayer)"
+            foulReason != null -> "$foulReason$streakNote · BALL IN HAND ($nextPlayer)"
             keptTurn -> "$shooter CONTINUES"
             else -> "$nextPlayer TO SHOOT"
         }
-        return state.copy(turnIdx = nextTurn, isBreak = false, ballInHand = foulReason != null, kitchenOnly = kitchen, lastCall = call, lastFoul = foulReason != null, shotCount = state.shotCount + 1) to respotCueIfGone(respotted, kitchen)
+        return state.copy(turnIdx = nextTurn, foulStreak = nextStreaks, isBreak = false, ballInHand = foulReason != null, kitchenOnly = kitchen, lastCall = call, lastFoul = foulReason != null, shotCount = state.shotCount + 1) to respotCueIfGone(respotted, kitchen)
     }
 
     private fun snookerPointValue(id: Int): Int = when (id) {
@@ -494,13 +615,17 @@ object Pool3DRules {
         val offTable = result.events.filterIsInstance<Pool3D.ShotEvent.OffTable>().map { it.ballId }.distinct()
         val scratch = 0 in pocketed || 0 in offTable
         val r = Pool3D.SNOOKER_BALL_R
-        val redsBefore = result.finalBalls
-            .map { if (it.id in pocketed || it.id in offTable) it.copy(status = Pool3D.BallStatus.ON_TABLE) else it }
-            .count { it.id in 101..115 && it.status == Pool3D.BallStatus.ON_TABLE }
+        val beforeBalls = result.finalBalls.map {
+            if (it.id in pocketed || it.id in offTable) it.copy(status = Pool3D.BallStatus.ON_TABLE) else it
+        }
+        val redsBefore = beforeBalls.count { it.id in 101..115 && it.status == Pool3D.BallStatus.ON_TABLE }
 
+        // Crucial Snooker rule: after potting the FINAL red, snookerNeedColor is true,
+        // granting ONE free choice of ANY color (respotted!) before clearing Yellow -> Black!
+        val freeColorAfterLastRed = redsBefore == 0 && state.snookerNeedColor
         val targetIsRed = redsBefore > 0 && !state.snookerNeedColor
-        val lowestColor = result.finalBalls
-            .map { if (it.id in pocketed || it.id in offTable) it.copy(status = Pool3D.BallStatus.ON_TABLE) else it }
+        val targetAnyColor = state.snookerNeedColor && (redsBefore > 0 || freeColorAfterLastRed)
+        val lowestColor = beforeBalls
             .filter { it.id in 202..207 && it.status == Pool3D.BallStatus.ON_TABLE }
             .minOfOrNull { it.id }
 
@@ -508,109 +633,191 @@ object Pool3DRules {
         val engineFoul = result.events.filterIsInstance<Pool3D.ShotEvent.Foul>()
             .firstOrNull { it.reason != "NO BALL HIT" }?.reason
         var foulReason: String? = null
-        if (scratch) foulReason = "SCRATCH"
+        if (scratch) foulReason = if (0 in offTable) "CUE OFF TABLE" else "SCRATCH"
+        else if (offTable.any { it != 0 }) foulReason = "BALL OFF TABLE"
         else if (engineFoul != null) foulReason = engineFoul
         else if (hit == null) foulReason = "NO BALL HIT"
         else if (targetIsRed && hit !in 101..115) foulReason = "HIT RED FIRST"
-        else if (!targetIsRed && redsBefore == 0 && lowestColor != null && hit != lowestColor) foulReason = "WRONG COLOR"
-        else if (!targetIsRed && redsBefore > 0 && hit !in 202..207) foulReason = "HIT COLOR FIRST"
+        else if (targetAnyColor && hit !in 202..207) foulReason = "HIT COLOR FIRST"
+        else if (!targetIsRed && !targetAnyColor && lowestColor != null && hit != lowestColor) {
+            foulReason = "HIT ${snookerColorName(lowestColor)}"
+        }
+
+        val objPotted = pocketed.filter { it >= 101 }
+        // Check wrong ball potted on a legal initial contact
+        if (foulReason == null && objPotted.isNotEmpty()) {
+            val illegalPot = when {
+                targetIsRed -> objPotted.any { it !in 101..115 }
+                targetAnyColor -> objPotted.size > 1 || objPotted.any { it !in 202..207 }
+                lowestColor != null -> objPotted.any { it != lowestColor }
+                else -> false
+            }
+            if (illegalPot) foulReason = "WRONG BALL POTTED"
+        }
 
         val nextScores = state.scores.toMutableMap()
-        val objPotted = pocketed.filter { it >= 101 }
         var keptTurn = false
         var nextNeedColor = false
         var ballsOut = result.finalBalls
 
+        val ballOnValue = when {
+            targetIsRed -> 1
+            targetAnyColor -> 4
+            lowestColor != null -> snookerPointValue(lowestColor)
+            else -> 4
+        }
+        val foulPenalty = maxOf(
+            4,
+            ballOnValue,
+            snookerPointValue(hit ?: 0),
+            (pocketed + offTable).maxOfOrNull { snookerPointValue(it) } ?: 0,
+        )
+
         if (foulReason != null) {
-            val penalty = maxOf(4, snookerPointValue(hit ?: 0))
-            nextScores[opp] = (nextScores[opp] ?: 0) + penalty
+            nextScores[opp] = (nextScores[opp] ?: 0) + foulPenalty
         } else if (objPotted.isNotEmpty()) {
             val pts = objPotted.sumOf { snookerPointValue(it) }
             nextScores[shooter] = (nextScores[shooter] ?: 0) + pts
             keptTurn = true
-            nextNeedColor = redsBefore > 0 && objPotted.any { it in 101..115 }
+            // After potting red(s) — including the final red! — player shoots a color next
+            nextNeedColor = targetIsRed && objPotted.any { it in 101..115 }
         }
 
-        // Respot colors while reds still remain (or if a color was potted on a foul)
-        if (redsBefore > 0 || foulReason != null) {
-            ballsOut = ballsOut.map { b ->
-                if (b.id in 202..207 && b.id in pocketed) {
-                    val (sx, sy) = Pool3D.snookerSpot(b.id)
-                    Pool3D.Ball(b.id, sx, sy, z = r)
-                } else b
+        // Respot colors (occupancy-aware!) when reds still remain, after the final-red bonus color, or on a foul
+        val shouldRespotColors = redsBefore > 0 || freeColorAfterLastRed || foulReason != null
+        if (shouldRespotColors) {
+            val colorsOut = (pocketed + offTable).filter { it in 202..207 }.distinct().sortedDescending()
+            for (cid in colorsOut) {
+                val resp = respotSnookerColor(ballsOut, cid, r)
+                ballsOut = ballsOut.map { if (it.id == cid) resp else it }
             }
         }
 
         val redsAfter = ballsOut.count { it.id in 101..115 && it.status == Pool3D.BallStatus.ON_TABLE }
         val colorsAfter = ballsOut.count { it.id in 202..207 && it.status == Pool3D.BallStatus.ON_TABLE }
         if (redsAfter == 0 && colorsAfter == 0) {
-            val winner = nextScores.entries.maxByOrNull { it.value }?.key ?: shooter
-            return state.copy(winner = winner, scores = nextScores, lastCall = "$winner WINS ${nextScores[winner]} PTS", lastFoul = false, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(ballsOut, false, r)
+            val sA = nextScores[shooter] ?: 0
+            val sB = nextScores[opp] ?: 0
+            if (sA == sB) {
+                // Tie-break respotted black! Sudden death from the D.
+                val black = respotSnookerColor(ballsOut, Pool3D.SNOOKER_BLACK, r)
+                ballsOut = ballsOut.map { if (it.id == Pool3D.SNOOKER_BLACK) black else it }
+                val nextTurn = if (keptTurn) state.turnIdx else oppIdx
+                val nextPlayer = state.players[nextTurn]
+                return state.copy(
+                    turnIdx = nextTurn, scores = nextScores, snookerNeedColor = false,
+                    isBreak = false, ballInHand = true, kitchenOnly = true,
+                    lastCall = "TIE · RESPOTTED BLACK · $nextPlayer",
+                    lastFoul = false, shotCount = state.shotCount + 1,
+                ) to respotCueIfGone(ballsOut, kitchenOnly = true, ballR = r, isSnookerD = true)
+            }
+            val winner = if (sA > sB) shooter else opp
+            return state.copy(winner = winner, scores = nextScores, lastCall = "$winner WINS ${nextScores[winner]} PTS", lastFoul = false, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(ballsOut, false, r, isSnookerD = true)
         }
 
         val nextTurn = if (keptTurn) state.turnIdx else oppIdx
         val nextPlayer = state.players[nextTurn]
+        val nextLowestColor = ballsOut.filter { it.id in 202..207 && it.status == Pool3D.BallStatus.ON_TABLE }.minOfOrNull { it.id }
+        val targetLabel = when {
+            nextNeedColor -> "ON COLOR"
+            redsAfter > 0 -> "ON RED"
+            nextLowestColor != null -> "ON ${snookerColorName(nextLowestColor)}"
+            else -> "ON COLOR"
+        }
         val call = when {
-            foulReason != null -> "$foulReason (+${maxOf(4, snookerPointValue(hit ?: 0))} $opp)"
-            keptTurn -> if (nextNeedColor) "$shooter · ON COLOR" else "$shooter · ON RED"
-            else -> "$nextPlayer · ${if (redsAfter > 0) "RED" else "COLOR"}"
+            foulReason != null -> "$foulReason (+$foulPenalty $opp) · $nextPlayer $targetLabel"
+            keptTurn -> "$shooter · $targetLabel"
+            else -> "$nextPlayer · $targetLabel"
         }
         return state.copy(
             turnIdx = nextTurn, scores = nextScores, snookerNeedColor = nextNeedColor,
             isBreak = false, ballInHand = scratch, kitchenOnly = scratch,
             lastCall = call, lastFoul = foulReason != null, shotCount = state.shotCount + 1,
-        ) to respotCueIfGone(ballsOut, scratch, r)
+        ) to respotCueIfGone(ballsOut, scratch, r, isSnookerD = true)
     }
 
     private fun evalRotation(state: MatchState, result: Pool3D.ShotResult): Pair<MatchState, List<Pool3D.Ball>> {
         val shooter = state.currentPlayer
-        val oppIdx = (state.turnIdx + 1) % state.players.size
-        val opp = state.players[oppIdx]
-        val finalBalls = result.finalBalls
+        val nextIdx = (state.turnIdx + 1) % state.players.size
+        var ballsOut = result.finalBalls
         val pocketed = result.events.filterIsInstance<Pool3D.ShotEvent.Pocketed>().map { it.ballId }.distinct()
         val offTable = result.events.filterIsInstance<Pool3D.ShotEvent.OffTable>().map { it.ballId }.distinct()
         val scratch = 0 in pocketed || 0 in offTable
         val objPotted = pocketed.filter { it in 1..15 }
-        val lowestBefore = finalBalls
+        val lowestBefore = ballsOut
             .map { if (it.id in pocketed || it.id in offTable) it.copy(status = Pool3D.BallStatus.ON_TABLE) else it }
             .filter { it.id in 1..15 && it.status == Pool3D.BallStatus.ON_TABLE }
             .minOfOrNull { it.id }
 
+        val engineFoul = result.events.filterIsInstance<Pool3D.ShotEvent.Foul>()
+            .firstOrNull { it.reason != "NO BALL HIT" }?.reason
         var foulReason: String? = null
-        if (scratch) foulReason = "SCRATCH"
+        if (scratch) foulReason = if (0 in offTable) "CUE OFF TABLE" else "SCRATCH"
+        else if (offTable.any { it != 0 }) foulReason = "BALL OFF TABLE"
+        else if (engineFoul != null) foulReason = engineFoul
         else if (result.firstHitId == null) foulReason = "NO BALL HIT"
         else if (lowestBefore != null && result.firstHitId != lowestBefore) foulReason = "HIT #$lowestBefore FIRST"
         if (foulReason == null) foulReason = checkCommonBreakAndRail(state, result, objPotted)
+
+        // Respot any object ball knocked off the table
+        for (oid in offTable.filter { it in 1..15 }) {
+            val (sx, sy) = findFreeSpot(ballsOut, Pool3D.HALF_W * 0.44, 0.0, Pool3D.BALL_R, oid)
+            ballsOut = ballsOut.map { if (it.id == oid) Pool3D.Ball(oid, sx, sy) else it }
+        }
 
         val nextScores = state.scores.toMutableMap()
         if (foulReason == null && objPotted.isNotEmpty()) {
             nextScores[shooter] = (nextScores[shooter] ?: 0) + objPotted.sum()
         }
-        if ((nextScores[shooter] ?: 0) >= 61) {
-            return state.copy(winner = shooter, scores = nextScores, lastCall = "$shooter · ${nextScores[shooter]} PTS · WINS", lastFoul = false, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
+
+        val remainingPts = ballsOut.filter { it.id in 1..15 && it.status == Pool3D.BallStatus.ON_TABLE }.sumOf { it.id }
+        val ranked = state.players.sortedByDescending { nextScores[it] ?: 0 }
+        val leader = ranked.first()
+        val leaderPts = nextScores[leader] ?: 0
+        val secondPts = ranked.getOrNull(1)?.let { nextScores[it] ?: 0 } ?: 0
+        // Clinches automatically (in 2P this is exact >= 61; in 3–5P it scales mathematically to any player count!)
+        if (leaderPts > secondPts + remainingPts || remainingPts == 0) {
+            return state.copy(
+                winner = leader, scores = nextScores,
+                lastCall = "$leader · $leaderPts PTS · WINS",
+                lastFoul = false, isBreak = false, ballInHand = false, kitchenOnly = false,
+                shotCount = state.shotCount + 1,
+            ) to respotCueIfGone(ballsOut, false)
         }
+
         val keptTurn = foulReason == null && objPotted.isNotEmpty()
-        val nextTurn = if (keptTurn) state.turnIdx else oppIdx
+        val nextTurn = if (keptTurn) state.turnIdx else nextIdx
         val nextPlayer = state.players[nextTurn]
+        val kitchen = (scratch || foulReason == "SOFT BREAK") && state.isBreak
         val call = if (foulReason != null) "$foulReason · BALL IN HAND ($nextPlayer)" else if (keptTurn) "$shooter · ${nextScores[shooter]} PTS" else "$nextPlayer TO SHOOT"
-        return state.copy(turnIdx = nextTurn, scores = nextScores, isBreak = false, ballInHand = foulReason != null, kitchenOnly = scratch && state.isBreak, lastCall = call, lastFoul = foulReason != null, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, scratch && state.isBreak)
+        return state.copy(turnIdx = nextTurn, scores = nextScores, isBreak = false, ballInHand = foulReason != null, kitchenOnly = kitchen, lastCall = call, lastFoul = foulReason != null, shotCount = state.shotCount + 1) to respotCueIfGone(ballsOut, kitchen)
     }
 
     private fun evalKiller(state: MatchState, result: Pool3D.ShotResult): Pair<MatchState, List<Pool3D.Ball>> {
         val shooter = state.currentPlayer
-        val finalBalls = result.finalBalls
+        var ballsOut = result.finalBalls
         val pocketed = result.events.filterIsInstance<Pool3D.ShotEvent.Pocketed>().map { it.ballId }.distinct()
-        val scratch = 0 in pocketed || result.events.any { it is Pool3D.ShotEvent.OffTable && it.ballId == 0 }
+        val offTable = result.events.filterIsInstance<Pool3D.ShotEvent.OffTable>().map { it.ballId }.distinct()
+        val scratch = 0 in pocketed || 0 in offTable
+        val engineFoul = result.events.filterIsInstance<Pool3D.ShotEvent.Foul>()
+            .firstOrNull { it.reason != "NO BALL HIT" }?.reason
+        val foulReason = when {
+            scratch -> if (0 in offTable) "CUE OFF TABLE" else "SCRATCH"
+            offTable.any { it != 0 } -> "BALL OFF TABLE"
+            engineFoul != null -> engineFoul
+            else -> null
+        }
         val objPotted = pocketed.filter { it in 1..15 }
         val nextLives = state.lives.toMutableMap()
-        val safe = !scratch && objPotted.isNotEmpty()
-        if (!safe && !state.isBreak) {
+        val safe = foulReason == null && objPotted.isNotEmpty()
+        // Lose a life on any foul (including scratch on break) or any non-break miss
+        if (foulReason != null || (!safe && !state.isBreak)) {
             nextLives[shooter] = ((nextLives[shooter] ?: 3) - 1).coerceAtLeast(0)
         }
         val alive = state.players.filter { (nextLives[it] ?: 0) > 0 }
         if (alive.size == 1) {
             val w = alive.first()
-            return state.copy(winner = w, lives = nextLives, lastCall = "$w SURVIVES · WINS", lastFoul = false, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
+            return state.copy(winner = w, lives = nextLives, lastCall = "$w SURVIVES · WINS", lastFoul = foulReason != null, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(ballsOut, false)
         }
         var nextTurn = state.turnIdx
         for (step in 1..state.players.size) {
@@ -618,19 +825,38 @@ object Pool3DRules {
             if (state.players[cand] in alive) { nextTurn = cand; break }
         }
         val nextPlayer = state.players[nextTurn]
+
+        // Critical Killer rule fix: if all 15 object balls are cleared while >= 2 players live, RE-RACK!
+        val remainingObjs = ballsOut.count { it.id in 1..15 && it.status == Pool3D.BallStatus.ON_TABLE }
+        if (remainingObjs == 0 && alive.size >= 2) {
+            val freshRack = Pool3D.buildEightBallRack(state.shotCount.toLong() * 131L + 17L)
+            return state.copy(
+                turnIdx = nextTurn, lives = nextLives, isBreak = true,
+                ballInHand = true, kitchenOnly = true,
+                lastCall = "RACK CLEARED · RE-RACK · $nextPlayer BREAKS",
+                lastFoul = foulReason != null, shotCount = state.shotCount + 1,
+            ) to freshRack
+        }
+
         val call = when {
             safe -> "$shooter SAFE · $nextPlayer NEXT"
-            scratch -> "SCRATCH · -1♥ · $nextPlayer"
+            foulReason != null -> "$foulReason · -1♥ · $nextPlayer"
             state.isBreak -> "BREAK · $nextPlayer NEXT"
             else -> "$shooter -1♥ · $nextPlayer NEXT"
         }
-        return state.copy(turnIdx = nextTurn, lives = nextLives, isBreak = false, ballInHand = scratch, kitchenOnly = scratch && state.isBreak, lastCall = call, lastFoul = scratch, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, scratch && state.isBreak)
+        val kitchen = scratch && state.isBreak
+        return state.copy(turnIdx = nextTurn, lives = nextLives, isBreak = false, ballInHand = foulReason != null, kitchenOnly = kitchen, lastCall = call, lastFoul = foulReason != null, shotCount = state.shotCount + 1) to respotCueIfGone(ballsOut, kitchen)
     }
 
-    private fun respotCueIfGone(balls: List<Pool3D.Ball>, kitchenOnly: Boolean, ballR: Double = Pool3D.BALL_R): List<Pool3D.Ball> {
+    private fun respotCueIfGone(
+        balls: List<Pool3D.Ball>,
+        kitchenOnly: Boolean,
+        ballR: Double = Pool3D.BALL_R,
+        isSnookerD: Boolean = false,
+    ): List<Pool3D.Ball> {
         val cue = balls.firstOrNull { it.id == 0 } ?: return balls
         if (cue.status == Pool3D.BallStatus.ON_TABLE) return balls
-        val (sx, sy) = findLegalCueSpot(balls, kitchenOnly, ballR)
+        val (sx, sy) = findLegalCueSpot(balls, kitchenOnly, ballR, isSnookerD)
         return balls.map { if (it.id == 0) Pool3D.Ball(0, sx, sy, z = ballR) else it }
     }
 }
