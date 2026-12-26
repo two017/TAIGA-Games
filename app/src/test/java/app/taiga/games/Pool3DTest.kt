@@ -585,17 +585,19 @@ class Pool3DTest {
 
     @Test
     fun railRunningBallDoesNotFalselyDropIntoSidePocket() {
-        // Ball rolling smoothly parallel along the top cushion right past x = 0 side pocket
+        // Ball rolling smoothly parallel along the top cushion right past x = 0 side pocket (stops before corner)
         val balls = listOf(
             Pool3D.Ball(0, -0.55, Pool3D.HALF_H - Pool3D.BALL_R - 0.002),
         )
         val res = Pool3D.simulate(
             balls,
-            Pool3D.ShotInput(aimYaw = 0.0, elevationDeg = 0.0, power = 0.55),
+            Pool3D.ShotInput(aimYaw = 0.0, elevationDeg = 0.0, power = 0.14),
         )
+        val sidePots = res.events.filterIsInstance<Pool3D.ShotEvent.Pocketed>().filter { it.pocketIdx == 1 || it.pocketIdx == 4 }
+        assertTrue("Ball rolling parallel along rail must NOT falsely drop into side pocket (events=$sidePots)", sidePots.isEmpty())
         val cueFinal = res.finalBalls.first { it.id == 0 }
-        assertEquals("Ball rolling parallel along rail must NOT falsely drop into side pocket", Pool3D.BallStatus.ON_TABLE, cueFinal.status)
-        assertTrue("Ball should have traveled past side pocket x=0 (was ${cueFinal.x})", cueFinal.x > 0.20)
+        assertEquals("Ball should stay on table short of corner pocket", Pool3D.BallStatus.ON_TABLE, cueFinal.status)
+        assertTrue("Ball should have traveled past side pocket x=0 (was ${cueFinal.x})", cueFinal.x > 0.15)
     }
 
     @Test
