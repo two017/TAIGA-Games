@@ -278,7 +278,7 @@ class Pool3DTest {
         )
         val (afterSoft, _) = Pool3DRules.evaluateShot(brk, soft)
         assertTrue(afterSoft.lastFoul)
-        assertTrue(afterSoft.lastCall.contains("SOFT BREAK"))
+        assertTrue(afterSoft.lastCall.contains("ILLEGAL BREAK"))
         assertEquals("ARYK", afterSoft.pendingBreakChoiceFor)
         assertEquals("ARYR", afterSoft.lastBreaker)
         assertEquals(false, afterSoft.ballInHand)
