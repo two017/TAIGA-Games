@@ -98,7 +98,7 @@ class Pool3DGLMathTest {
         val nearRail = listOf(Pool3D.Ball(0, -Pool3D.HALF_W + Pool3D.BALL_R + 0.01, 0.0))
         val cRail = Pool3D.cueConstraint(nearRail, aimYaw = 0.0)
         assertEquals("RAIL", cRail.reason)
-        assertEquals("Frozen to rail allows straight-on level pitch", 0.0, cRail.minElevationDeg, 0.001)
+        assertTrue("Frozen to rail must elevate cue stick above wood rail lip, got ${cRail.minElevationDeg}", cRail.minElevationDeg > 15.0)
         assertTrue("Frozen to rail must restrict low tip strikes, got minTipY=${cRail.minTipY}", cRail.minTipY > 0.15)
 
         val blockedBehind = listOf(Pool3D.Ball(0, 0.0, 0.0), Pool3D.Ball(6, -0.11, 0.0))
