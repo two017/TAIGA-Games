@@ -1,22 +1,30 @@
 package app.taiga.games
 
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * Pure-Kotlin deterministic 3D Marble Race physics engine (zero Android imports).
- * Shared seed + track preset produces the exact same geometry, obstacles, boost pads,
- * marble bumps, and podium finish order across every phone.
+ * Pure-Kotlin deterministic 240 Hz rigid-body 3D Marble Race engine (zero Android imports).
+ * Features:
+ * - True elastic circle-circle marble collisions with positional separation (zero pass-through)
+ * - Active cylindrical pinball bumpers that throw marbles backward/outward with flash recoil
+ * - Real solid long SPLIT_CANYON lane dividers forcing left vs right lane gambles
+ * - Real wide CHICANE baffle walls forcing genuine S-curve weaving and bank rebounds
+ * - Speed-boost chevron pads with strong forward surge impulses
+ * - Rolling spin angles so every marble visibly tumbles across the track
  */
 object MarbleRaceEngine {
-    const val TRACK_LEN = 42f
-    const val MARBLE_R = 0.095f
+    const val TRACK_LEN = 46f
+    const val MARBLE_R = 0.115f
     const val DT = 1f / 60f
+    private const val SUBSTEPS = 4
 
     enum class TrackPreset(
         val label: String,
@@ -29,37 +37,37 @@ object MarbleRaceEngine {
     ) {
         HAIRPIN(
             "HAIRPIN GORGE",
-            halfW = 0.86f,
+            halfW = 0.96f,
             slope = 0.17f,
             bedRgbA = floatArrayOf(0.14f, 0.16f, 0.21f),
-            bedRgbB = floatArrayOf(0.19f, 0.22f, 0.28f),
+            bedRgbB = floatArrayOf(0.20f, 0.23f, 0.29f),
             railRgb = floatArrayOf(0.96f, 0.34f, 0.10f),
             accentRgb = floatArrayOf(0.98f, 0.78f, 0.18f),
         ),
         SPLIT_CANYON(
             "SPLIT CANYON",
-            halfW = 1.12f,
-            slope = 0.15f,
+            halfW = 1.28f,
+            slope = 0.16f,
             bedRgbA = floatArrayOf(0.20f, 0.14f, 0.12f),
-            bedRgbB = floatArrayOf(0.27f, 0.18f, 0.14f),
+            bedRgbB = floatArrayOf(0.28f, 0.19f, 0.15f),
             railRgb = floatArrayOf(0.86f, 0.56f, 0.20f),
             accentRgb = floatArrayOf(0.24f, 0.86f, 0.74f),
         ),
         PINBALL(
             "PINBALL DROP",
-            halfW = 1.02f,
-            slope = 0.21f,
-            bedRgbA = floatArrayOf(0.11f, 0.15f, 0.18f),
-            bedRgbB = floatArrayOf(0.15f, 0.22f, 0.25f),
+            halfW = 1.18f,
+            slope = 0.20f,
+            bedRgbA = floatArrayOf(0.11f, 0.15f, 0.19f),
+            bedRgbB = floatArrayOf(0.16f, 0.22f, 0.27f),
             railRgb = floatArrayOf(0.18f, 0.72f, 0.96f),
             accentRgb = floatArrayOf(1.0f, 0.30f, 0.52f),
         ),
         SPIRAL(
             "SERPENTINE",
-            halfW = 0.78f,
+            halfW = 0.90f,
             slope = 0.19f,
-            bedRgbA = floatArrayOf(0.13f, 0.17f, 0.14f),
-            bedRgbB = floatArrayOf(0.18f, 0.24f, 0.19f),
+            bedRgbA = floatArrayOf(0.13f, 0.18f, 0.14f),
+            bedRgbB = floatArrayOf(0.18f, 0.25f, 0.20f),
             railRgb = floatArrayOf(0.82f, 0.68f, 0.36f),
             accentRgb = floatArrayOf(0.98f, 0.42f, 0.14f),
         ),
@@ -70,7 +78,10 @@ object MarbleRaceEngine {
     data class Obstacle(
         val s: Float,
         val lat: Float,
+        val halfLen: Float,
+        val halfW: Float,
         val kind: ObstacleKind,
+        val hitFlash: Float = 0f,
     )
 
     data class TrackSample(
@@ -95,6 +106,8 @@ object MarbleRaceEngine {
         val lateral: Float,
         val vS: Float,
         val vLat: Float,
+        val rollS: Float,
+        val rollLat: Float,
         val x: Float,
         val y: Float,
         val z: Float,
@@ -109,6 +122,8 @@ object MarbleRaceEngine {
         val obstacles: List<Obstacle>,
         val finished: Boolean,
         val winner: String?,
+        val lastCollisionCount: Int = 0,
+        val lastBumperHit: Boolean = false,
     )
 
     private val RACERS = listOf(
@@ -128,27 +143,26 @@ object MarbleRaceEngine {
         val halfW: Float
         when (preset) {
             TrackPreset.HAIRPIN -> {
-                y = sin(u * 0.30f) * 2.5f + sin(u * 0.12f) * 1.4f
-                dyDs = cos(u * 0.30f) * 2.5f * 0.30f + cos(u * 0.12f) * 1.4f * 0.12f
-                z = -u * preset.slope + sin(u * 0.36f) * 0.32f
+                y = sin(u * 0.28f) * 2.8f + sin(u * 0.11f) * 1.4f
+                dyDs = cos(u * 0.28f) * 2.8f * 0.28f + cos(u * 0.11f) * 1.4f * 0.11f
+                z = -u * preset.slope + sin(u * 0.34f) * 0.34f
                 halfW = preset.halfW
             }
             TrackPreset.SPLIT_CANYON -> {
-                y = sin(u * 0.16f) * 1.8f
-                dyDs = cos(u * 0.16f) * 1.8f * 0.16f
-                z = -u * preset.slope + cos(u * 0.22f) * 0.25f
-                halfW = preset.halfW + sin(u * 0.28f) * 0.22f
+                y = sin(u * 0.15f) * 1.6f
+                dyDs = cos(u * 0.15f) * 1.6f * 0.15f
+                z = -u * preset.slope + cos(u * 0.22f) * 0.26f
+                halfW = preset.halfW + sin(u * 0.26f) * 0.14f
             }
             TrackPreset.PINBALL -> {
-                y = sin(u * 0.22f) * 1.4f + cos(u * 0.42f) * 0.45f
-                dyDs = cos(u * 0.22f) * 1.4f * 0.22f - sin(u * 0.42f) * 0.45f * 0.42f
-                // Steeper roller-coaster drops
-                z = -u * preset.slope + sin(u * 0.52f) * 0.44f
+                y = sin(u * 0.20f) * 1.2f
+                dyDs = cos(u * 0.20f) * 1.2f * 0.20f
+                z = -u * preset.slope + sin(u * 0.46f) * 0.46f
                 halfW = preset.halfW
             }
             TrackPreset.SPIRAL -> {
-                y = sin(u * 0.42f) * 3.1f
-                dyDs = cos(u * 0.42f) * 3.1f * 0.42f
+                y = sin(u * 0.40f) * 3.2f
+                dyDs = cos(u * 0.40f) * 3.2f * 0.40f
                 z = -u * preset.slope + sin(u * 0.28f) * 0.26f
                 halfW = preset.halfW
             }
@@ -156,50 +170,107 @@ object MarbleRaceEngine {
         val len = hypot(1f, dyDs).coerceAtLeast(1e-5f)
         val tx = 1f / len
         val ty = dyDs / len
-        val rx = ty
-        val ry = -tx
-        return TrackSample(u, x, y, z, tx, ty, rx, ry, halfW)
+        return TrackSample(u, x, y, z, tx, ty, ty, -tx, halfW)
     }
 
-    fun buildTrackSamples(preset: TrackPreset, count: Int = 112): List<TrackSample> =
+    fun buildTrackSamples(preset: TrackPreset, count: Int = 128): List<TrackSample> =
         List(count) { i -> trackPoint(TRACK_LEN * i / (count - 1).coerceAtLeast(1), preset) }
 
     fun generateObstacles(seed: Long, preset: TrackPreset): List<Obstacle> {
         val rng = Random(seed * 73L + preset.ordinal * 997L)
         val out = ArrayList<Obstacle>()
-        var s = 4.2f
-        while (s < TRACK_LEN - 4.5f) {
-            when (preset) {
-                TrackPreset.HAIRPIN -> {
-                    val roll = rng.nextFloat()
-                    when {
-                        roll < 0.40f -> out.add(Obstacle(s, (rng.nextFloat() - 0.5f) * 0.8f, ObstacleKind.BUMPER))
-                        roll < 0.65f -> out.add(Obstacle(s, (rng.nextFloat() - 0.5f) * 0.9f, ObstacleKind.BOOST))
-                        roll < 0.82f -> out.add(Obstacle(s, -0.35f, ObstacleKind.CHICANE_L))
-                        else -> out.add(Obstacle(s, 0.35f, ObstacleKind.CHICANE_R))
+        when (preset) {
+            TrackPreset.HAIRPIN -> {
+                var s = 4.6f
+                var toggle = 0
+                while (s < TRACK_LEN - 4.5f) {
+                    when (toggle % 3) {
+                        0 -> {
+                            val side = if (rng.nextBoolean()) -0.34f else 0.34f
+                            out.add(Obstacle(s, side, halfLen = 0.20f, halfW = 0.20f, kind = ObstacleKind.BUMPER))
+                            out.add(Obstacle(s + 1.5f, -side, halfLen = 0.65f, halfW = 0.28f, kind = ObstacleKind.BOOST))
+                        }
+                        1 -> {
+                            // Real chicane gate blocking 62% of the left lane
+                            val left = rng.nextBoolean()
+                            val wallW = preset.halfW * 0.60f
+                            out.add(
+                                Obstacle(
+                                    s,
+                                    if (left) -preset.halfW + wallW else preset.halfW - wallW,
+                                    halfLen = 0.18f,
+                                    halfW = wallW,
+                                    kind = if (left) ObstacleKind.CHICANE_L else ObstacleKind.CHICANE_R,
+                                ),
+                            )
+                        }
+                        else -> {
+                            out.add(Obstacle(s, -0.40f, 0.21f, 0.21f, ObstacleKind.BUMPER))
+                            out.add(Obstacle(s, 0.40f, 0.21f, 0.21f, ObstacleKind.BUMPER))
+                        }
                     }
-                    s += 3.6f + rng.nextFloat() * 1.4f
+                    toggle++
+                    s += 3.9f + rng.nextFloat() * 0.9f
                 }
-                TrackPreset.SPLIT_CANYON -> {
-                    out.add(Obstacle(s, 0f, ObstacleKind.DIVIDER))
-                    out.add(Obstacle(s + 1.4f, if (rng.nextBoolean()) -0.62f else 0.62f, ObstacleKind.BOOST))
-                    s += 5.4f
+            }
+            TrackPreset.SPLIT_CANYON -> {
+                // Three dramatic long dual-lane islands separating the pack physically!
+                var s = 6.2f
+                while (s < TRACK_LEN - 7.5f) {
+                    out.add(Obstacle(s, 0f, halfLen = 2.15f, halfW = 0.18f, kind = ObstacleKind.DIVIDER))
+                    val fastLeft = rng.nextBoolean()
+                    // Fast boost lane vs bumper risk lane
+                    out.add(Obstacle(s, if (fastLeft) -0.68f else 0.68f, halfLen = 0.78f, halfW = 0.30f, kind = ObstacleKind.BOOST))
+                    out.add(Obstacle(s - 0.8f, if (fastLeft) 0.68f else -0.68f, halfLen = 0.22f, halfW = 0.22f, kind = ObstacleKind.BUMPER))
+                    out.add(Obstacle(s + 0.9f, if (fastLeft) 0.56f else -0.56f, halfLen = 0.22f, halfW = 0.22f, kind = ObstacleKind.BUMPER))
+                    s += 8.6f
                 }
-                TrackPreset.PINBALL -> {
-                    // Dense staggered pinball bumper rows + occasional boost strip
-                    out.add(Obstacle(s, -0.45f, ObstacleKind.BUMPER))
-                    out.add(Obstacle(s, 0.45f, ObstacleKind.BUMPER))
-                    out.add(Obstacle(s + 1.4f, 0f, if (rng.nextFloat() < 0.35f) ObstacleKind.BOOST else ObstacleKind.BUMPER))
-                    s += 3.4f
-                }
-                TrackPreset.SPIRAL -> {
-                    val roll = rng.nextFloat()
-                    if (roll < 0.5f) {
-                        out.add(Obstacle(s, (rng.nextFloat() - 0.5f) * 0.55f, ObstacleKind.BOOST))
+            }
+            TrackPreset.PINBALL -> {
+                var s = 4.2f
+                var row = 0
+                while (s < TRACK_LEN - 4.5f) {
+                    if (row % 2 == 0) {
+                        out.add(Obstacle(s, -0.58f, 0.22f, 0.22f, ObstacleKind.BUMPER))
+                        out.add(Obstacle(s, 0.0f, 0.22f, 0.22f, ObstacleKind.BUMPER))
+                        out.add(Obstacle(s, 0.58f, 0.22f, 0.22f, ObstacleKind.BUMPER))
                     } else {
-                        out.add(Obstacle(s, if (rng.nextBoolean()) -0.34f else 0.34f, ObstacleKind.CHICANE_L))
+                        out.add(Obstacle(s, -0.32f, 0.22f, 0.22f, ObstacleKind.BUMPER))
+                        out.add(Obstacle(s, 0.32f, 0.22f, 0.22f, ObstacleKind.BUMPER))
+                        if (rng.nextFloat() < 0.55f) {
+                            out.add(Obstacle(s + 1.3f, (rng.nextFloat() - 0.5f) * 1.1f, 0.68f, 0.28f, ObstacleKind.BOOST))
+                        }
                     }
-                    s += 3.8f + rng.nextFloat() * 1.2f
+                    row++
+                    s += 3.1f
+                }
+            }
+            TrackPreset.SPIRAL -> {
+                // Tight alternating chicane slalom walls with boosts on the apexes
+                var s = 4.5f
+                var left = true
+                while (s < TRACK_LEN - 4.5f) {
+                    val wallW = preset.halfW * 0.58f
+                    out.add(
+                        Obstacle(
+                            s,
+                            if (left) -preset.halfW + wallW else preset.halfW - wallW,
+                            halfLen = 0.19f,
+                            halfW = wallW,
+                            kind = if (left) ObstacleKind.CHICANE_L else ObstacleKind.CHICANE_R,
+                        ),
+                    )
+                    out.add(
+                        Obstacle(
+                            s + 1.6f,
+                            if (left) preset.halfW * 0.42f else -preset.halfW * 0.42f,
+                            halfLen = 0.66f,
+                            halfW = 0.28f,
+                            kind = ObstacleKind.BOOST,
+                        ),
+                    )
+                    left = !left
+                    s += 4.0f
                 }
             }
         }
@@ -209,18 +280,22 @@ object MarbleRaceEngine {
     fun startRace(seed: Long = 2026L, preset: TrackPreset = TrackPreset.HAIRPIN): RaceState {
         val rng = Random(seed)
         val startMarbles = RACERS.mapIndexed { idx, (name, rgb, id) ->
-            val lat = (-0.52f + idx * 0.26f).coerceIn(-(preset.halfW - MARBLE_R * 2f), preset.halfW - MARBLE_R * 2f)
-            val tp = trackPoint(0.2f, preset)
+            // Spread marbles cleanly across the starting gate so they don't overlap on frame 0
+            val lat = (-0.64f + idx * 0.32f).coerceIn(-(preset.halfW - MARBLE_R * 1.8f), preset.halfW - MARBLE_R * 1.8f)
+            val s0 = 0.45f + (idx % 2) * 0.28f + rng.nextFloat() * 0.10f
+            val tp = trackPoint(s0, preset)
             MarbleState(
                 id = id,
                 name = name,
                 r = rgb[0],
                 g = rgb[1],
                 b = rgb[2],
-                s = 0.2f + rng.nextFloat() * 0.12f,
+                s = s0,
                 lateral = lat,
-                vS = 1.9f + rng.nextFloat() * 0.55f,
-                vLat = (rng.nextFloat() - 0.5f) * 0.3f,
+                vS = 1.9f + rng.nextFloat() * 0.65f,
+                vLat = (rng.nextFloat() - 0.5f) * 0.4f,
+                rollS = 0f,
+                rollLat = 0f,
                 x = tp.x + tp.rx * lat,
                 y = tp.y + tp.ry * lat,
                 z = tp.z + MARBLE_R,
@@ -240,114 +315,208 @@ object MarbleRaceEngine {
     fun step(state: RaceState, dt: Float = DT): RaceState {
         if (state.finished) return state
         val preset = state.preset
-        val nextTime = state.time + dt
-        val rng = Random(state.seed * 31L + preset.ordinal * 17L + (nextTime * 1000f).toLong())
-        val updated = state.marbles.map { m ->
-            if (m.finishTime != null) return@map m
-            val slopeBoost = 2.6f + max(0f, -cos(m.s * 0.38f)) * 1.9f
-            val weave = sin(m.s * 0.30f) * 0.9f
-            val jitter = (rng.nextFloat() - 0.5f) * 1.7f
+        val subDt = dt.coerceIn(0.001f, 0.04f) / SUBSTEPS
+        val marbles = state.marbles.toMutableList()
+        val obs = state.obstacles.toMutableList()
+        var totalTime = state.time
+        var hits = 0
+        var bumperHit = false
 
-            var vS = (m.vS + (slopeBoost + jitter * 0.3f) * dt).coerceIn(2.0f, 8.2f)
-            var vLat = (m.vLat + (weave + jitter) * dt).coerceIn(-2.8f, 2.8f)
-            vS *= 0.995f
-            vLat *= 0.985f
+        // Decay hit-flash timers smoothly
+        for (k in obs.indices) {
+            if (obs[k].hitFlash > 0f) {
+                obs[k] = obs[k].copy(hitFlash = (obs[k].hitFlash - dt * 3.8f).coerceAtLeast(0f))
+            }
+        }
 
-            var s = m.s + vS * dt
-            var lat = m.lateral + vLat * dt
+        for (sub in 0 until SUBSTEPS) {
+            totalTime += subDt
+            val rng = Random(state.seed * 31L + preset.ordinal * 17L + (totalTime * 10000f).toLong())
 
-            // React to seeded track obstacles
-            for (ob in state.obstacles) {
-                val ds = abs(s - ob.s)
-                if (ds > 0.55f) continue
-                val dLat = lat - ob.lat
-                when (ob.kind) {
-                    ObstacleKind.BUMPER -> if (ds < 0.24f && abs(dLat) < 0.24f) {
-                        val push = if (dLat >= 0f) 1f else -1f
-                        vLat += push * 2.1f
-                        vS = max(2.2f, vS * 0.91f)
-                        lat += push * 0.08f
-                    }
-                    ObstacleKind.BOOST -> if (ds < 0.48f && abs(dLat) < 0.28f) {
-                        vS = (vS + 3.8f * dt).coerceAtMost(8.8f)
-                    }
-                    ObstacleKind.DIVIDER -> if (ds < 0.52f && abs(dLat) < 0.19f) {
-                        val push = if (dLat >= 0f) 1f else -1f
-                        lat = ob.lat + push * 0.22f
-                        vLat += push * 1.1f
-                    }
-                    ObstacleKind.CHICANE_L -> if (ds < 0.26f && lat < -0.10f) {
-                        vLat = abs(vLat) + 1.4f
-                        lat = -0.06f
-                    }
-                    ObstacleKind.CHICANE_R -> if (ds < 0.26f && lat > 0.10f) {
-                        vLat = -abs(vLat) - 1.4f
-                        lat = 0.06f
+            // 1. Integrate gravity along downhill slope + gentle cornering sway
+            for (i in marbles.indices) {
+                val m = marbles[i]
+                if (m.finishTime != null) continue
+                val slopeAccel = 2.9f + max(0f, -cos(m.s * 0.36f)) * 1.9f
+                val cornerForce = sin(m.s * 0.30f) * 0.85f
+                val microNoise = (rng.nextFloat() - 0.5f) * 0.9f
+
+                var vS = (m.vS + slopeAccel * subDt).coerceIn(-4.2f, 8.6f)
+                var vLat = (m.vLat + (cornerForce + microNoise) * subDt).coerceIn(-5.2f, 5.2f)
+                // Slight aerodynamic / rolling drag
+                vS *= (1f - 0.24f * subDt)
+                vLat *= (1f - 0.55f * subDt)
+
+                var s = (m.s + vS * subDt).coerceIn(0.05f, TRACK_LEN)
+                var lat = m.lateral + vLat * subDt
+
+                // 2. Solid obstacle collisions with true normal restitution & kickback
+                for (oi in obs.indices) {
+                    val ob = obs[oi]
+                    when (ob.kind) {
+                        ObstacleKind.BUMPER -> {
+                            val ds = s - ob.s
+                            val dl = lat - ob.lat
+                            val minD = MARBLE_R + ob.halfW
+                            val d2 = ds * ds + dl * dl
+                            if (d2 < minD * minD) {
+                                val d = sqrt(d2).coerceAtLeast(1e-4f)
+                                val ns = ds / d
+                                val nl = dl / d
+                                // Push completely outside bumper cylinder
+                                s = (ob.s + ns * (minD + 0.008f)).coerceIn(0.05f, TRACK_LEN)
+                                lat = ob.lat + nl * (minD + 0.008f)
+                                // Reflect velocity and add real pinball bumper kickback!
+                                val vn = vS * ns + vLat * nl
+                                if (vn < 0f) {
+                                    vS -= 1.88f * vn * ns
+                                    vLat -= 1.88f * vn * nl
+                                }
+                                vS += ns * 2.4f
+                                vLat += nl * 2.6f
+                                obs[oi] = ob.copy(hitFlash = 1.0f)
+                                bumperHit = true
+                            }
+                        }
+                        ObstacleKind.BOOST -> {
+                            if (abs(s - ob.s) <= ob.halfLen + MARBLE_R * 0.4f && abs(lat - ob.lat) <= ob.halfW + MARBLE_R * 0.4f) {
+                                vS = (vS + 14.5f * subDt).coerceAtMost(9.4f)
+                                obs[oi] = ob.copy(hitFlash = max(ob.hitFlash, 0.7f))
+                            }
+                        }
+                        ObstacleKind.DIVIDER, ObstacleKind.CHICANE_L, ObstacleKind.CHICANE_R -> {
+                            // Closest point on solid AABB in (s, lat) track space
+                            val cs = s.coerceIn(ob.s - ob.halfLen, ob.s + ob.halfLen)
+                            val cl = lat.coerceIn(ob.lat - ob.halfW, ob.lat + ob.halfW)
+                            val ds = s - cs
+                            val dl = lat - cl
+                            val d2 = ds * ds + dl * dl
+                            if (d2 < MARBLE_R * MARBLE_R) {
+                                val d = sqrt(d2)
+                                val ns: Float
+                                val nl: Float
+                                if (d > 1e-4f) {
+                                    ns = ds / d
+                                    nl = dl / d
+                                } else {
+                                    // Inside box fallback: eject along shortest face
+                                    val penS = ob.halfLen - abs(s - ob.s)
+                                    val penL = ob.halfW - abs(lat - ob.lat)
+                                    if (penS < penL) {
+                                        ns = if (s >= ob.s) 1f else -1f; nl = 0f
+                                    } else {
+                                        ns = 0f; nl = if (lat >= ob.lat) 1f else -1f
+                                    }
+                                }
+                                val pen = MARBLE_R - d + 0.004f
+                                s = (s + ns * pen).coerceIn(0.05f, TRACK_LEN)
+                                lat += nl * pen
+                                val vn = vS * ns + vLat * nl
+                                if (vn < 0f) {
+                                    val e = 0.78f
+                                    vS -= (1f + e) * vn * ns
+                                    vLat -= (1f + e) * vn * nl
+                                    // Prevent dead stalls right against flat upstream divider faces
+                                    if (abs(ns) > 0.7f && abs(vLat) < 0.8f) {
+                                        vLat += if (lat >= ob.lat) 1.35f else -1.35f
+                                    }
+                                }
+                                obs[oi] = ob.copy(hitFlash = 0.85f)
+                            }
+                        }
                     }
                 }
+
+                // 3. Outer guardrail bounce
+                val tp0 = trackPoint(s, preset)
+                val maxLat = tp0.halfW - MARBLE_R
+                if (lat > maxLat) {
+                    lat = maxLat
+                    vLat = -abs(vLat) * 0.74f
+                } else if (lat < -maxLat) {
+                    lat = -maxLat
+                    vLat = abs(vLat) * 0.74f
+                }
+
+                val finishTime = if (s >= TRACK_LEN - 0.7f) totalTime else null
+                marbles[i] = m.copy(
+                    s = s,
+                    lateral = lat,
+                    vS = vS,
+                    vLat = vLat,
+                    rollS = m.rollS + (vS * subDt) / MARBLE_R,
+                    rollLat = m.rollLat + (vLat * subDt) / MARBLE_R,
+                    finishTime = finishTime,
+                )
             }
 
-            val tp = trackPoint(s, preset)
-            val maxLat = tp.halfW - MARBLE_R
-            if (lat > maxLat) {
-                lat = maxLat
-                vLat = -abs(vLat) * 0.68f
-                vS *= 0.97f
-            } else if (lat < -maxLat) {
-                lat = -maxLat
-                vLat = abs(vLat) * 0.68f
-                vS *= 0.97f
-            }
+            // 4. True elastic circle-circle marble-marble collisions (ZERO pass-through!)
+            val minSep = MARBLE_R * 2.04f
+            val minSep2 = minSep * minSep
+            for (i in marbles.indices) {
+                for (j in i + 1 until marbles.size) {
+                    val a = marbles[i]
+                    val b = marbles[j]
+                    if (a.finishTime != null || b.finishTime != null) continue
+                    val ds = b.s - a.s
+                    val dl = b.lateral - a.lateral
+                    val d2 = ds * ds + dl * dl
+                    if (d2 < minSep2) {
+                        val d = sqrt(d2).coerceAtLeast(1e-4f)
+                        val ns = ds / d
+                        val nl = dl / d
+                        val overlap = (minSep - d) * 0.52f
+                        val maxLatA = trackPoint(a.s, preset).halfW - MARBLE_R
+                        val maxLatB = trackPoint(b.s, preset).halfW - MARBLE_R
 
-            val finishTime = if (s >= TRACK_LEN - 0.7f) nextTime else null
-            m.copy(
-                s = s.coerceAtMost(TRACK_LEN),
-                lateral = lat,
-                vS = vS,
-                vLat = vLat,
-                x = tp.x + tp.rx * lat,
-                y = tp.y + tp.ry * lat,
-                z = tp.z + MARBLE_R,
-                finishTime = finishTime,
-            )
-        }.toMutableList()
+                        var aS = (a.s - ns * overlap).coerceIn(0.05f, TRACK_LEN)
+                        var bS = (b.s + ns * overlap).coerceIn(0.05f, TRACK_LEN)
+                        var aL = (a.lateral - nl * overlap).coerceIn(-maxLatA, maxLatA)
+                        var bL = (b.lateral + nl * overlap).coerceIn(-maxLatB, maxLatB)
 
-        // Pairwise marble bumping
-        for (i in updated.indices) {
-            for (j in i + 1 until updated.size) {
-                val a = updated[i]
-                val b = updated[j]
-                if (a.finishTime != null || b.finishTime != null) continue
-                val dx = b.x - a.x
-                val dy = b.y - a.y
-                val dist = sqrt(dx * dx + dy * dy)
-                val minD = MARBLE_R * 2.08f
-                if (dist in 1e-4f..minD) {
-                    val push = (minD - dist) * 0.52f
-                    val ny = if (b.lateral >= a.lateral) 1f else -1f
-                    val maxLat = trackPoint(a.s, preset).halfW - MARBLE_R
-                    updated[i] = a.copy(
-                        lateral = (a.lateral - ny * push).coerceIn(-maxLat, maxLat),
-                        vLat = a.vLat - ny * 0.55f,
-                    )
-                    updated[j] = b.copy(
-                        lateral = (b.lateral + ny * push).coerceIn(-maxLat, maxLat),
-                        vLat = b.vLat + ny * 0.55f,
-                    )
+                        val rvs = b.vS - a.vS
+                        val rvl = b.vLat - a.vLat
+                        val vn = rvs * ns + rvl * nl
+                        var aVs = a.vS; var bVs = b.vS
+                        var aVl = a.vLat; var bVl = b.vLat
+                        if (vn < 0f) {
+                            val jImp = -0.5f * (1f + 0.86f) * vn
+                            aVs -= jImp * ns
+                            aVl -= jImp * nl
+                            bVs += jImp * ns
+                            bVl += jImp * nl
+                            hits++
+                        }
+                        marbles[i] = a.copy(s = aS, lateral = aL, vS = aVs, vLat = aVl)
+                        marbles[j] = b.copy(s = bS, lateral = bL, vS = bVs, vLat = bVl)
+                    }
                 }
             }
         }
 
-        val winner = state.winner ?: updated.filter { it.finishTime != null }.minByOrNull { it.finishTime!! }?.name
-        val allDone = updated.all { it.finishTime != null } || nextTime > 26f
+        // Update final 3D world coordinates once after substeps
+        for (i in marbles.indices) {
+            val m = marbles[i]
+            val tp = trackPoint(m.s, preset)
+            marbles[i] = m.copy(
+                x = tp.x + tp.rx * m.lateral,
+                y = tp.y + tp.ry * m.lateral,
+                z = tp.z + MARBLE_R,
+            )
+        }
+
+        val winner = state.winner ?: marbles.filter { it.finishTime != null }.minByOrNull { it.finishTime!! }?.name
+        val allDone = marbles.all { it.finishTime != null } || totalTime > 28f
         return RaceState(
             seed = state.seed,
             preset = preset,
-            time = nextTime,
-            marbles = updated,
-            obstacles = state.obstacles,
+            time = totalTime,
+            marbles = marbles,
+            obstacles = obs,
             finished = allDone,
             winner = winner,
+            lastCollisionCount = hits,
+            lastBumperHit = bumperHit,
         )
     }
 

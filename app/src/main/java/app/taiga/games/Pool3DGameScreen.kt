@@ -120,8 +120,8 @@ fun Pool3DGameScreen(
     var lastShot by remember { mutableStateOf<Pool3D.ShotInput?>(null) }
     var lastShotPreBalls by remember { mutableStateOf<List<Pool3D.Ball>>(emptyList()) }
     var shotBaseYaw by remember { mutableFloatStateOf(PI.toFloat()) }
-    var placeCueMode by remember { mutableStateOf(false) }
     var draggingBall by remember { mutableStateOf(false) }
+    var viewportAspect by remember { mutableFloatStateOf(0.46f) }
 
     var showOnline by remember { mutableStateOf(false) }
     var onlineGames by remember { mutableStateOf<List<Pool3DOnlineGame>>(emptyList()) }
@@ -169,7 +169,6 @@ fun Pool3DGameScreen(
         cuePull = 0f
         cueStrikeAnim = 0f
         cueAlpha = 1f
-        placeCueMode = false
         draggingBall = false
         mode = newMode
         preset = newPreset
@@ -220,7 +219,6 @@ fun Pool3DGameScreen(
         simFloatFrame = 0f
         isReplay = false
         striking = true
-        placeCueMode = false
         draggingBall = false
         haptic.performHapticFeedback(Hx.open)
         PoolAudio.playStrike(power)
@@ -334,8 +332,15 @@ fun Pool3DGameScreen(
     val cueRender = renderBalls.firstOrNull { it.id == 0 }
 
     LaunchedEffect(ballInHandActive) {
-        placeCueMode = ballInHandActive
         if (!ballInHandActive) draggingBall = false
+    }
+
+    // Clear stale spin/pull state cleanly when turn switches (drops previous player's setup)
+    LaunchedEffect(activeMatch.currentPlayer, activeMatch.shotCount) {
+        tipX = 0.0
+        tipY = 0.0
+        cuePull = 0f
+        camYawOffset = 0f
     }
 
     // Continuous smooth camera director driven by CameraRig (60fps damping)
@@ -436,6 +441,7 @@ fun Pool3DGameScreen(
                                 userDistScale = camDist / 1.88f,
                                 tableHalfW = Pool3D.HALF_W.toFloat(),
                                 tableHalfH = Pool3D.HALF_H.toFloat(),
+                                viewportAspect = viewportAspect,
                             )
                         } else {
                             OrbitCamera(
@@ -450,7 +456,7 @@ fun Pool3DGameScreen(
                 val resp = when {
                     camMode == CameraRig.Mode.TOP -> 7.0f
                     shooting -> 3.8f
-                    else -> 6.8f
+                    else -> 4.4f
                 }
                 activeCam = rig.update(desired, dt, resp)
             }
@@ -536,20 +542,28 @@ fun Pool3DGameScreen(
         cueAlpha = if (striking) cueAlpha else 1f,
         showCue = (!shooting && !isSpectator && myTurn && cueRender != null) || striking,
         ballInHand = ballInHandActive,
-        placeCueMode = ballInHandActive && placeCueMode,
         kitchenOnly = kitchenOnly,
         aimEndX = aimGuide?.get(0) ?: 0f,
         aimEndY = aimGuide?.get(1) ?: 0f,
-        hasAimEnd = aimGuide != null && !shooting && !striking,
+        hasAimEnd = aimGuide != null && !shooting && !striking && myTurn && !isSpectator,
         objEndX = aimGuide?.get(2) ?: 0f,
         objEndY = aimGuide?.get(3) ?: 0f,
-        hasObjPath = aimGuide != null && aimGuide[4] > 0.5f && !shooting && !striking,
+        hasObjPath = aimGuide != null && aimGuide[4] > 0.5f && !shooting && !striking && myTurn && !isSpectator,
         cueDeflectX = aimGuide?.get(5) ?: 0f,
         cueDeflectY = aimGuide?.get(6) ?: 0f,
-        hasCueDeflect = aimGuide != null && aimGuide[7] > 0.5f && !shooting && !striking,
+        hasCueDeflect = aimGuide != null && aimGuide[7] > 0.5f && !shooting && !striking && myTurn && !isSpectator,
+        tableCallText = if (mode == PoolMode.FREE && activeOnline == null) "" else activeMatch.lastCall,
+        tableCallIsFoul = activeMatch.lastFoul,
     )
 
-    Box(Modifier.fillMaxSize().background(Black)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Black)
+            .onSizeChanged { sz ->
+                if (sz.height > 1) viewportAspect = (sz.width.toFloat() / sz.height.toFloat()).coerceIn(0.35f, 2.2f)
+            },
+    ) {
         Pool3DGLView(
             scene = scene,
             modifier = Modifier.fillMaxSize(),
@@ -563,7 +577,7 @@ fun Pool3DGameScreen(
                 camPitch = (camPitch + dPitch).coerceIn(0.22f, 1.45f)
             },
             onZoom = { scale ->
-                camDist = (camDist * scale).coerceIn(0.95f, 3.2f)
+                camDist = (camDist * scale).coerceIn(0.95f, 4.6f)
             },
             onDragCueBall = { x, y ->
                 if (!ballInHandActive) return@Pool3DGLView
@@ -674,20 +688,6 @@ fun Pool3DGameScreen(
                         ) { BasicText(pr.label, style = sans(800, 10.sp, if (on) Black else Paper)) }
                     }
                 }
-                if (ballInHandActive) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (placeCueMode) Orange else Paper)
-                            .pointerInput(Unit) { detectTapGestures { placeCueMode = !placeCueMode; haptic.performHapticFeedback(Hx.tick) } }
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
-                    ) {
-                        BasicText(
-                            if (placeCueMode) "PLACE · TAP TO AIM" else "AIM · TAP TO PLACE",
-                            style = geo(700, 9.sp, Black, tracking = 0.6.sp),
-                        )
-                    }
-                }
                 if (isReplay) {
                     Pill(if (replayPaused) "PLAY" else "PAUSE", Orange, Black) {
                         replayPaused = !replayPaused
@@ -709,7 +709,7 @@ fun Pool3DGameScreen(
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (ballInHandActive || isReplay) Orange else Black.copy(alpha = 0.72f))
+                        .background(if (ballInHandActive || isReplay || activeMatch.lastFoul) Orange else Black.copy(alpha = 0.72f))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     BasicText(
@@ -718,10 +718,10 @@ fun Pool3DGameScreen(
                             activeMatch.winner != null -> "${activeMatch.winner} WON"
                             ballInHandActive && kitchenOnly -> "DRAG CUE · KITCHEN"
                             ballInHandActive -> "BALL IN HAND"
-                            isSpectator -> "WATCHING · ${activeMatch.currentPlayer}"
-                            else -> "${activeMatch.currentPlayer} · ${activeMatch.lastCall}"
+                            isSpectator -> "WATCH · ${activeMatch.currentPlayer}"
+                            else -> "${activeMatch.currentPlayer} · ${Pool3DRules.labelForPlayer(activeMatch, activeMatch.currentPlayer)}"
                         },
-                        style = geo(700, 9.sp, if (ballInHandActive || isReplay) Black else Paper, tracking = 0.6.sp),
+                        style = geo(700, 9.sp, if (ballInHandActive || isReplay || activeMatch.lastFoul) Black else Paper, tracking = 0.6.sp),
                     )
                 }
             }
@@ -830,9 +830,33 @@ fun Pool3DGameScreen(
                     Canvas(Modifier.fillMaxSize()) {
                         val cx = size.width * 0.5f
                         val cy = size.height * 0.5f
+                        // Shade unreachable lower region of the cue ball when jacked up by rail or obstacle ball
+                        if (cueConstraint.minTipY > -0.74) {
+                            val blockTopY = (cy - cueConstraint.minTipY.toFloat() * cy * 0.76f).coerceIn(0f, size.height)
+                            drawRect(
+                                color = Black.copy(alpha = 0.42f),
+                                topLeft = Offset(0f, blockTopY),
+                                size = androidx.compose.ui.geometry.Size(size.width, size.height - blockTopY),
+                            )
+                            drawLine(Orange.copy(alpha = 0.85f), Offset(0f, blockTopY), Offset(size.width, blockTopY), strokeWidth = 1.6f)
+                        }
+                        // Subtle amber warning band when low tip + flat pitch risks an illegal scoop jump
+                        val scoopRisk = effectiveTipY < -0.22 && effectiveElevDeg < 16.0
+                        if (scoopRisk) {
+                            val warnTopY = cy - (-0.22f) * cy * 0.76f
+                            drawRect(
+                                color = Orange.copy(alpha = 0.22f),
+                                topLeft = Offset(0f, warnTopY),
+                                size = androidx.compose.ui.geometry.Size(size.width, size.height - warnTopY),
+                            )
+                        }
                         drawLine(Black.copy(alpha = 0.16f), Offset(cx, 6f), Offset(cx, size.height - 6f), 1f)
                         drawLine(Black.copy(alpha = 0.16f), Offset(6f, cy), Offset(size.width - 6f, cy), 1f)
-                        drawCircle(Orange, radius = 5.dp.toPx(), center = Offset(cx + tipX.toFloat() * cx * 0.76f, cy - effectiveTipY.toFloat() * cy * 0.76f))
+                        drawCircle(
+                            if (scoopRisk) androidx.compose.ui.graphics.Color(0xFFFF2400) else Orange,
+                            radius = 5.dp.toPx(),
+                            center = Offset(cx + tipX.toFloat() * cx * 0.76f, cy - effectiveTipY.toFloat() * cy * 0.76f),
+                        )
                     }
                 }
             }

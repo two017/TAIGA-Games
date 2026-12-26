@@ -586,6 +586,10 @@ object Pool3D {
             val hopMm = ((maxCueZ - BALL_R) * 1000.0).toInt()
             events.add(0, ShotEvent.Jumped(hopMm))
         }
+        // Legal jumps require a downward/elevated strike; low-tip flat scoop jumps are fouls
+        if (tipY < -0.22 && elevDeg < 16.0 && maxCueZ > BALL_R + 0.014) {
+            events.add(ShotEvent.Foul("ILLEGAL SCOOP"))
+        }
         if (firstHitId == null) {
             events.add(ShotEvent.Foul("NO BALL HIT"))
         }

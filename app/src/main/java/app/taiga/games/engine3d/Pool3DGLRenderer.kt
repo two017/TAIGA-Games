@@ -44,7 +44,6 @@ data class Pool3DSceneState(
     val cueAlpha: Float = 1f,
     val showCue: Boolean,
     val ballInHand: Boolean,
-    val placeCueMode: Boolean = false,
     val kitchenOnly: Boolean,
     val accentRgb: FloatArray = floatArrayOf(1f, 0.24f, 0f),
     val aimEndX: Float = 0f,
@@ -56,6 +55,8 @@ data class Pool3DSceneState(
     val cueDeflectX: Float = 0f,
     val cueDeflectY: Float = 0f,
     val hasCueDeflect: Boolean = false,
+    val tableCallText: String = "",
+    val tableCallIsFoul: Boolean = false,
 )
 
 private class GpuMesh(data: MeshData) {
@@ -179,6 +180,11 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private var walnutTex = 0
     private var floorTex = 0
     private var shadowTex = 0
+    private var kitchenHatchTex = 0
+    private var callDecalTex = 0
+    private var lastCallKey = ""
+    private lateinit var kitchenQuadMesh: GpuMesh
+    private lateinit var callDecalMesh: GpuMesh
 
     private var viewW = 1
     private var viewH = 1
@@ -248,6 +254,9 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         PoolBallTextures.walnutTexture().let { walnutTex = uploadTexture(it, repeat = true); it.recycle() }
         PoolBallTextures.floorPlankTexture().let { floorTex = uploadTexture(it, repeat = true); it.recycle() }
         PoolBallTextures.shadowTexture().let { shadowTex = uploadTexture(it, repeat = false); it.recycle() }
+        PoolBallTextures.kitchenHatchTexture().let { kitchenHatchTex = uploadTexture(it, repeat = true); it.recycle() }
+        callDecalTex = uploadTexture(PoolBallTextures.tableCallTexture("", false), repeat = false)
+        lastCallKey = ""
 
         buildTableGeometry(0.88f, 0.44f, 0.062f, 0.068f)
     }
@@ -265,6 +274,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val shortLen = (hh * 2f - cornerGap * 2f).coerceAtLeast(0.2f)
 
         feltMesh = GpuMesh(Mesh3D.quadXY(hw + 0.022f, hh + 0.022f, 3.2f, 1.6f))
+        kitchenQuadMesh = GpuMesh(Mesh3D.quadXY(hw * 0.25f, hh, 1.5f, 3.0f))
+        callDecalMesh = GpuMesh(Mesh3D.quadXY(0.42f, 0.08f, 1f, 1f))
         railHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, railW, railH))
         railShortMesh = GpuMesh(Mesh3D.box(railW, shortLen, railH))
         trimHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, trimW, railH + 0.002f))
@@ -399,19 +410,40 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         // 4. Worsted tournament baize felt
         drawMesh(feltMesh, Mat4.identity(), feltTex, 1f, 1f, 1f, 0.05f, 8f, 0.04f)
 
-        // 5. Head string & kitchen zone highlight when ball-in-hand
+        // 5. Head string, diagonal-hatched kitchen zone & on-felt last-shot call stencil
         val headX = -s.halfW * 0.5f
+        val callKey = "${s.tableCallIsFoul}|${s.tableCallText}"
+        if (callKey != lastCallKey) {
+            lastCallKey = callKey
+            if (callDecalTex != 0) GLES30.glDeleteTextures(1, intArrayOf(callDecalTex), 0)
+            PoolBallTextures.tableCallTexture(s.tableCallText, s.tableCallIsFoul).let {
+                callDecalTex = uploadTexture(it, repeat = false)
+                it.recycle()
+            }
+        }
         if (s.ballInHand && s.kitchenOnly) {
+            drawMesh(
+                kitchenQuadMesh,
+                Mat4.translate(-s.halfW * 0.75f, 0f, 0.0014f),
+                kitchenHatchTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.90f,
+            )
             drawMesh(
                 aimSegMesh,
                 Mat4.multiply(Mat4.translate(headX, 0f, 0.002f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 1.8f, 1f))),
-                0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, 0.85f,
+                0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, 0.88f,
             )
         } else {
             drawMesh(
                 aimSegMesh,
                 Mat4.multiply(Mat4.translate(headX, 0f, 0.0015f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 0.7f, 1f))),
                 0, 0.96f, 0.95f, 0.91f, 0f, 4f, 0f, 0f, 0.22f,
+            )
+        }
+        if (s.tableCallText.isNotBlank() && callDecalTex != 0) {
+            drawMesh(
+                callDecalMesh,
+                Mat4.translate(0.10f, 0f, 0.0016f),
+                callDecalTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.82f,
             )
         }
 
@@ -516,12 +548,11 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val cue = s.balls.firstOrNull { it.id == 0 }
         if (cue != null && s.showCue) {
             if (s.ballInHand) {
-                val r = s.ballR * if (s.placeCueMode) 1.92f else 1.58f
-                val alpha = if (s.placeCueMode) 0.72f else 0.42f
+                val r = s.ballR * 1.78f
                 drawMesh(
                     ringMesh,
                     Mat4.multiply(Mat4.translate(cue.x, cue.y, 0.0024f), Mat4.scale(r, r, 1f)),
-                    0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, alpha,
+                    0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, 0.62f,
                 )
             }
             if (s.hasAimEnd) {

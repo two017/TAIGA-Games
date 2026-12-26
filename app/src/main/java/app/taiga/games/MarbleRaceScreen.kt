@@ -70,8 +70,8 @@ fun MarbleRaceScreen(
     var orbitYaw by remember { mutableFloatStateOf(PI.toFloat()) }
     var orbitPitch by remember { mutableFloatStateOf(0.55f) }
 
-    val trackGeo = remember(preset, seed) {
-        MarbleRaceGLRenderer.buildGeometry(preset, race.obstacles)
+    val trackStatic = remember(preset) {
+        MarbleRaceGLRenderer.buildStaticTrack(preset)
     }
 
     val renderer = remember { MarbleRaceGLRenderer() }
@@ -88,7 +88,10 @@ fun MarbleRaceScreen(
                 val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.04f)
                 prev = ns
                 if (running && !race.finished) {
-                    race = MarbleRaceEngine.step(race, dt)
+                    val next = MarbleRaceEngine.step(race, dt)
+                    if (next.lastBumperHit) PoolAudio.playRailHit(0.65f)
+                    else if (next.lastCollisionCount > 0) PoolAudio.playBallHit(0.45f)
+                    race = next
                     if (race.finished) running = false
                 }
                 val board = MarbleRaceEngine.leaderboard(race)
@@ -101,7 +104,7 @@ fun MarbleRaceScreen(
                         OrbitCamera(
                             yawRad = yaw + if (race.finished) 0.65f else 0.14f,
                             pitchRad = if (race.finished) 0.42f else 0.50f,
-                            distance = if (race.finished) 3.1f else 3.8f,
+                            distance = if (race.finished) 3.4f else 4.2f,
                             target = t,
                         )
                     }
@@ -112,7 +115,7 @@ fun MarbleRaceScreen(
                         OrbitCamera(
                             yawRad = PI.toFloat() * 0.72f,
                             pitchRad = 0.68f,
-                            distance = 5.6f,
+                            distance = 6.0f,
                             target = Vec3(cx, cy, cz),
                         )
                     }
@@ -121,7 +124,7 @@ fun MarbleRaceScreen(
                         OrbitCamera(
                             yawRad = orbitYaw,
                             pitchRad = orbitPitch,
-                            distance = 4.6f,
+                            distance = 4.8f,
                             target = t,
                         )
                     }
@@ -131,15 +134,19 @@ fun MarbleRaceScreen(
         }
     }
 
+    val obstacleVisuals = remember(race.obstacles, preset) {
+        MarbleRaceGLRenderer.buildObstacleVisuals(preset, race.obstacles)
+    }
+
     renderer.scene = MarbleRaceSceneState(
         camera = activeCam,
         marbles = race.marbles.map {
-            MarbleRenderItem(it.x, it.y, it.z, it.r, it.g, it.b, MarbleRaceEngine.MARBLE_R)
+            MarbleRenderItem(it.x, it.y, it.z, it.r, it.g, it.b, MarbleRaceEngine.MARBLE_R, it.rollS, it.rollLat)
         },
         preset = preset,
-        trackSegments = trackGeo.first,
-        obstacles = trackGeo.second,
-        finishArch = trackGeo.third,
+        trackSegments = trackStatic.first,
+        obstacles = obstacleVisuals,
+        finishArch = trackStatic.second,
     )
 
     val viewRef = remember { arrayOfNulls<GLSurfaceView>(1) }

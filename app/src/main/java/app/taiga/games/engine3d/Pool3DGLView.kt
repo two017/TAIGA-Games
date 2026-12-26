@@ -76,17 +76,10 @@ fun Pool3DGLView(
                             lastX = ev.x; lastY = ev.y
                             var grab = false
                             if (s.ballInHand) {
-                                if (s.placeCueMode) {
+                                val cue = s.balls.firstOrNull { it.id == 0 }
+                                val proj = cue?.let { s.camera.projectToScreen(Vec3(it.x, it.y, it.z), width.toFloat(), height.toFloat()) }
+                                if (proj != null && hypot(ev.x - proj.first, ev.y - proj.second) < grabRadiusPx) {
                                     grab = true
-                                    s.camera.intersectPlaneZ(ev.x, ev.y, width.toFloat(), height.toFloat(), s.ballR)?.let { hit ->
-                                        curOnDragCueBall(hit.x.toDouble(), hit.y.toDouble())
-                                    }
-                                } else {
-                                    val cue = s.balls.firstOrNull { it.id == 0 }
-                                    val proj = cue?.let { s.camera.projectToScreen(Vec3(it.x, it.y, it.z), width.toFloat(), height.toFloat()) }
-                                    if (proj != null && hypot(ev.x - proj.first, ev.y - proj.second) < grabRadiusPx) {
-                                        grab = true
-                                    }
                                 }
                             }
                             setDragging(grab)

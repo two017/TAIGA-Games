@@ -181,4 +181,42 @@ object PoolBallTextures {
         bmp.setPixels(px, 0, s, 0, 0, s, s)
         return bmp
     }
+
+    /** Subtle diagonal-hatched overlay marking the legal break-kitchen placement zone. */
+    fun kitchenHatchTexture(): Bitmap {
+        val w = 256; val h = 256
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(Color.argb(46, 255, 86, 22))
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(115, 255, 112, 36)
+            strokeWidth = 6f
+        }
+        var x = -h
+        while (x < w + h) {
+            c.drawLine(x.toFloat(), 0f, (x - h).toFloat(), h.toFloat(), p)
+            x += 28
+        }
+        return bmp
+    }
+
+    /** Crisp stencil readout painted right onto the center of the felt showing the last shot's call. */
+    fun tableCallTexture(text: String, isFoul: Boolean): Bitmap {
+        val w = 512; val h = 96
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(Color.TRANSPARENT)
+        if (text.isBlank()) return bmp
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isFoul) Color.argb(210, 255, 110, 48) else Color.argb(175, 244, 241, 232)
+            textAlign = Paint.Align.CENTER
+            textSize = if (text.length > 26) 24f else 28f
+            letterSpacing = 0.08f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val fm = tp.fontMetrics
+        val by = h * 0.5f - (fm.ascent + fm.descent) * 0.5f
+        c.drawText(text.uppercase(), w * 0.5f, by, tp)
+        return bmp
+    }
 }

@@ -171,6 +171,26 @@ class Pool3DTest {
     }
 
     @Test
+    fun breakStartsWithKitchenBallInHandAndScoopIsFoul() {
+        val state = Pool3DRules.startMatch(Pool3DRules.GameMode.EIGHT_BALL, listOf("ARYR", "ARYK"))
+        assertTrue("Break shot should grant ball-in-hand", state.ballInHand)
+        assertTrue("Break ball-in-hand must be restricted to the kitchen", state.kitchenOnly)
+
+        val scoopResult = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(Pool3D.Ball(0, 0.0, 0.0), Pool3D.Ball(1, 0.3, 0.0)),
+            events = listOf(Pool3D.ShotEvent.Foul("ILLEGAL SCOOP")),
+            maxCueHeight = Pool3D.BALL_R + 0.025,
+            clearedIds = emptySet(),
+            firstHitId = 1,
+        )
+        val (next, _) = Pool3DRules.evaluateShot(state.copy(isBreak = false), scoopResult)
+        assertTrue("Illegal scoop should trigger a foul", next.lastFoul)
+        assertTrue("Illegal scoop should grant opponent ball-in-hand", next.ballInHand)
+        assertTrue(next.lastCall.contains("ILLEGAL SCOOP"))
+    }
+
+    @Test
     fun eightBallGroupAssignmentAndKeepTurn() {
         val state = Pool3DRules.startMatch(Pool3DRules.GameMode.EIGHT_BALL, listOf("ARYR", "ARYK")).copy(isBreak = false)
         val fakeResult = Pool3D.ShotResult(

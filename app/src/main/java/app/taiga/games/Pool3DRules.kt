@@ -78,8 +78,8 @@ object Pool3DRules {
             assignedBalls = assigned,
             discardedBalls = discarded,
             isBreak = true,
-            ballInHand = false,
-            kitchenOnly = false,
+            ballInHand = true,
+            kitchenOnly = true,
             lastCall = "${clean.first()} TO BREAK$discardNote",
         )
     }
@@ -195,9 +195,12 @@ object Pool3DRules {
         val shootingForEight = myGroup != Group.OPEN && myRemainingBefore == 0
 
         // Check foul conditions
+        val engineFoul = result.events.filterIsInstance<Pool3D.ShotEvent.Foul>()
+            .firstOrNull { it.reason != "NO BALL HIT" }?.reason
         var foulReason: String? = null
         if (scratch) foulReason = if (0 in offTable) "CUE OFF TABLE" else "SCRATCH"
         else if (offTable.any { it != 0 && it != 8 }) foulReason = "BALL OFF TABLE"
+        else if (engineFoul != null) foulReason = engineFoul
         else if (result.firstHitId == null) foulReason = "NO BALL HIT"
         else if (!state.isBreak) {
             val first = result.firstHitId
@@ -294,9 +297,12 @@ object Pool3DRules {
         val offTable = result.events.filterIsInstance<Pool3D.ShotEvent.OffTable>().map { it.ballId }.distinct()
         val scratch = 0 in pocketed || 0 in offTable
 
+        val engineFoul = result.events.filterIsInstance<Pool3D.ShotEvent.Foul>()
+            .firstOrNull { it.reason != "NO BALL HIT" }?.reason
         var foulReason: String? = null
         if (scratch) foulReason = if (0 in offTable) "CUE OFF TABLE" else "SCRATCH"
         else if (offTable.any { it != 0 }) foulReason = "BALL OFF TABLE"
+        else if (engineFoul != null) foulReason = engineFoul
         else if (result.firstHitId == null) foulReason = "NO BALL HIT"
 
         val objPotted = pocketed.filter { it in 1..15 }
