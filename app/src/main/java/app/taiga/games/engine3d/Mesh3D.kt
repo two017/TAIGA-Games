@@ -209,6 +209,22 @@ object Mesh3D {
         return MeshData(verts.toFloatArray(), idx.toShortArray())
     }
 
+    /** Flat filled disc on Z=0 facing +Z (used for dark recessed pocket hole apertures). */
+    fun discXY(radius: Float, segs: Int = 24): MeshData {
+        val verts = ArrayList<Float>((segs + 2) * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 3)
+        verts.addAll(listOf(0f, 0f, 0f, 0f, 0f, 1f, 0.5f, 0.5f))
+        for (i in 0..segs) {
+            val a = (2.0 * PI * (i.toDouble() / segs)).toFloat()
+            val x = cos(a); val y = sin(a)
+            verts.addAll(listOf(x * radius, y * radius, 0f, 0f, 0f, 1f, 0.5f + x * 0.5f, 0.5f + y * 0.5f))
+        }
+        for (i in 1..segs) {
+            idx.addAll(listOf(0, i.toShort(), (i + 1).toShort()))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
     /** Thin semicircular arc ribbon on Z=0 facing -X (for Snooker "D" outline). */
     fun semiArcNegX(radius: Float, width: Float, segs: Int = 32): MeshData {
         val rIn = (radius - width * 0.5f).coerceAtLeast(0.001f)
@@ -311,6 +327,133 @@ object Mesh3D {
         }
         for (i in 1..segs) {
             idx.addAll(listOf(baseCenter, (baseCenter + i).toShort(), (baseCenter + i + 1).toShort()))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /**
+     * Flush corner pocket casting centered on the pocket hole at (+hw, +hh) in local +X/+Y quadrant:
+     * inner face is a smooth circular pocket throat of radius [innerR]; outer face projects exactly onto
+     * the rail rectangle boundaries [x = outerR, y = outerR] joining the long & short rail ends flush
+     * at [x = -cutBack, y = outerR] and [x = outerR, y = -cutBack] — ZERO gaps, ZERO overhanging arcs!
+     */
+    fun flushCornerPocketCap(
+        innerR: Float,
+        outerR: Float,
+        cutBack: Float,
+        height: Float,
+        segs: Int = 24,
+    ): MeshData {
+        val hz = height * 0.5f
+        val verts = ArrayList<Float>((segs + 1) * 8 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 24)
+        fun pushV(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float): Short {
+            val id = (verts.size / FLOATS_PER_VERTEX).toShort()
+            verts.addAll(listOf(x, y, z, nx, ny, nz, u, v))
+            return id
+        }
+        // Trace the exact outer perimeter polyline from short rail cut (outerR, -cutBack)
+        // through chamfered outer corner (outerR, outerR) to long rail cut (-cutBack, outerR)
+        val aStart = kotlin.math.atan2(-cutBack, outerR)
+        val aEnd = (PI * 0.5).toFloat() + kotlin.math.atan2(cutBack, outerR)
+        fun outerPt(a: Float): Pair<Float, Float> {
+            val dx = cos(a); val dy = sin(a)
+            val tx = if (dx > 1e-4f) outerR / dx else Float.POSITIVE_INFINITY
+            val ty = if (dy > 1e-4f) outerR / dy else Float.POSITIVE_INFINITY
+            val t = minOf(tx, ty)
+            // Soft outer corner rounding matches real cast brass caps without sticking out
+            val x = (dx * t).coerceIn(-cutBack, outerR)
+            val y = (dy * t).coerceIn(-cutBack, outerR)
+            return x to y
+        }
+        for (i in 0 until segs) {
+            val u0 = i.toFloat() / segs
+            val u1 = (i + 1).toFloat() / segs
+            val a0 = aStart + (aEnd - aStart) * u0
+            val a1 = aStart + (aEnd - aStart) * u1
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val (ox0, oy0) = outerPt(a0)
+            val (ox1, oy1) = outerPt(a1)
+            // Top cap (+Z)
+            val t0 = pushV(c0 * innerR, s0 * innerR, hz, 0f, 0f, 1f, u0, 0f)
+            val t1 = pushV(ox0, oy0, hz, 0f, 0f, 1f, u0, 1f)
+            val t2 = pushV(ox1, oy1, hz, 0f, 0f, 1f, u1, 1f)
+            val t3 = pushV(c1 * innerR, s1 * innerR, hz, 0f, 0f, 1f, u1, 0f)
+            idx.addAll(listOf(t0, t1, t2, t0, t2, t3))
+            // Outer vertical wall
+            val ex = ox1 - ox0; val ey = oy1 - oy0
+            val eLen = kotlin.math.sqrt(ex * ex + ey * ey).coerceAtLeast(1e-5f)
+            val onx = ey / eLen; val ony = -ex / eLen
+            val o0 = pushV(ox0, oy0, hz, onx, ony, 0f, u0, 0f)
+            val o1 = pushV(ox0, oy0, -hz, onx, ony, 0f, u0, 1f)
+            val o2 = pushV(ox1, oy1, -hz, onx, ony, 0f, u1, 1f)
+            val o3 = pushV(ox1, oy1, hz, onx, ony, 0f, u1, 0f)
+            idx.addAll(listOf(o0, o1, o2, o0, o2, o3))
+            // Inner throat wall facing hole center
+            val n0 = pushV(c1 * innerR, s1 * innerR, hz, -c1, -s1, 0f, u1, 0f)
+            val n1 = pushV(c1 * innerR, s1 * innerR, -hz, -c1, -s1, 0f, u1, 1f)
+            val n2 = pushV(c0 * innerR, s0 * innerR, -hz, -c0, -s0, 0f, u0, 1f)
+            val n3 = pushV(c0 * innerR, s0 * innerR, hz, -c0, -s0, 0f, u0, 0f)
+            idx.addAll(listOf(n0, n1, n2, n0, n2, n3))
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
+    /**
+     * Flush side pocket liner sitting completely INSIDE the straight long rail width ([x in -halfGapX..+halfGapX],
+     * [y in 0..depthY]): inner circular throat facing the felt (-Y), outer face flat along y = depthY flush with the wood rail!
+     */
+    fun flushSidePocketCap(
+        innerR: Float,
+        halfGapX: Float,
+        depthY: Float,
+        height: Float,
+        segs: Int = 20,
+    ): MeshData {
+        val hz = height * 0.5f
+        val verts = ArrayList<Float>((segs + 1) * 8 * FLOATS_PER_VERTEX)
+        val idx = ArrayList<Short>(segs * 24)
+        fun pushV(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float): Short {
+            val id = (verts.size / FLOATS_PER_VERTEX).toShort()
+            verts.addAll(listOf(x, y, z, nx, ny, nz, u, v))
+            return id
+        }
+        fun outerPt(a: Float): Pair<Float, Float> {
+            val dx = cos(a); val dy = sin(a)
+            val tx = when {
+                dx > 1e-4f -> halfGapX / dx
+                dx < -1e-4f -> -halfGapX / dx
+                else -> Float.POSITIVE_INFINITY
+            }
+            val ty = if (dy > 1e-4f) depthY / dy else Float.POSITIVE_INFINITY
+            val t = minOf(tx, ty)
+            return (dx * t).coerceIn(-halfGapX, halfGapX) to (dy * t).coerceIn(0f, depthY)
+        }
+        for (i in 0 until segs) {
+            val u0 = i.toFloat() / segs
+            val u1 = (i + 1).toFloat() / segs
+            val a0 = (PI * u0).toFloat()
+            val a1 = (PI * u1).toFloat()
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val (ox0, oy0) = outerPt(a0)
+            val (ox1, oy1) = outerPt(a1)
+            val t0 = pushV(c0 * innerR, s0 * innerR, hz, 0f, 0f, 1f, u0, 0f)
+            val t1 = pushV(ox0, oy0, hz, 0f, 0f, 1f, u0, 1f)
+            val t2 = pushV(ox1, oy1, hz, 0f, 0f, 1f, u1, 1f)
+            val t3 = pushV(c1 * innerR, s1 * innerR, hz, 0f, 0f, 1f, u1, 0f)
+            idx.addAll(listOf(t0, t1, t2, t0, t2, t3))
+            val o0 = pushV(ox0, oy0, hz, 0f, 1f, 0f, u0, 0f)
+            val o1 = pushV(ox0, oy0, -hz, 0f, 1f, 0f, u0, 1f)
+            val o2 = pushV(ox1, oy1, -hz, 0f, 1f, 0f, u1, 1f)
+            val o3 = pushV(ox1, oy1, hz, 0f, 1f, 0f, u1, 0f)
+            idx.addAll(listOf(o0, o1, o2, o0, o2, o3))
+            val n0 = pushV(c1 * innerR, s1 * innerR, hz, -c1, -s1, 0f, u1, 0f)
+            val n1 = pushV(c1 * innerR, s1 * innerR, -hz, -c1, -s1, 0f, u1, 1f)
+            val n2 = pushV(c0 * innerR, s0 * innerR, -hz, -c0, -s0, 0f, u0, 1f)
+            val n3 = pushV(c0 * innerR, s0 * innerR, hz, -c0, -s0, 0f, u0, 0f)
+            idx.addAll(listOf(n0, n1, n2, n0, n2, n3))
         }
         return MeshData(verts.toFloatArray(), idx.toShortArray())
     }

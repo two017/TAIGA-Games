@@ -23,8 +23,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,10 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,7 +72,7 @@ private val GAME_TILES = listOf(
         "pool",
         "Pool 3D",
         "OPENGL ES 3.0 · 3D",
-        "8-Ball & 2–5P Cutthroat, ghost target & deflection lines, procedural audio foley, replay speed/pause controls, action camera & online sync.",
+        "8-Ball, 2v2, Cutthroat, 9-Ball, Snooker, Rotation, Killer & online round-robin tournaments.",
         highlight = true,
     ),
     GameTile(
@@ -72,7 +80,7 @@ private val GAME_TILES = listOf(
         "duel",
         "Marble Race",
         "OPENGL ES 3.0 · 3D",
-        "Seeded 5-marble downhill 3D track with bumpers, guardrails, LEAD/PACK/ORBIT broadcast camera, and live leaderboard.",
+        "Seeded 5-marble downhill 3D tracks with real Vortex Pinball funnel, bumpers & broadcast camera.",
     ),
     GameTile(
         GameRoute.HAND_CRICKET,
@@ -117,11 +125,40 @@ fun TaigaGamesApp() {
     val prefs = remember { ctx.getSharedPreferences("taiga_games", Context.MODE_PRIVATE) }
     var who by remember { mutableStateOf(prefs.getString("who", "ARYR") ?: "ARYR") }
     var route by remember { mutableStateOf(GameRoute.HOME) }
-    val onlineReady = remember { GamesCloud.hasFirebase(ctx) }
-    val verified = remember { GamesCloud.available(ctx) }
+    val hasFirebase = remember { GamesCloud.hasFirebase(ctx) }
+    var authLoading by remember { mutableStateOf(hasFirebase) }
+    var verified by remember { mutableStateOf(false) }
+    var seatTakenElsewhere by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var showClaim by remember { mutableStateOf(false) }
+
+    fun refreshSeat() {
+        if (!hasFirebase) return
+        authLoading = true
+        authError = null
+        GamesCloud.checkSeat { res ->
+            authLoading = false
+            authError = res.error
+            if (!res.name.isNullOrBlank()) {
+                who = res.name
+                prefs.edit().putString("who", res.name).apply()
+                verified = !res.takenElsewhere
+                seatTakenElsewhere = res.takenElsewhere
+            } else {
+                verified = false
+                seatTakenElsewhere = false
+            }
+        }
+    }
+
+    LaunchedEffect(hasFirebase) {
+        if (hasFirebase) refreshSeat()
+    }
+
+    val onlineReady = hasFirebase && verified && !seatTakenElsewhere
     val matchRepo = remember {
         MatchRepo { match ->
-            if (GamesCloud.available(ctx)) {
+            if (onlineReady) {
                 GamesCloud.setDocument("matches", match.id.toString(), mapOf(
                     "id" to match.id,
                     "game" to match.game,
@@ -152,10 +189,41 @@ fun TaigaGamesApp() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     BasicText("TAIGA GAMES", style = sans(800, 12.sp, Orange, tracking = 1.4.sp))
+                    val statusText = when {
+                        !hasFirebase -> "OFFLINE"
+                        authLoading -> "CHECKING…"
+                        seatTakenElsewhere -> "SEAT TAKEN · CLAIM"
+                        verified -> "ONLINE · $who"
+                        else -> "SIGN IN"
+                    }
                     BasicText(
-                        if (onlineReady) "ONLINE" else "OFFLINE",
-                        style = geo(700, 10.sp, if (onlineReady) Orange else Paper.copy(alpha = 0.5f), tracking = 1.sp),
+                        statusText,
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (onlineReady) Paper.copy(alpha = 0.08f) else Orange.copy(alpha = 0.16f))
+                            .press("auth") { if (hasFirebase) showClaim = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = geo(700, 10.sp, if (onlineReady || seatTakenElsewhere || !verified) Orange else Paper.copy(alpha = 0.6f), tracking = 0.8.sp),
                     )
+                }
+                if (hasFirebase && (seatTakenElsewhere || authError != null || (!authLoading && !verified))) {
+                    Spacer(Modifier.height(10.dp))
+                    val msg = when {
+                        seatTakenElsewhere -> "$who was claimed on another phone. Tap to re-verify your code."
+                        authError != null -> "Auth issue: $authError"
+                        else -> "Claim your TAIGA seat with your invite code to play online."
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Orange.copy(alpha = 0.14f))
+                            .border(1.dp, Orange.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                            .press("claim_banner") { showClaim = true }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        BasicText(msg, style = sans(600, 12.sp, Orange, line = 16.sp))
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
@@ -164,7 +232,7 @@ fun TaigaGamesApp() {
                 }
                 Spacer(Modifier.height(18.dp))
 
-                // Player identity strip using exact player ink colors
+                // Player identity strip (locked to verified Firestore seat once claimed; tap opens code claim!)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ORDER.forEach { p ->
                         val on = who == p
@@ -174,8 +242,12 @@ fun TaigaGamesApp() {
                                 .background(if (on) accent else Paper.copy(alpha = 0.08f))
                                 .border(1.dp, if (on) accent else Paper.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
                                 .press(p) {
-                                    who = p
-                                    prefs.edit().putString("who", p).apply()
+                                    if (hasFirebase) {
+                                        showClaim = true
+                                    } else {
+                                        who = p
+                                        prefs.edit().putString("who", p).apply()
+                                    }
                                 }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
@@ -215,12 +287,132 @@ fun TaigaGamesApp() {
                 Spacer(Modifier.height(12.dp))
             }
         }
-        GameRoute.POOL3D -> Pool3DGameScreen(who, onlineReady) { route = GameRoute.HOME }
+        GameRoute.POOL3D -> Pool3DGameScreen(
+            who = who,
+            onlineReady = onlineReady,
+            onRequestAuth = { showClaim = true },
+            onBack = { route = GameRoute.HOME },
+        )
         GameRoute.MARBLE_RACE -> MarbleRaceScreen(who) { route = GameRoute.HOME }
-        GameRoute.HAND_CRICKET -> HandCricketLive(who, matchRepo, verified) { route = GameRoute.HOME }
-        GameRoute.LUDO -> LudoHub(who, matchRepo, verified) { route = GameRoute.HOME }
+        GameRoute.HAND_CRICKET -> HandCricketLive(who, matchRepo, onlineReady) { route = GameRoute.HOME }
+        GameRoute.LUDO -> LudoHub(who, matchRepo, onlineReady) { route = GameRoute.HOME }
         GameRoute.DOTS -> DotsBoxesScreen(who, onlineReady) { route = GameRoute.HOME }
         GameRoute.DAILY_WORD -> DailyWordScreen(who, onlineReady) { route = GameRoute.HOME }
         GameRoute.SIGNAL_ROOM -> SignalRoomScreen { route = GameRoute.HOME }
+    }
+
+    if (showClaim) {
+        SeatClaimDialog(
+            current = if (verified) who else null,
+            onClaimed = { name ->
+                who = name
+                verified = true
+                seatTakenElsewhere = false
+                authError = null
+                prefs.edit().putString("who", name).apply()
+                showClaim = false
+            },
+            onDismiss = { showClaim = false },
+        )
+    }
+}
+
+@Composable
+private fun SeatClaimDialog(
+    current: String?,
+    onClaimed: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selected by remember { mutableStateOf<String?>(null) }
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                BasicText(if (selected == null) "CLAIM YOUR SEAT" else "YOUR INVITE CODE", style = sans(800, 12.sp, Orange, tracking = 1.4.sp))
+                BasicText(
+                    "CLOSE",
+                    Modifier.press("close_claim") { onDismiss() }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    style = geo(700, 11.sp, Paper.copy(alpha = 0.65f), tracking = 1.sp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (selected == null) {
+                ORDER.forEachIndexed { idx, name ->
+                    val active = name == current
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(Paper.copy(alpha = 0.22f)))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .press("pick_$name") { selected = name; code = ""; err = null }
+                            .padding(vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText("0${idx + 1}", style = geo(700, 11.sp, if (active) Orange else Paper.copy(alpha = 0.45f)))
+                        BasicText(name, style = sans(if (active) 900 else 300, 52.sp, if (active) Orange else Paper, tracking = (-2).sp))
+                    }
+                }
+                Spacer(Modifier.fillMaxWidth().height(1.dp).background(Paper.copy(alpha = 0.22f)))
+                Spacer(Modifier.height(14.dp))
+                BasicText(
+                    "Uses your same TAIGA invite code. Claiming on a new phone flags the old phone automatically.",
+                    style = sans(500, 12.sp, Paper.copy(alpha = 0.62f), line = 17.sp),
+                )
+            } else {
+                BasicText(selected!!, style = sans(900, 52.sp, Paper, tracking = (-2).sp))
+                Spacer(Modifier.height(20.dp))
+                BasicTextField(
+                    value = code,
+                    onValueChange = { if (it.length <= 24) { code = it; err = null } },
+                    singleLine = true,
+                    textStyle = sans(800, 28.sp, Paper),
+                    cursorBrush = SolidColor(Orange),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        if (!busy && code.isNotBlank()) {
+                            busy = true
+                            GamesCloud.claimSeat(selected!!, code) { msg ->
+                                busy = false
+                                if (msg == null) onClaimed(selected!!) else err = msg
+                            }
+                        }
+                    }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.fillMaxWidth().height(2.dp).background(if (err != null) Orange else Paper.copy(alpha = 0.45f)))
+                Spacer(Modifier.height(10.dp))
+                BasicText(
+                    err ?: if (busy) "Verifying…" else "Same code you used in TAIGA. Tap Claim or press Done.",
+                    style = sans(500, 13.sp, if (err != null) Orange else Paper.copy(alpha = 0.65f), line = 18.sp),
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Pill("BACK", Paper, Black) { selected = null; code = ""; err = null }
+                    Pill(if (busy) "CHECKING" else "CLAIM $selected", Orange, Black) {
+                        if (!busy && code.isNotBlank()) {
+                            busy = true
+                            GamesCloud.claimSeat(selected!!, code) { msg ->
+                                busy = false
+                                if (msg == null) onClaimed(selected!!) else err = msg
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+        }
     }
 }

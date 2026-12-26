@@ -65,6 +65,7 @@ import kotlin.math.sqrt
 private enum class PoolMode(val label: String) {
     FREE("FREE"),
     EIGHT("8-BALL"),
+    EIGHT_2V2("2V2"),
     CUT("CUT"),
     NINE("9-BALL"),
     SNOOKER("SNOOKER"),
@@ -76,6 +77,7 @@ private enum class PoolMode(val label: String) {
 fun Pool3DGameScreen(
     who: String,
     onlineReady: Boolean,
+    onRequestAuth: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -101,7 +103,7 @@ fun Pool3DGameScreen(
     var elevDeg by remember { mutableDoubleStateOf(6.0) }
     var tipX by remember { mutableDoubleStateOf(0.0) }
     var tipY by remember { mutableDoubleStateOf(0.0) }
-    var powerFrac by remember { mutableFloatStateOf(0.62f) }
+    var powerFrac by remember { mutableFloatStateOf(1.0f) }
     var cuePull by remember { mutableFloatStateOf(0f) }
     var cueStrikeAnim by remember { mutableFloatStateOf(0f) } // negative = forward follow-through
     var cueAlpha by remember { mutableFloatStateOf(1f) }
@@ -111,6 +113,8 @@ fun Pool3DGameScreen(
     var camYawOffset by remember { mutableFloatStateOf(0f) }
     var camPitch by remember { mutableFloatStateOf(0.56f) }
     var camDist by remember { mutableFloatStateOf(1.88f) }
+    var lockedAimTargetId by remember { mutableStateOf<Int?>(null) }
+    var lockedAimDist by remember { mutableFloatStateOf(1.88f) }
     val rig = remember { CameraRig(OrbitCamera(yawRad = PI.toFloat(), pitchRad = 0.56f, distance = 1.88f)) }
     var activeCam by remember { mutableStateOf(rig.current) }
 
@@ -127,10 +131,12 @@ fun Pool3DGameScreen(
     var draggingBall by remember { mutableStateOf(false) }
     var viewportAspect by remember { mutableFloatStateOf(0.46f) }
 
-    var showOnline by remember { mutableStateOf(canOnline) }
+    var showOnline by remember { mutableStateOf(true) }
+    var onlineError by remember { mutableStateOf<String?>(null) }
     var onlineGames by remember { mutableStateOf<List<Pool3DOnlineGame>>(emptyList()) }
     var onlineTourneys by remember { mutableStateOf<List<Pool3DTourney>>(emptyList()) }
     var activeOnlineId by remember { mutableStateOf<String?>(null) }
+    var createTourney by remember { mutableStateOf(false) }
     var createMode by remember { mutableStateOf(Pool3DRules.GameMode.EIGHT_BALL) }
     var createPlayers by remember { mutableStateOf(setOf(who, EXTENDED_PLAYERS.firstOrNull { it != who } ?: "ARYK")) }
     val activeOnline = onlineGames.firstOrNull { it.id == activeOnlineId }
@@ -188,7 +194,12 @@ fun Pool3DGameScreen(
 
     DisposableEffect(showOnline, canOnline) {
         val stop = if (canOnline) {
-            GamesCloud.listenCollection(GamesCloud.COL_POOL3D) { docs ->
+            onlineError = null
+            GamesCloud.listenCollection(
+                GamesCloud.COL_POOL3D,
+                onError = { err -> onlineError = err },
+            ) { docs ->
+                onlineError = null
                 onlineGames = docs.mapNotNull { (id, d) -> pool3dOnlineFrom(id, d) }
                     .sortedByDescending { it.updatedAt }
                 onlineTourneys = docs.mapNotNull { (id, d) -> pool3dTourneyFrom(id, d) }
@@ -226,6 +237,7 @@ fun Pool3DGameScreen(
 
     fun ruleModeFor(m: PoolMode): Pool3DRules.GameMode = when (m) {
         PoolMode.FREE, PoolMode.EIGHT -> Pool3DRules.GameMode.EIGHT_BALL
+        PoolMode.EIGHT_2V2 -> Pool3DRules.GameMode.EIGHT_BALL_2V2
         PoolMode.CUT -> Pool3DRules.GameMode.CUTTHROAT
         PoolMode.NINE -> Pool3DRules.GameMode.NINE_BALL
         PoolMode.SNOOKER -> Pool3DRules.GameMode.SNOOKER
@@ -249,14 +261,17 @@ fun Pool3DGameScreen(
         cuePull = 0f
         cueStrikeAnim = 0f
         cueAlpha = 1f
+        powerFrac = 1.0f
+        lockedAimTargetId = null
         draggingBall = false
         mode = newMode
         preset = newPreset
         val rm = ruleModeFor(newMode)
-        val pList = if (newMode == PoolMode.CUT || newMode == PoolMode.KILLER || newMode == PoolMode.ROTATION) {
-            (listOf(who) + EXTENDED_PLAYERS.filter { it != who }).take(playersCut.coerceIn(2, 5))
-        } else {
-            listOf(who, ORDER.firstOrNull { it != who } ?: "ARYK")
+        val pList = when {
+            newMode == PoolMode.EIGHT_2V2 -> (listOf(who) + ORDER.filter { it != who }).take(4)
+            newMode == PoolMode.CUT || newMode == PoolMode.KILLER || newMode == PoolMode.ROTATION ->
+                (listOf(who) + EXTENDED_PLAYERS.filter { it != who }).take(playersCut.coerceIn(2, 5))
+            else -> listOf(who, ORDER.firstOrNull { it != who } ?: "ARYK")
         }
         val nextMatch = Pool3DRules.startMatch(mode = rm, players = pList)
         match = nextMatch
@@ -274,16 +289,18 @@ fun Pool3DGameScreen(
         if (balls.none { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }) return
         val og = activeOnline
         if (og != null) {
-            if (og.match.currentPlayer != who || og.match.winner != null || og.match.pendingGroupPicker != null) return
-        } else if (mode != PoolMode.FREE && (match.winner != null || match.pendingGroupPicker != null)) {
+            if (og.match.currentPlayer != who || og.match.winner != null || og.match.pendingGroupPicker != null || og.match.pendingBreakChoiceFor != null) return
+        } else if (mode != PoolMode.FREE && (match.winner != null || match.pendingGroupPicker != null || match.pendingBreakChoiceFor != null)) {
             return
         }
+        val curMatch = og?.match ?: match
         val shot = Pool3D.ShotInput(
             aimYaw = aimYaw,
             elevationDeg = effectiveElevDeg,
             tipX = tipX,
             tipY = effectiveTipY,
             power = power.coerceIn(0.05f, 1f).toDouble(),
+            isBreak = curMatch.isBreak && (og != null || mode != PoolMode.FREE),
         )
         val pre = balls
         lastShotPreBalls = pre
@@ -395,8 +412,16 @@ fun Pool3DGameScreen(
         val res = simResult
         if (shooting && res != null && res.frames.isNotEmpty()) {
             res.frames[curFrameIdx]
-                .filter { it.status == Pool3D.BallStatus.ON_TABLE }
-                .map { BallRenderState(it.id, it.x, it.y, it.z, it.qx, it.qy, it.qz, it.qw) }
+                .filter { it.status == Pool3D.BallStatus.ON_TABLE || (it.status == Pool3D.BallStatus.POCKETED && it.dropProgress < 1f) }
+                .map {
+                    val dp = if (it.status == Pool3D.BallStatus.POCKETED) it.dropProgress.coerceIn(0f, 1f) else 0f
+                    BallRenderState(
+                        it.id, it.x, it.y, it.z,
+                        it.qx, it.qy, it.qz, it.qw,
+                        scale = 1f - dp * 0.28f,
+                        alpha = (1f - dp * 0.90f).coerceIn(0f, 1f),
+                    )
+                }
         } else {
             balls.filter { it.status == Pool3D.BallStatus.ON_TABLE }
                 .map {
@@ -421,11 +446,38 @@ fun Pool3DGameScreen(
     }
 
     // Clear stale spin/pull state cleanly when turn switches (drops previous player's setup)
-    LaunchedEffect(activeMatch.currentPlayer, activeMatch.shotCount) {
+    LaunchedEffect(activeMatch.currentPlayer, activeMatch.shotCount, activeMatch.isBreak, activeOnlineId) {
         tipX = 0.0
         tipY = 0.0
         cuePull = 0f
         camYawOffset = 0f
+        lockedAimTargetId = null
+        if (activeMatch.isBreak) powerFrac = 1.0f
+    }
+
+    // Exact physics-backed trajectory preview reusing Pool3D.simulate
+    val aimPreview = remember(
+        cueRender?.x, cueRender?.y, cueRender?.z,
+        aimYaw, effectiveElevDeg, tipX, effectiveTipY, powerFrac,
+        balls, activeBallR, activePocketR, activeMatch.isBreak,
+        shooting, striking, myTurn, isSpectator,
+    ) {
+        if (cueRender == null || shooting || striking || !myTurn || isSpectator) null
+        else {
+            Pool3D.previewAim(
+                initial = balls,
+                rawShot = Pool3D.ShotInput(
+                    aimYaw = aimYaw,
+                    elevationDeg = effectiveElevDeg,
+                    tipX = tipX,
+                    tipY = effectiveTipY,
+                    power = powerFrac.coerceIn(0.05f, 1f).toDouble(),
+                    isBreak = activeMatch.isBreak && (activeOnline != null || mode != PoolMode.FREE),
+                ),
+                ballR = activeBallR,
+                pocketR = activePocketR,
+            )
+        }
     }
 
     // Continuous smooth camera director driven by CameraRig.directActionShot (60fps damping)
@@ -479,49 +531,15 @@ fun Pool3DGameScreen(
                         autoTimeScale = 1f
                         val cb = balls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }
                         if (cb != null && !isSpectator && !shooting) {
-                            val fx = cos(aimYaw)
-                            val fy = sin(aimYaw)
-                            var bestT = 1.65
-                            var hitBall: Pool3D.Ball? = null
-                            balls.forEach { b ->
-                                if (b.id == 0 || b.status != Pool3D.BallStatus.ON_TABLE) return@forEach
-                                val dx = b.x - cb.x
-                                val dy = b.y - cb.y
-                                val proj = dx * fx + dy * fy
-                                if (proj <= 0.0) return@forEach
-                                val perp2 = (dx * dx + dy * dy) - proj * proj
-                                val minD = activeBallR * 2.0
-                                if (perp2 < minD * minD) {
-                                    val t = proj - sqrt(minD * minD - perp2)
-                                    if (t in 0.0..bestT) {
-                                        bestT = t
-                                        hitBall = b
-                                    }
-                                }
+                            val hitBall = aimPreview?.hitBallId?.let { id ->
+                                balls.firstOrNull { it.id == id && it.status == Pool3D.BallStatus.ON_TABLE }
                             }
                             val targetPos = hitBall?.let { Vec3(it.x.toFloat(), it.y.toFloat(), it.z.toFloat()) }
-                            val pocketPos = hitBall?.let { hb ->
-                                val gx = cb.x + fx * bestT
-                                val gy = cb.y + fy * bestT
-                                val nx = hb.x - gx
-                                val ny = hb.y - gy
-                                val nLen = hypot(nx, ny).coerceAtLeast(1e-6)
-                                val ox = nx / nLen
-                                val oy = ny / nLen
-                                // Pick the pocket best aligned with the object ball's departure direction
-                                Pool3D.POCKETS
-                                    .map { (px, py) ->
-                                        val pdx = px - hb.x
-                                        val pdy = py - hb.y
-                                        val pLen = hypot(pdx, pdy).coerceAtLeast(1e-6)
-                                        val align = (pdx * ox + pdy * oy) / pLen
-                                        Triple(px, py, align)
-                                    }
-                                    .filter { it.third > 0.72 }
-                                    .maxByOrNull { it.third }
-                                    ?.let { Vec3(it.first.toFloat(), it.second.toFloat(), 0.02f) }
-                            }
-                            CameraRig.computeAimShot(
+                            val pocketPos = aimPreview?.pocketPos?.let { Vec3(it.first, it.second, 0.02f) }
+                            // Calm zoom: only re-solve auto-zoom when switching from one target ball to a DIFFERENT target ball!
+                            val hitId = hitBall?.id
+                            val shouldReZoom = hitId != null && hitId != lockedAimTargetId
+                            val cam = CameraRig.computeAimShot(
                                 cuePos = Vec3(cb.x.toFloat(), cb.y.toFloat(), cb.z.toFloat()),
                                 aimYawRad = aimYaw.toFloat(),
                                 targetPos = targetPos,
@@ -532,7 +550,13 @@ fun Pool3DGameScreen(
                                 tableHalfW = Pool3D.HALF_W.toFloat(),
                                 tableHalfH = Pool3D.HALF_H.toFloat(),
                                 viewportAspect = viewportAspect,
+                                lockedDistOverride = if (shouldReZoom) null else lockedAimDist,
                             )
+                            if (shouldReZoom) {
+                                lockedAimTargetId = hitId
+                                lockedAimDist = cam.distance
+                            }
+                            cam
                         } else {
                             OrbitCamera(
                                 yawRad = (-PI / 2.0).toFloat() + camYawOffset,
@@ -550,68 +574,6 @@ fun Pool3DGameScreen(
                 }
                 activeCam = rig.update(desired, dt, resp)
             }
-        }
-    }
-
-    val aimGuide = remember(cueRender, aimYaw, renderBalls, effectiveTipY, activeBallR) {
-        if (cueRender == null) null else {
-            val fx = cos(aimYaw)
-            val fy = sin(aimYaw)
-            var bestT = 1.6
-            var hitBall: BallRenderState? = null
-            renderBalls.forEach { b ->
-                if (b.id == 0) return@forEach
-                val dx = b.x - cueRender.x
-                val dy = b.y - cueRender.y
-                val proj = dx * fx + dy * fy
-                if (proj <= 0.0) return@forEach
-                val perp2 = (dx * dx + dy * dy) - proj * proj
-                val minD = activeBallR * 2.0
-                if (perp2 < minD * minD) {
-                    val t = proj - sqrt(minD * minD - perp2)
-                    if (t in 0.0..bestT) {
-                        bestT = t
-                        hitBall = b
-                    }
-                }
-            }
-            val maxTx = if (fx > 1e-4) (Pool3D.HALF_W - activeBallR - cueRender.x) / fx
-            else if (fx < -1e-4) (-Pool3D.HALF_W + activeBallR - cueRender.x) / fx else 9.0
-            val maxTy = if (fy > 1e-4) (Pool3D.HALF_H - activeBallR - cueRender.y) / fy
-            else if (fy < -1e-4) (-Pool3D.HALF_H + activeBallR - cueRender.y) / fy else 9.0
-            val railT = minOf(maxTx, maxTy).coerceAtLeast(0.05)
-            val hitIsRail = railT < bestT
-            val t = if (hitIsRail) railT else bestT.coerceAtLeast(0.05)
-            val gx = cueRender.x + fx * t
-            val gy = cueRender.y + fy * t
-
-            var objEx = 0.0; var objEy = 0.0; var hasObj = false
-            var defEx = 0.0; var defEy = 0.0; var hasDef = false
-            val hb = if (!hitIsRail) hitBall else null
-            if (hb != null) {
-                val nx = hb.x - gx
-                val ny = hb.y - gy
-                val nLen = hypot(nx, ny).coerceAtLeast(1e-6)
-                val ox = nx / nLen
-                val oy = ny / nLen
-                val oLen = 0.34
-                objEx = (gx + ox * oLen).coerceIn(-Pool3D.HALF_W, Pool3D.HALF_W)
-                objEy = (gy + oy * oLen).coerceIn(-Pool3D.HALF_H, Pool3D.HALF_H)
-                hasObj = true
-
-                // Tangent 90-degree rule, gently biased forward/back by follow/draw input
-                var tx = -oy
-                var ty = ox
-                if (tx * fx + ty * fy < 0.0) { tx = -tx; ty = -ty }
-                val bias = (effectiveTipY * 0.45).coerceIn(-0.4, 0.4)
-                val dx = tx + ox * bias
-                val dy = ty + oy * bias
-                val dLen = hypot(dx, dy).coerceAtLeast(1e-6)
-                defEx = (gx + (dx / dLen) * 0.24).coerceIn(-Pool3D.HALF_W, Pool3D.HALF_W)
-                defEy = (gy + (dy / dLen) * 0.24).coerceIn(-Pool3D.HALF_H, Pool3D.HALF_H)
-                hasDef = true
-            }
-            listOf(gx.toFloat(), gy.toFloat(), objEx.toFloat(), objEy.toFloat(), if (hasObj) 1f else 0f, defEx.toFloat(), defEy.toFloat(), if (hasDef) 1f else 0f)
         }
     }
 
@@ -633,15 +595,18 @@ fun Pool3DGameScreen(
         showCue = (!shooting && !isSpectator && myTurn && cueRender != null) || striking,
         ballInHand = ballInHandActive,
         kitchenOnly = kitchenOnly,
-        aimEndX = aimGuide?.get(0) ?: 0f,
-        aimEndY = aimGuide?.get(1) ?: 0f,
-        hasAimEnd = aimGuide != null && !shooting && !striking && myTurn && !isSpectator,
-        objEndX = aimGuide?.get(2) ?: 0f,
-        objEndY = aimGuide?.get(3) ?: 0f,
-        hasObjPath = aimGuide != null && aimGuide[4] > 0.5f && !shooting && !striking && myTurn && !isSpectator,
-        cueDeflectX = aimGuide?.get(5) ?: 0f,
-        cueDeflectY = aimGuide?.get(6) ?: 0f,
-        hasCueDeflect = aimGuide != null && aimGuide[7] > 0.5f && !shooting && !striking && myTurn && !isSpectator,
+        aimEndX = aimPreview?.hitX ?: 0f,
+        aimEndY = aimPreview?.hitY ?: 0f,
+        hasAimEnd = aimPreview != null && !shooting && !striking && myTurn && !isSpectator,
+        objEndX = aimPreview?.objPoints?.lastOrNull()?.first ?: 0f,
+        objEndY = aimPreview?.objPoints?.lastOrNull()?.second ?: 0f,
+        hasObjPath = (aimPreview?.objPoints?.size ?: 0) >= 2 && !shooting && !striking && myTurn && !isSpectator,
+        cueDeflectX = aimPreview?.deflectPoints?.lastOrNull()?.first ?: 0f,
+        cueDeflectY = aimPreview?.deflectPoints?.lastOrNull()?.second ?: 0f,
+        hasCueDeflect = (aimPreview?.deflectPoints?.size ?: 0) >= 2 && !shooting && !striking && myTurn && !isSpectator,
+        cuePath = aimPreview?.cuePoints ?: emptyList(),
+        objPath = aimPreview?.objPoints ?: emptyList(),
+        deflectPath = aimPreview?.deflectPoints ?: emptyList(),
         tableCallText = if (mode == PoolMode.FREE && activeOnline == null) "" else activeMatch.lastCall,
         tableCallIsFoul = activeMatch.lastFoul,
         isSnooker = isSnookerMode,
@@ -669,6 +634,7 @@ fun Pool3DGameScreen(
             },
             onZoom = { scale ->
                 camDist = (camDist * scale).coerceIn(0.95f, 4.6f)
+                lockedAimDist = (lockedAimDist * scale).coerceIn(0.95f, 4.6f)
             },
             onDragCueBall = { x, y ->
                 if (!ballInHandActive) return@Pool3DGLView
@@ -748,8 +714,8 @@ fun Pool3DGameScreen(
                         audioMuted = !audioMuted
                         PoolAudio.muted = audioMuted
                     }
-                    if (canOnline) {
-                        Pill("ONLINE", if (activeOnline != null) Orange else Paper, Black) { showOnline = !showOnline }
+                    Pill(if (canOnline) "ONLINE" else "SIGN IN", if (activeOnline != null || !canOnline) Orange else Paper, Black) {
+                        if (canOnline) showOnline = !showOnline else showOnline = true
                     }
                 }
             }
@@ -814,67 +780,88 @@ fun Pool3DGameScreen(
                         }
                     }
                 }
-                Pill(
-                    when {
-                        isReplay -> if (replayPaused) "REPLAY · PAUSED" else "REPLAY · ${replaySpeed}×"
-                        activeMatch.winner != null -> "${activeMatch.winner} WON"
-                        ballInHandActive && kitchenOnly && isSnookerMode -> "DRAG CUE · THE D"
-                        ballInHandActive && kitchenOnly -> "DRAG CUE · KITCHEN"
-                        ballInHandActive -> "BALL IN HAND"
-                        isSpectator -> "WATCH · ${activeMatch.currentPlayer}"
-                        isSnookerMode -> {
-                            val tgt = when {
-                                activeMatch.snookerNeedColor -> "ON COLOR"
-                                balls.any { it.id in 101..115 && it.status == Pool3D.BallStatus.ON_TABLE } -> "ON RED"
-                                else -> balls.filter { it.id in 202..207 && it.status == Pool3D.BallStatus.ON_TABLE }
-                                    .minOfOrNull { it.id }?.let { "ON ${Pool3DRules.snookerColorName(it)}" } ?: "ON COLOR"
-                            }
-                            "${activeMatch.currentPlayer} · ${Pool3DRules.labelForPlayer(activeMatch, activeMatch.currentPlayer)} · $tgt"
-                        }
-                        else -> "${activeMatch.currentPlayer} · ${Pool3DRules.labelForPlayer(activeMatch, activeMatch.currentPlayer)}"
-                    },
-                    if (ballInHandActive || isReplay || activeMatch.lastFoul) Orange else Black.copy(alpha = 0.72f),
-                    if (ballInHandActive || isReplay || activeMatch.lastFoul) Black else Paper,
-                ) { }
+            }
+            Spacer(Modifier.height(6.dp))
+            val statusLabel = when {
+                isReplay -> if (replayPaused) "REPLAY · PAUSED" else "REPLAY · ${replaySpeed}×"
+                activeMatch.winner != null -> "${activeMatch.winner} WON"
+                activeMatch.pendingBreakChoiceFor != null -> "SOFT BREAK · ${activeMatch.pendingBreakChoiceFor}'S CHOICE"
+                ballInHandActive && kitchenOnly && isSnookerMode -> "DRAG CUE · THE D"
+                ballInHandActive && kitchenOnly -> "DRAG CUE · KITCHEN"
+                ballInHandActive -> "BALL IN HAND"
+                isSpectator -> "WATCH · ${activeMatch.currentPlayer}"
+                isSnookerMode -> {
+                    val tgt = when {
+                        activeMatch.snookerNeedColor -> "ON COLOR"
+                        balls.any { it.id in 101..115 && it.status == Pool3D.BallStatus.ON_TABLE } -> "ON RED"
+                        else -> balls.filter { it.id in 202..207 && it.status == Pool3D.BallStatus.ON_TABLE }
+                            .minOfOrNull { it.id }?.let { "ON ${Pool3DRules.snookerColorName(it)}" } ?: "ON COLOR"
+                    }
+                    "${activeMatch.currentPlayer} · ${Pool3DRules.labelForPlayer(activeMatch, activeMatch.currentPlayer)} · $tgt"
+                }
+                else -> "${activeMatch.currentPlayer} · ${Pool3DRules.labelForPlayer(activeMatch, activeMatch.currentPlayer)}"
+            }
+            val statusHot = ballInHandActive || isReplay || activeMatch.lastFoul || activeMatch.pendingBreakChoiceFor != null
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (statusHot) Orange else Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            ) {
+                BasicText(statusLabel, style = geo(700, 10.sp, if (statusHot) Black else Paper, tracking = 0.6.sp), maxLines = 1)
             }
         }
 
         // Right-edge vertical pull-down power lever
         if (!shooting && !striking && !isSpectator && myTurn) {
             var leverH by remember { mutableFloatStateOf(1f) }
-            Box(
+            val shownPower = if (cuePull > 0.02f) cuePull else powerFrac
+            Column(
                 Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 12.dp)
-                    .width(44.dp)
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Black.copy(alpha = 0.74f))
-                    .border(1.dp, Paper.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
-                    .onSizeChanged { leverH = it.height.toFloat().coerceAtLeast(1f) }
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (cuePull > 0.08f) {
-                                    powerFrac = cuePull.coerceIn(0.08f, 1f)
-                                    fireShot(powerFrac)
-                                } else {
-                                    cuePull = 0f
-                                }
-                            },
-                            onDragCancel = { cuePull = 0f },
-                        ) { _, dy ->
-                            cuePull = (cuePull + dy / (leverH * 0.8f)).coerceIn(0f, 1f)
-                        }
-                    },
-                contentAlignment = Alignment.TopCenter,
+                    .padding(end = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Canvas(Modifier.fillMaxSize().padding(vertical = 18.dp)) {
-                    val cx = size.width / 2f
-                    drawLine(Paper.copy(alpha = 0.25f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
-                    val ty = cuePull * size.height
-                    drawLine(Orange, Offset(cx, 0f), Offset(cx, ty), strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(Orange, radius = 12.dp.toPx(), center = Offset(cx, ty))
+                BasicText(
+                    "${(shownPower * 100).roundToInt()}%",
+                    style = geo(700, 9.sp, if (cuePull > 0.02f || activeMatch.isBreak) Orange else Paper.copy(alpha = 0.8f)),
+                )
+                Box(
+                    Modifier
+                        .width(44.dp)
+                        .height(210.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Black.copy(alpha = 0.74f))
+                        .border(1.dp, Paper.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
+                        .onSizeChanged { leverH = it.height.toFloat().coerceAtLeast(1f) }
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    if (cuePull > 0.08f) {
+                                        powerFrac = cuePull.coerceIn(0.08f, 1f)
+                                        fireShot(powerFrac)
+                                    } else {
+                                        cuePull = 0f
+                                    }
+                                },
+                                onDragCancel = { cuePull = 0f },
+                            ) { _, dy ->
+                                cuePull = (cuePull + dy / (leverH * 0.8f)).coerceIn(0f, 1f)
+                            }
+                        },
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Canvas(Modifier.fillMaxSize().padding(vertical = 18.dp)) {
+                        val cx = size.width / 2f
+                        drawLine(Paper.copy(alpha = 0.25f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                        // Subtle tick showing preset SHOOT power level
+                        val py = powerFrac.coerceIn(0f, 1f) * size.height
+                        drawLine(Paper.copy(alpha = 0.55f), Offset(cx - 8.dp.toPx(), py), Offset(cx + 8.dp.toPx(), py), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                        val ty = cuePull * size.height
+                        drawLine(Orange, Offset(cx, 0f), Offset(cx, ty), strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
+                        drawCircle(Orange, radius = 12.dp.toPx(), center = Offset(cx, ty))
+                    }
                 }
             }
         }
@@ -973,8 +960,54 @@ fun Pool3DGameScreen(
                 }
             }
 
-            if (!shooting && !striking && !isSpectator && myTurn) {
-                Pill("SHOOT", Orange, Black) { fireShot(powerFrac) }
+            if (!shooting && !striking && !isSpectator && myTurn && activeMatch.pendingBreakChoiceFor == null) {
+                Pill("SHOOT ${(powerFrac * 100).roundToInt()}%", Orange, Black) { fireShot(powerFrac) }
+            }
+        }
+
+        // Illegal / soft break opponent 3-choice dialog: Accept, Re-break yourself, or Make breaker re-break
+        val breakDecider = activeMatch.pendingBreakChoiceFor
+        if (breakDecider != null && !shooting && !striking) {
+            val canChoose = activeOnline == null || breakDecider == who
+            fun submitChoice(choice: Pool3DRules.BreakChoice) {
+                val og = activeOnline
+                if (og != null && canOnline) {
+                    val (nextM, nextB) = Pool3DRules.resolveBreakChoice(og.match, og.balls, choice)
+                    val updated = og.copy(match = nextM, balls = nextB, updatedAt = System.currentTimeMillis())
+                    balls = nextB
+                    match = nextM
+                    GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(updated))
+                } else {
+                    val (nextM, nextB) = Pool3DRules.resolveBreakChoice(match, balls, choice)
+                    match = nextM
+                    balls = nextB
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Black.copy(alpha = 0.94f))
+                    .border(1.5.dp, Orange, RoundedCornerShape(16.dp))
+                    .padding(18.dp),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BasicText("SOFT BREAK · $breakDecider", style = sans(800, 12.sp, Orange, tracking = 1.sp))
+                    BasicText("Under 4 balls hit a rail and none were potted.", style = sans(500, 11.sp, Paper.copy(alpha = 0.72f)))
+                    if (canChoose) {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Pill("ACCEPT", Paper, Black) { submitChoice(Pool3DRules.BreakChoice.ACCEPT) }
+                            Pill("I'LL RE-BREAK", Orange, Black) { submitChoice(Pool3DRules.BreakChoice.SELF_REBREAK) }
+                            Pill("THEY RE-BREAK", Paper, Black) { submitChoice(Pool3DRules.BreakChoice.OPP_REBREAK) }
+                        }
+                    } else {
+                        BasicText("Waiting for $breakDecider to choose.", style = geo(600, 10.sp, Paper.copy(alpha = 0.65f)))
+                    }
+                }
             }
         }
 
@@ -1023,8 +1056,14 @@ fun Pool3DGameScreen(
             }
         }
 
-        // Full online lobby: all 6 modes (2-5P roster) + 2P tournament brackets (incl. Snooker)
+        // Full online lobby: all 7 modes (incl. 8-BALL 2V2) + dedicated MATCH / TOURNEY toggle
         if (showOnline) {
+            val tourneyModes = listOf(
+                Pool3DRules.GameMode.EIGHT_BALL,
+                Pool3DRules.GameMode.NINE_BALL,
+                Pool3DRules.GameMode.SNOOKER,
+                Pool3DRules.GameMode.ROTATION,
+            )
             Box(
                 Modifier
                     .fillMaxSize()
@@ -1045,29 +1084,80 @@ fun Pool3DGameScreen(
                         Pill("CLOSE", Paper, Black) { showOnline = false }
                     }
 
+                    if (!canOnline) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Orange.copy(alpha = 0.14f))
+                                .border(1.dp, Orange.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            BasicText("Sign in with your TAIGA invite code to create or join online matches.", style = sans(600, 12.sp, Orange))
+                            Pill("CLAIM SEAT", Orange, Black) { onRequestAuth() }
+                        }
+                    } else if (onlineError != null) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Orange.copy(alpha = 0.14f))
+                                .border(1.dp, Orange.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .padding(12.dp),
+                        ) {
+                            BasicText("Firestore error: $onlineError", style = sans(600, 11.sp, Orange))
+                        }
+                    }
+
+                    BasicText("FORMAT", style = geo(700, 9.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Pill("MATCH", if (!createTourney) Orange else Black, if (!createTourney) Black else Paper) {
+                            createTourney = false
+                            if (createMode.maxPlayers == 2 && createPlayers.size > 2) {
+                                createPlayers = createPlayers.take(2).toSet()
+                            }
+                        }
+                        Pill("TOURNEY", if (createTourney) Orange else Black, if (createTourney) Black else Paper) {
+                            createTourney = true
+                            if (createMode !in tourneyModes) createMode = Pool3DRules.GameMode.EIGHT_BALL
+                            if (createPlayers.size < 3) {
+                                createPlayers = (EXTENDED_PLAYERS.filter { it in createPlayers } + EXTENDED_PLAYERS.filter { it !in createPlayers }).take(3).toSet()
+                            }
+                        }
+                    }
+
+                    val shownModes = if (createTourney) tourneyModes else Pool3DRules.GameMode.entries
                     BasicText("MODE", style = geo(700, 9.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Pool3DRules.GameMode.entries.forEach { gm ->
+                        shownModes.forEach { gm ->
                             val on = createMode == gm
                             Pill(gm.label, if (on) Orange else Black, if (on) Black else Paper) {
                                 createMode = gm
-                                if (gm.maxPlayers == 2 && createPlayers.size > 2) {
-                                    createPlayers = createPlayers.take(2).toSet()
+                                if (!createTourney) {
+                                    if (gm == Pool3DRules.GameMode.EIGHT_BALL_2V2 && createPlayers.size != 4) {
+                                        createPlayers = (listOf(who) + ORDER.filter { it != who }).take(4).toSet()
+                                    } else if (gm.maxPlayers == 2 && createPlayers.size > 2) {
+                                        createPlayers = createPlayers.take(2).toSet()
+                                    }
                                 }
                             }
                         }
                     }
 
-                    BasicText("PLAYERS (${createPlayers.size})", style = geo(700, 9.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
+                    val maxPick = if (createTourney) 5 else createMode.maxPlayers
+                    val minPick = if (createTourney) 3 else createMode.minPlayers
+                    val orderedPlayers = EXTENDED_PLAYERS.filter { it in createPlayers }
+                    BasicText("PLAYERS (${orderedPlayers.size}/$maxPick)", style = geo(700, 9.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         EXTENDED_PLAYERS.forEach { name ->
                             val selected = name in createPlayers
                             Pill(name, if (selected) Paper else Black, if (selected) Black else Paper) {
                                 val next = createPlayers.toMutableSet()
-                                if (selected && next.size > 2) {
+                                if (selected && next.size > minPick.coerceAtMost(2)) {
                                     next.remove(name)
                                 } else if (!selected) {
-                                    if (createMode.maxPlayers == 2 && next.size >= 2) {
+                                    if (next.size >= maxPick) {
                                         next.remove(next.lastOrNull { it != who } ?: next.last())
                                     }
                                     next.add(name)
@@ -1076,29 +1166,34 @@ fun Pool3DGameScreen(
                             }
                         }
                     }
+                    if (!createTourney && createMode == Pool3DRules.GameMode.EIGHT_BALL_2V2 && orderedPlayers.size == 4) {
+                        BasicText(
+                            "T1: ${orderedPlayers[0]} & ${orderedPlayers[2]}  vs  T2: ${orderedPlayers[1]} & ${orderedPlayers[3]}",
+                            style = geo(700, 10.sp, Orange),
+                        )
+                    }
 
-                    val orderedPlayers = EXTENDED_PLAYERS.filter { it in createPlayers }
-                    val canTourney = createMode in setOf(
-                        Pool3DRules.GameMode.EIGHT_BALL,
-                        Pool3DRules.GameMode.NINE_BALL,
-                        Pool3DRules.GameMode.SNOOKER,
-                        Pool3DRules.GameMode.ROTATION,
-                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill("START ${createMode.label}", Orange, Black) {
-                            if (orderedPlayers.size < 2) return@Pill
-                            val og = newOnlinePool3DGame(createMode, orderedPlayers)
-                            GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
-                            activeOnlineId = og.id
-                            lastPlayedSeq = 0
-                            balls = og.balls
-                            match = og.match
-                            showOnline = false
-                        }
-                        if (canTourney && orderedPlayers.size >= 3) {
-                            Pill("START TOURNEY", Paper, Black) {
+                        if (createTourney) {
+                            val ready = canOnline && orderedPlayers.size >= 3
+                            Pill("START ${createMode.label} TOURNEY", if (ready) Orange else Paper.copy(alpha = 0.3f), Black) {
+                                if (!canOnline) { onRequestAuth(); return@Pill }
+                                if (orderedPlayers.size < 3) return@Pill
                                 val t = newPool3DTourney(createMode, orderedPlayers)
                                 GamesCloud.setDocument(GamesCloud.COL_POOL3D, t.id, pool3dTourneyToMap(t))
+                            }
+                        } else {
+                            val ready = canOnline && orderedPlayers.size in createMode.minPlayers..createMode.maxPlayers
+                            Pill("START ${createMode.label}", if (ready) Orange else Paper.copy(alpha = 0.3f), Black) {
+                                if (!canOnline) { onRequestAuth(); return@Pill }
+                                if (orderedPlayers.size !in createMode.minPlayers..createMode.maxPlayers) return@Pill
+                                val og = newOnlinePool3DGame(createMode, orderedPlayers)
+                                GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
+                                activeOnlineId = og.id
+                                lastPlayedSeq = 0
+                                balls = og.balls
+                                match = og.match
+                                showOnline = false
                             }
                         }
                     }

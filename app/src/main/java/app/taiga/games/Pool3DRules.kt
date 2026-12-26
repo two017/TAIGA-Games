@@ -17,12 +17,15 @@ import kotlin.math.hypot
 object Pool3DRules {
     enum class GameMode(val label: String, val playerCount: Int, val minPlayers: Int = playerCount, val maxPlayers: Int = playerCount) {
         EIGHT_BALL("8-BALL", 2, 2, 2),
+        EIGHT_BALL_2V2("8-BALL 2V2", 4, 4, 4),
         CUTTHROAT("CUTTHROAT", 3, 2, 5),
         NINE_BALL("9-BALL", 2, 2, 2),
         SNOOKER("SNOOKER", 2, 2, 2),
         ROTATION("ROTATION", 2, 2, 5),
         KILLER("KILLER", 3, 2, 5),
     }
+
+    enum class BreakChoice { ACCEPT, SELF_REBREAK, OPP_REBREAK }
 
     enum class Group(val label: String) {
         OPEN("OPEN"),
@@ -42,6 +45,8 @@ object Pool3DRules {
         val unassignedGroups: List<List<Int>> = emptyList(),
         val discardedBalls: List<Int> = emptyList(),
         val pendingGroupPicker: String? = null,
+        val pendingBreakChoiceFor: String? = null,
+        val lastBreaker: String? = null,
         val scores: Map<String, Int> = emptyMap(),
         val lives: Map<String, Int> = emptyMap(),
         val snookerNeedColor: Boolean = false,
@@ -57,6 +62,20 @@ object Pool3DRules {
         val currentPlayer: String get() = players.getOrElse(turnIdx % players.size) { players.first() }
     }
 
+    fun isTeamEightBall(mode: GameMode): Boolean = mode == GameMode.EIGHT_BALL || mode == GameMode.EIGHT_BALL_2V2
+
+    fun teamIndices(playerCount: Int, idx: Int): Pair<List<Int>, List<Int>> =
+        if (playerCount == 4) {
+            val myTeam = if (idx % 2 == 0) listOf(0, 2) else listOf(1, 3)
+            val oppTeam = if (idx % 2 == 0) listOf(1, 3) else listOf(0, 2)
+            myTeam to oppTeam
+        } else {
+            listOf(idx) to listOf((idx + 1) % playerCount.coerceAtLeast(1))
+        }
+
+    fun teamLabel(players: List<String>, indices: List<Int>): String =
+        indices.mapNotNull { players.getOrNull(it) }.joinToString(" & ")
+
     fun ballRadiusFor(mode: GameMode): Double =
         if (mode == GameMode.SNOOKER) Pool3D.SNOOKER_BALL_R else Pool3D.BALL_R
 
@@ -66,6 +85,7 @@ object Pool3DRules {
     fun startMatch(mode: GameMode, players: List<String>): MatchState {
         val clean = players.take(mode.maxPlayers).let {
             if (it.size >= mode.minPlayers) it
+            else if (mode == GameMode.EIGHT_BALL_2V2) listOf("ARYR", "ARYK", "NIKK", "AYUR")
             else if (mode == GameMode.CUTTHROAT || mode == GameMode.KILLER) listOf("ARYR", "ARYK", "NIKK")
             else listOf("ARYR", "ARYK")
         }
@@ -77,7 +97,7 @@ object Pool3DRules {
         val initLives = clean.associateWith { if (mode == GameMode.KILLER) 3 else 0 }
 
         when (mode) {
-            GameMode.EIGHT_BALL -> {
+            GameMode.EIGHT_BALL, GameMode.EIGHT_BALL_2V2 -> {
                 clean.forEach { initGroups[it] = Group.OPEN }
             }
             GameMode.CUTTHROAT -> {
@@ -116,13 +136,64 @@ object Pool3DRules {
 
     /** Returns the starting rack for a match, omitting any discarded Cutthroat balls. */
     fun startingBallsFor(match: MatchState, seed: Long = System.nanoTime()): List<Pool3D.Ball> = when (match.mode) {
-        GameMode.EIGHT_BALL, GameMode.ROTATION, GameMode.KILLER -> Pool3D.buildEightBallRack(seed)
+        GameMode.EIGHT_BALL, GameMode.EIGHT_BALL_2V2, GameMode.KILLER -> Pool3D.buildEightBallRack(seed)
+        GameMode.ROTATION -> Pool3D.buildRotationRack(seed)
         GameMode.NINE_BALL -> Pool3D.buildNineBallRack(seed)
         GameMode.SNOOKER -> Pool3D.buildSnookerRack()
         GameMode.CUTTHROAT -> {
             val rack = Pool3D.buildEightBallRack(seed)
             if (match.discardedBalls.isEmpty()) rack
             else rack.filterNot { it.id in match.discardedBalls.toSet() }
+        }
+    }
+
+    /** Applies the opponent's decision after an illegal/soft break (accept, self re-break, or breaker re-break). */
+    fun resolveBreakChoice(
+        state: MatchState,
+        balls: List<Pool3D.Ball>,
+        choice: BreakChoice,
+        seed: Long = System.nanoTime(),
+    ): Pair<MatchState, List<Pool3D.Ball>> {
+        val decider = state.pendingBreakChoiceFor ?: return state to balls
+        val breaker = state.lastBreaker ?: state.players.first()
+        val deciderIdx = state.players.indexOf(decider).coerceAtLeast(0)
+        val breakerIdx = state.players.indexOf(breaker).coerceAtLeast(0)
+        return when (choice) {
+            BreakChoice.ACCEPT -> state.copy(
+                turnIdx = deciderIdx,
+                isBreak = false,
+                ballInHand = false,
+                kitchenOnly = false,
+                pendingBreakChoiceFor = null,
+                lastFoul = false,
+                lastCall = "$decider ACCEPTS · TO SHOOT",
+            ) to balls
+            BreakChoice.SELF_REBREAK -> {
+                val fresh = startingBallsFor(state, seed)
+                state.copy(
+                    turnIdx = deciderIdx,
+                    isBreak = true,
+                    ballInHand = true,
+                    kitchenOnly = true,
+                    pendingBreakChoiceFor = null,
+                    lastBreaker = null,
+                    lastFoul = false,
+                    lastCall = "$decider TO RE-BREAK",
+                ) to fresh
+            }
+            BreakChoice.OPP_REBREAK -> {
+                val fresh = startingBallsFor(state, seed)
+                state.copy(
+                    turnIdx = breakerIdx,
+                    isBreak = true,
+                    ballInHand = true,
+                    kitchenOnly = true,
+                    pendingBreakChoiceFor = null,
+                    lastBreaker = null,
+                    lastFoul = false,
+                    lastCall = "$breaker TO RE-BREAK",
+                ) to fresh
+            }
         }
     }
 
@@ -332,7 +403,7 @@ object Pool3DRules {
     ): Pair<MatchState, List<Pool3D.Ball>> {
         if (state.winner != null) return state to result.finalBalls
         return when (state.mode) {
-            GameMode.EIGHT_BALL -> evalEightBall(state, result)
+            GameMode.EIGHT_BALL, GameMode.EIGHT_BALL_2V2 -> evalEightBall(state, result)
             GameMode.CUTTHROAT -> evalCutthroat(state, result)
             GameMode.NINE_BALL -> evalNineBall(state, result)
             GameMode.SNOOKER -> evalSnooker(state, result)
@@ -362,8 +433,11 @@ object Pool3DRules {
 
     private fun evalEightBall(state: MatchState, result: Pool3D.ShotResult): Pair<MatchState, List<Pool3D.Ball>> {
         val shooter = state.currentPlayer
+        val (myTeamIdx, oppTeamIdx) = teamIndices(state.players.size, state.turnIdx)
         val oppIdx = (state.turnIdx + 1) % state.players.size
         val opp = state.players[oppIdx]
+        val myWinLabel = if (state.mode == GameMode.EIGHT_BALL_2V2) teamLabel(state.players, myTeamIdx) else shooter
+        val oppWinLabel = if (state.mode == GameMode.EIGHT_BALL_2V2) teamLabel(state.players, oppTeamIdx) else opp
         val finalBalls = result.finalBalls
 
         val pocketed = result.events.filterIsInstance<Pool3D.ShotEvent.Pocketed>().map { it.ballId }.distinct()
@@ -403,7 +477,7 @@ object Pool3DRules {
         }
 
         if (eightOff) {
-            return state.copy(winner = opp, lastCall = "8 OFF TABLE · $opp WINS", lastFoul = true, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
+            return state.copy(winner = oppWinLabel, lastCall = "8 OFF TABLE · $oppWinLabel WINS", lastFoul = true, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
         }
         var ballsOut = finalBalls
         var eightBreakRespot = false
@@ -415,14 +489,29 @@ object Pool3DRules {
                 eightBreakRespot = true
             } else {
                 val legalWin = shootingForEight && foulReason == null && !state.isBreak
-                val winner = if (legalWin) shooter else opp
+                val winner = if (legalWin) myWinLabel else oppWinLabel
                 val call = when {
-                    legalWin -> "$shooter POTS 8 · WINS"
-                    foulReason != null -> "FOUL ON 8 · $opp WINS"
-                    else -> "EARLY 8 · $opp WINS"
+                    legalWin -> "$myWinLabel POTS 8 · WINS"
+                    foulReason != null -> "FOUL ON 8 · $oppWinLabel WINS"
+                    else -> "EARLY 8 · $oppWinLabel WINS"
                 }
                 return state.copy(winner = winner, lastCall = call, lastFoul = !legalWin, isBreak = false, ballInHand = false, kitchenOnly = false, shotCount = state.shotCount + 1) to respotCueIfGone(ballsOut, false)
             }
+        }
+
+        // Illegal/soft break (no scratch): opponent gets the real 3 choices (accept / self re-break / breaker re-break)!
+        if (state.isBreak && foulReason == "SOFT BREAK" && !scratch) {
+            return state.copy(
+                turnIdx = oppIdx,
+                isBreak = false,
+                ballInHand = false,
+                kitchenOnly = false,
+                pendingBreakChoiceFor = opp,
+                lastBreaker = shooter,
+                lastCall = "ILLEGAL BREAK · $opp DECIDES",
+                lastFoul = true,
+                shotCount = state.shotCount + 1,
+            ) to respotCueIfGone(ballsOut, false)
         }
 
         var assignedNote: String? = null
@@ -430,8 +519,11 @@ object Pool3DRules {
             val firstPot = objPotted.first()
             val shooterGroup = if (firstPot in 1..7) Group.SOLIDS else Group.STRIPES
             val oppGroup = if (shooterGroup == Group.SOLIDS) Group.STRIPES else Group.SOLIDS
-            groups = mapOf(shooter to shooterGroup, opp to oppGroup)
-            assignedNote = "$shooter → ${shooterGroup.label}"
+            val nextG = LinkedHashMap<String, Group>()
+            myTeamIdx.forEach { idx -> nextG[state.players[idx]] = shooterGroup }
+            oppTeamIdx.forEach { idx -> nextG[state.players[idx]] = oppGroup }
+            groups = nextG
+            assignedNote = "$myWinLabel → ${shooterGroup.label}"
         }
 
         val updatedMyGroup = groups[shooter] ?: Group.OPEN
@@ -440,7 +532,7 @@ object Pool3DRules {
         })
         val nextTurn = if (keptTurn) state.turnIdx else oppIdx
         val nextPlayer = state.players[nextTurn]
-        val kitchen = (scratch || foulReason == "SOFT BREAK") && state.isBreak
+        val kitchen = scratch && state.isBreak
         val nextStreaks = state.foulStreak.toMutableMap().apply {
             put(shooter, if (foulReason != null) (get(shooter) ?: 0) + 1 else 0)
         }
@@ -459,6 +551,7 @@ object Pool3DRules {
         return state.copy(
             turnIdx = nextTurn, groups = groups, isBreak = false,
             ballInHand = foulReason != null, kitchenOnly = kitchen,
+            pendingBreakChoiceFor = null,
             foulStreak = nextStreaks,
             lastCall = notes.joinToString(" · "), lastFoul = foulReason != null,
             shotCount = state.shotCount + 1,
@@ -514,7 +607,20 @@ object Pool3DRules {
             }
         }
         val nextPlayer = state.players[nextTurn]
-        val kitchen = (scratch || foulReason == "SOFT BREAK") && state.isBreak
+        if (state.isBreak && foulReason == "SOFT BREAK" && !scratch) {
+            return state.copy(
+                turnIdx = nextTurn,
+                isBreak = false,
+                ballInHand = false,
+                kitchenOnly = false,
+                pendingBreakChoiceFor = nextPlayer,
+                lastBreaker = shooter,
+                lastCall = "ILLEGAL BREAK · $nextPlayer DECIDES",
+                lastFoul = true,
+                shotCount = state.shotCount + 1,
+            ) to respotCueIfGone(finalBalls, false)
+        }
+        val kitchen = scratch && state.isBreak
         val hopMm = ((result.maxCueHeight - Pool3D.BALL_R) * 1000.0).toInt()
         val notes = buildList {
             if (hopMm >= 12) add("HOP ${hopMm}MM")
@@ -583,10 +689,20 @@ object Pool3DRules {
             val (sx, sy) = findFreeSpot(respotted, Pool3D.HALF_W * 0.44, 0.0, Pool3D.BALL_R, 9)
             respotted = respotted.map { if (it.id == 9) Pool3D.Ball(9, sx, sy) else it }
         }
+        // Illegal/soft break (no scratch): opponent gets accept / self re-break / breaker re-break!
+        if (state.isBreak && foulReason == "SOFT BREAK" && !scratch) {
+            return state.copy(
+                turnIdx = oppIdx, foulStreak = nextStreaks,
+                isBreak = false, ballInHand = false, kitchenOnly = false,
+                pendingBreakChoiceFor = opp, lastBreaker = shooter,
+                lastCall = "ILLEGAL BREAK · $opp DECIDES",
+                lastFoul = true, shotCount = state.shotCount + 1,
+            ) to respotCueIfGone(respotted, false)
+        }
         val keptTurn = foulReason == null && objPotted.isNotEmpty()
         val nextTurn = if (keptTurn) state.turnIdx else oppIdx
         val nextPlayer = state.players[nextTurn]
-        val kitchen = (scratch || foulReason == "SOFT BREAK") && state.isBreak
+        val kitchen = scratch && state.isBreak
         val streakNote = if (shooterStreak == 2) " (2 FOULS)" else ""
         val call = when {
             foulReason != null -> "$foulReason$streakNote · BALL IN HAND ($nextPlayer)"
@@ -785,10 +901,20 @@ object Pool3DRules {
             ) to respotCueIfGone(ballsOut, false)
         }
 
+        if (state.isBreak && foulReason == "SOFT BREAK" && !scratch) {
+            val nextPlayer = state.players[nextIdx]
+            return state.copy(
+                turnIdx = nextIdx, scores = nextScores,
+                isBreak = false, ballInHand = false, kitchenOnly = false,
+                pendingBreakChoiceFor = nextPlayer, lastBreaker = shooter,
+                lastCall = "ILLEGAL BREAK · $nextPlayer DECIDES",
+                lastFoul = true, shotCount = state.shotCount + 1,
+            ) to respotCueIfGone(ballsOut, false)
+        }
         val keptTurn = foulReason == null && objPotted.isNotEmpty()
         val nextTurn = if (keptTurn) state.turnIdx else nextIdx
         val nextPlayer = state.players[nextTurn]
-        val kitchen = (scratch || foulReason == "SOFT BREAK") && state.isBreak
+        val kitchen = scratch && state.isBreak
         val call = if (foulReason != null) "$foulReason · BALL IN HAND ($nextPlayer)" else if (keptTurn) "$shooter · ${nextScores[shooter]} PTS" else "$nextPlayer TO SHOOT"
         return state.copy(turnIdx = nextTurn, scores = nextScores, isBreak = false, ballInHand = foulReason != null, kitchenOnly = kitchen, lastCall = call, lastFoul = foulReason != null, shotCount = state.shotCount + 1) to respotCueIfGone(ballsOut, kitchen)
     }

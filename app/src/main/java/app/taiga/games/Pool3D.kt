@@ -94,6 +94,7 @@ object Pool3D {
         val tipX: Double = 0.0,         // -0.75..0.75 fraction of R (right = +)
         val tipY: Double = 0.0,         // -0.75..0.75 fraction of R (top = +, bottom = -)
         val power: Double = 0.6,        // 0..1
+        val isBreak: Boolean = false,   // bloob.io-style 1.45x break power boost!
     )
 
     data class CueConstraint(
@@ -112,6 +113,7 @@ object Pool3D {
         val qy: Float = 0f,
         val qz: Float = 0f,
         val qw: Float = 1f,
+        val dropProgress: Float = 0f,
     )
 
     sealed class ShotEvent {
@@ -133,6 +135,17 @@ object Pool3D {
         val firstHitId: Int?,
         val breakRailIds: Set<Int> = emptySet(),
         val railAfterContactIds: Set<Int> = emptySet(),
+    )
+
+    data class AimPreview(
+        val cuePoints: List<Pair<Float, Float>>,
+        val hitX: Float,
+        val hitY: Float,
+        val hitIsBall: Boolean,
+        val hitBallId: Int?,
+        val objPoints: List<Pair<Float, Float>>,
+        val deflectPoints: List<Pair<Float, Float>>,
+        val pocketPos: Pair<Float, Float>?,
     )
 
     // ───────── Setup presets ─────────
@@ -193,7 +206,35 @@ object Pool3D {
 
         val out = mutableListOf(Ball(0, -HALF_W * 0.50, 0.0))
         val apexX = HALF_W * 0.36
-        val sp = BALL_R * 2.02
+        val sp = BALL_R * 2.002
+        val rowStep = sp * sqrt(3.0) / 2.0
+        var slot = 0
+        for (row in 0 until 5) {
+            for (col in 0..row) {
+                val x = apexX + row * rowStep
+                val y = (col - row * 0.5) * sp
+                out.add(Ball(order[slot++], x, y))
+            }
+        }
+        return out
+    }
+
+    /** Official Rotation rack: #1 on the apex spot, #2 & #3 on back corners, #15 in exact center. */
+    fun buildRotationRack(seed: Long = System.nanoTime()): List<Ball> {
+        val rng = kotlin.random.Random(seed)
+        val pool = (4..14).shuffled(rng).toMutableList()
+        val order = IntArray(15)
+        order[0] = 1   // apex — mandatory first ball on break!
+        order[4] = 15  // center
+        order[10] = 2  // back-left corner
+        order[14] = 3  // back-right corner
+        for (idx in 0 until 15) {
+            if (idx == 0 || idx == 4 || idx == 10 || idx == 14) continue
+            order[idx] = pool.removeAt(0)
+        }
+        val out = mutableListOf(Ball(0, -HALF_W * 0.50, 0.0))
+        val apexX = HALF_W * 0.36
+        val sp = BALL_R * 2.002
         val rowStep = sp * sqrt(3.0) / 2.0
         var slot = 0
         for (row in 0 until 5) {
@@ -212,7 +253,7 @@ object Pool3D {
     fun buildNineBallRack(seed: Long = System.nanoTime()): List<Ball> {
         val rng = kotlin.random.Random(seed)
         val others = listOf(2, 3, 4, 5, 6, 7, 8).shuffled(rng).toMutableList()
-        val sp = BALL_R * 2.02
+        val sp = BALL_R * 2.002
         val rowStep = sp * sqrt(3.0) / 2.0
         val apexX = HALF_W * 0.36
         val positions = listOf(
@@ -374,6 +415,8 @@ object Pool3D {
         frameStride: Int = 5,
         ballR: Double = BALL_R,
         pocketR: Double = POCKET_R,
+        maxSteps: Int = MAX_STEPS,
+        stopAfterFirstContactSteps: Int = -1,
     ): ShotResult {
         val state = initial.map { it.copy() }.toMutableList()
         val cue = state.firstOrNull { it.id == 0 && it.status == BallStatus.ON_TABLE }
@@ -387,7 +430,7 @@ object Pool3D {
 
         val phi = rawShot.aimYaw
         val theta = Math.toRadians(elevDeg)
-        val speed = 0.45 + power * 4.35 // 0.45 .. 4.80 m/s
+        val speed = (0.45 + power * 4.35) * (if (rawShot.isBreak) 1.45 else 1.0) // 1.45x break boost like bloob.io
 
         // Forward direction along cue stick (points downward when elevated)
         val fx = cos(theta) * cos(phi)
@@ -436,11 +479,14 @@ object Pool3D {
         val breakRailIds = mutableSetOf<Int>()
         val railAfterContactIds = mutableSetOf<Int>()
         var firstHitId: Int? = null
+        var firstContactStep = -1
         var maxCueZ = ballR
+        // ballId -> (pocketIdx, startX, startY, progress 0..1)
+        val pocketDrops = HashMap<Int, FloatArray>()
 
         frames.add(snap(state))
 
-        for (step in 1..MAX_STEPS) {
+        for (step in 1..maxSteps) {
             var anyMoving = false
 
             // 1. Integrate positions, gravity, and slate/air forces
@@ -510,14 +556,26 @@ object Pool3D {
 
                 if (b.id == 0 && z > maxCueZ) maxCueZ = z
 
-                // 2. Check pocket capture (only when low enough to actually drop into the pocket well,
-                //    not while jumping/flying across the cushion lip!)
+                // 2. Check pocket capture (tighter real throat geometry so balls rolling parallel
+                //    along the cushion DO NOT get sucked into side pockets, and airborne hops clear the lip!)
                 val railH = railHeightFor(ballR)
                 var status = b.status
+                val isSnookerBall = ballR < 0.025
+                val cornerCapR = if (isSnookerBall) 0.044 else 0.056
+                val sideCapHalfW = if (isSnookerBall) 0.036 else 0.044
+                val sideDepthY = HALF_H - ballR * 0.56
                 if (z < railH * 0.96 + ballR * 0.28) {
-                    val pIdx = POCKETS.indexOfFirst { (px0, py0) -> hypot(x - px0, y - py0) < pocketR }
+                    val pIdx = POCKETS.indexOfFirst { (px0, py0) ->
+                        val isSide = abs(px0) < 0.01
+                        if (isSide) {
+                            abs(x - px0) < sideCapHalfW && abs(y) > sideDepthY && y * py0 > 0.0
+                        } else {
+                            hypot(x - px0, y - py0) < cornerCapR
+                        }
+                    }
                     if (pIdx >= 0) {
                         status = BallStatus.POCKETED
+                        pocketDrops[b.id] = floatArrayOf(pIdx.toFloat(), x.toFloat(), y.toFloat(), 0.02f)
                         events.add(ShotEvent.Pocketed(b.id, pIdx))
                         if (b.id == 0) events.add(ShotEvent.Foul("SCRATCH"))
                     }
@@ -532,7 +590,10 @@ object Pool3D {
                     val clearsRail = z > railH + ballR * 0.35
                     val overWoodRail = (abs(x) > HALF_W && abs(x) <= HALF_W + RAIL_W) ||
                         (abs(y) > HALF_H && abs(y) <= HALF_H + RAIL_W)
-                    val overPocketMouth = POCKETS.any { (px0, py0) -> hypot(x - px0, y - py0) < pocketR * 1.12 }
+                    val overPocketMouth = POCKETS.any { (px0, py0) ->
+                        if (abs(px0) < 0.01) abs(x - px0) < sideCapHalfW * 1.15 && abs(y - py0) < ballR * 2.2
+                        else hypot(x - px0, y - py0) < cornerCapR * 1.18
+                    }
 
                     if (abs(x) > offX || abs(y) > offY) {
                         status = BallStatus.OFF_TABLE
@@ -688,7 +749,10 @@ object Pool3D {
 
                             if (a.id == 0 || b.id == 0) {
                                 val other = if (a.id == 0) b.id else a.id
-                                if (firstHitId == null) firstHitId = other
+                                if (firstHitId == null) {
+                                    firstHitId = other
+                                    if (firstContactStep < 0) firstContactStep = step
+                                }
                                 events.add(ShotEvent.BallHit(other))
                             }
                             anyMoving = true
@@ -699,10 +763,24 @@ object Pool3D {
                 }
             }
 
-            if (step % frameStride == 0 || !anyMoving) {
-                frames.add(snap(state))
+            // Early exit for live aim preview (stops shortly after first ball/rail contact)
+            if (stopAfterFirstContactSteps > 0 && firstContactStep < 0 && events.any { it is ShotEvent.RailHit && it.ballId == 0 }) {
+                firstContactStep = step
             }
-            if (!anyMoving && step > 10) break
+
+            // Advance active pocket-drop animations smoothly (~0.30 s sink into the well)
+            pocketDrops.values.forEach { d ->
+                if (d[3] < 1f) {
+                    d[3] = (d[3] + (DT / 0.30).toFloat()).coerceAtMost(1f)
+                    anyMoving = true
+                }
+            }
+
+            val hitPreviewLimit = stopAfterFirstContactSteps > 0 && firstContactStep > 0 && (step - firstContactStep) >= stopAfterFirstContactSteps
+            if (step % frameStride == 0 || !anyMoving || hitPreviewLimit) {
+                frames.add(snap(state, pocketDrops, ballR))
+            }
+            if ((!anyMoving && step > 10) || hitPreviewLimit) break
         }
 
         // Report notable jump height if the cue ball clearly lifted off the slate
@@ -721,18 +799,219 @@ object Pool3D {
         return ShotResult(frames, state, events, maxCueZ, clearedIds, firstHitId, breakRailIds, railAfterContactIds)
     }
 
-    private fun snap(balls: List<Ball>): List<BallSnap> =
+    /**
+     * Exact physics-backed aiming preview reusing [simulate]:
+     * - Traces real cue ball trajectory up to first ball contact or rail bounce (capturing jumps & swerve!)
+     * - Traces real post-impact object ball trajectory and cue deflection curve (capturing draw/follow/stun!)
+     */
+    fun previewAim(
+        initial: List<Ball>,
+        rawShot: ShotInput,
+        ballR: Double = BALL_R,
+        pocketR: Double = POCKET_R,
+    ): AimPreview {
+        val cue0 = initial.firstOrNull { it.id == 0 && it.status == BallStatus.ON_TABLE }
+            ?: return AimPreview(emptyList(), 0f, 0f, false, null, emptyList(), emptyList(), null)
+        // Run with stride=4 (75 Hz) and stop 75 substeps (0.25 s) after first ball or rail hit
+        val res = simulate(
+            initial = initial,
+            rawShot = rawShot,
+            frameStride = 4,
+            ballR = ballR,
+            pocketR = pocketR,
+            maxSteps = 540,
+            stopAfterFirstContactSteps = 75,
+        )
+        val frames = res.frames
+        if (frames.size < 2) {
+            return AimPreview(listOf(cue0.x.toFloat() to cue0.y.toFloat()), cue0.x.toFloat(), cue0.y.toFloat(), false, null, emptyList(), emptyList(), null)
+        }
+        val hitId = res.firstHitId
+        // Find the first frame where either the hit object ball moved or the cue velocity changed direction sharply (rail/ball bounce)
+        var contactIdx = frames.lastIndex
+        val objStart = if (hitId != null) frames[0].firstOrNull { it.id == hitId } else null
+        var prevDx = 0f
+        var prevDy = 0f
+        var hasDir = false
+        for (i in 1 until frames.size) {
+            val f = frames[i]
+            val c = f.firstOrNull { it.id == 0 } ?: break
+            val pc = frames[i - 1].firstOrNull { it.id == 0 } ?: break
+            if (objStart != null) {
+                val ob = f.firstOrNull { it.id == hitId }
+                if (ob != null && hypot(ob.x - objStart.x, ob.y - objStart.y) > 0.002f) {
+                    contactIdx = i
+                    break
+                }
+            }
+            val dx = c.x - pc.x
+            val dy = c.y - pc.y
+            val len = hypot(dx, dy)
+            if (len > 0.0005f) {
+                if (hasDir) {
+                    val dot = (dx * prevDx + dy * prevDy) / len
+                    if (dot < 0.88f) {
+                        contactIdx = i
+                        break
+                    }
+                }
+                prevDx = dx / len
+                prevDy = dy / len
+                hasDir = true
+            }
+            if (c.status != BallStatus.ON_TABLE) {
+                contactIdx = i
+                break
+            }
+        }
+
+        fun simplify(pts: List<Pair<Float, Float>>, minSeg: Float = 0.025f, maxPts: Int = 24): List<Pair<Float, Float>> {
+            if (pts.size <= 2) return pts
+            val out = mutableListOf(pts.first())
+            var last = pts.first()
+            for (i in 1 until pts.lastIndex) {
+                val p = pts[i]
+                if (hypot(p.first - last.first, p.second - last.second) >= minSeg) {
+                    out.add(p)
+                    last = p
+                    if (out.size >= maxPts - 1) break
+                }
+            }
+            out.add(pts.last())
+            return out
+        }
+
+        // White cue approach path up to contactIdx (using pre-impact cue center!)
+        val hitPreCue = frames[(contactIdx - 1).coerceAtLeast(0)].firstOrNull { it.id == 0 }
+        val cueRaw = ArrayList<Pair<Float, Float>>(contactIdx + 1)
+        for (i in 0..contactIdx.coerceAtMost(frames.lastIndex)) {
+            val c = frames[i].firstOrNull { it.id == 0 } ?: break
+            cueRaw.add(c.x to c.y)
+        }
+        val cuePts = simplify(cueRaw, minSeg = 0.03f, maxPts = 20)
+        val hitX = hitPreCue?.x ?: cuePts.last().first
+        val hitY = hitPreCue?.y ?: cuePts.last().second
+        val hitIsBall = hitId != null && contactIdx <= frames.lastIndex
+
+        // Real object ball trajectory & cue deflection curve after impact
+        val objPts = if (hitIsBall && hitId != null) {
+            val startObj = frames[(contactIdx - 1).coerceAtLeast(0)].firstOrNull { it.id == hitId }
+            val raw = mutableListOf<Pair<Float, Float>>()
+            if (startObj != null) raw.add(startObj.x to startObj.y)
+            var dist = 0f
+            var prev = raw.lastOrNull()
+            for (i in contactIdx until frames.size) {
+                val ob = frames[i].firstOrNull { it.id == hitId } ?: break
+                val pt = ob.x to ob.y
+                if (prev != null) dist += hypot(pt.first - prev.first, pt.second - prev.second)
+                raw.add(pt)
+                prev = pt
+                if (dist > 0.42f || ob.status != BallStatus.ON_TABLE) break
+            }
+            // Extend gently along initial departure vector if short fast shot barely moved in window
+            if (raw.size >= 2 && dist < 0.24f) {
+                val p0 = raw[0]
+                val p1 = raw[1]
+                val ddx = p1.first - p0.first
+                val ddy = p1.second - p0.second
+                val dl = hypot(ddx, ddy)
+                if (dl > 1e-4f) {
+                    val ex = (p0.first + (ddx / dl) * 0.32f).coerceIn(-HALF_W.toFloat(), HALF_W.toFloat())
+                    val ey = (p0.second + (ddy / dl) * 0.32f).coerceIn(-HALF_H.toFloat(), HALF_H.toFloat())
+                    raw.add(ex to ey)
+                }
+            }
+            simplify(raw, minSeg = 0.024f, maxPts = 16)
+        } else emptyList()
+
+        val deflectPts = run {
+            val raw = mutableListOf<Pair<Float, Float>>()
+            var dist = 0f
+            var prev: Pair<Float, Float>? = null
+            for (i in (contactIdx - 1).coerceAtLeast(0) until frames.size) {
+                val c = frames[i].firstOrNull { it.id == 0 } ?: break
+                val pt = c.x to c.y
+                if (prev != null) dist += hypot(pt.first - prev.first, pt.second - prev.second)
+                raw.add(pt)
+                prev = pt
+                if (dist > 0.28f || c.status != BallStatus.ON_TABLE) break
+            }
+            simplify(raw, minSeg = 0.022f, maxPts = 14)
+        }
+
+        val pocketPos = if (objPts.size >= 2) {
+            val o0 = objPts.first()
+            val oEnd = objPts.last()
+            val ox = oEnd.first - o0.first
+            val oy = oEnd.second - o0.second
+            val oLen = hypot(ox, oy).coerceAtLeast(1e-5f)
+            val ux = ox / oLen
+            val uy = oy / oLen
+            POCKETS
+                .map { (px, py) ->
+                    val pdx = px.toFloat() - o0.first
+                    val pdy = py.toFloat() - o0.second
+                    val pLen = hypot(pdx, pdy).coerceAtLeast(1e-5f)
+                    val align = (pdx * ux + pdy * uy) / pLen
+                    Triple(px.toFloat(), py.toFloat(), align)
+                }
+                .filter { it.third > 0.72f }
+                .maxByOrNull { it.third }
+                ?.let { it.first to it.second }
+        } else null
+
+        return AimPreview(
+            cuePoints = cuePts,
+            hitX = hitX,
+            hitY = hitY,
+            hitIsBall = hitIsBall,
+            hitBallId = if (hitIsBall) hitId else null,
+            objPoints = objPts,
+            deflectPoints = deflectPts,
+            pocketPos = pocketPos,
+        )
+    }
+
+    private fun snap(
+        balls: List<Ball>,
+        pocketDrops: Map<Int, FloatArray> = emptyMap(),
+        ballR: Double = BALL_R,
+    ): List<BallSnap> =
         balls.map {
-            BallSnap(
-                id = it.id,
-                x = it.x.toFloat(),
-                y = it.y.toFloat(),
-                z = it.z.toFloat(),
-                status = it.status,
-                qx = it.qx.toFloat(),
-                qy = it.qy.toFloat(),
-                qz = it.qz.toFloat(),
-                qw = it.qw.toFloat(),
-            )
+            val drop = pocketDrops[it.id]
+            if (it.status == BallStatus.POCKETED && drop != null && drop[3] < 1f) {
+                val pIdx = drop[0].toInt().coerceIn(0, POCKETS.lastIndex)
+                val (px, py) = POCKETS[pIdx]
+                val t = drop[3]
+                val ease = t * t
+                val bx = drop[1] + (px.toFloat() - drop[1]) * ease
+                val by = drop[2] + (py.toFloat() - drop[2]) * ease
+                val bz = ballR.toFloat() * (1f - ease) + (-0.095f) * ease
+                BallSnap(
+                    id = it.id,
+                    x = bx,
+                    y = by,
+                    z = bz,
+                    status = it.status,
+                    qx = it.qx.toFloat(),
+                    qy = it.qy.toFloat(),
+                    qz = it.qz.toFloat(),
+                    qw = it.qw.toFloat(),
+                    dropProgress = t,
+                )
+            } else {
+                BallSnap(
+                    id = it.id,
+                    x = it.x.toFloat(),
+                    y = it.y.toFloat(),
+                    z = it.z.toFloat(),
+                    status = it.status,
+                    qx = it.qx.toFloat(),
+                    qy = it.qy.toFloat(),
+                    qz = it.qz.toFloat(),
+                    qw = it.qw.toFloat(),
+                    dropProgress = if (it.status == BallStatus.POCKETED) 1f else 0f,
+                )
+            }
         }
 }

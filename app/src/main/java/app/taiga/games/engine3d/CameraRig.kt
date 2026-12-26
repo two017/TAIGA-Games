@@ -144,6 +144,7 @@ class CameraRig(
             tableHalfW: Float,
             tableHalfH: Float,
             viewportAspect: Float = 0.46f,
+            lockedDistOverride: Float? = null,
         ): OrbitCamera {
             // Focus point travels from the cue ball toward what it is aiming at (and the pocket when lined up)
             val fx: Float
@@ -177,7 +178,7 @@ class CameraRig(
             val rx = sin(aimYawRad)
             val ry = -cos(aimYawRad)
             val baseDist = (1.08f + span * 1.65f).coerceIn(1.18f, 3.25f)
-            var dist = (baseDist * userDistScale.coerceIn(0.60f, 2.0f)).coerceIn(0.95f, 4.6f)
+            var dist = (lockedDistOverride ?: (baseDist * userDistScale.coerceIn(0.60f, 2.0f))).coerceIn(0.95f, 4.6f)
 
             // Guarantee cue ball, target ball, and pocket all project inside the safe screen rectangle
             val mustSee = buildList {
@@ -189,19 +190,25 @@ class CameraRig(
             val testH = 1000f
             var tx = fx
             var ty = fy
-            for (step in 0 until 12) {
+            if (lockedDistOverride == null) {
+                for (step in 0 until 12) {
+                    val bias = 0.042f * (dist / 1.9f)
+                    tx = (fx + rx * bias).coerceIn(-tableHalfW * 0.92f, tableHalfW * 0.92f)
+                    ty = (fy + ry * bias).coerceIn(-tableHalfH * 0.88f, tableHalfH * 0.88f)
+                    val probe = OrbitCamera(yawRad = yaw, pitchRad = clampedPitch, distance = dist, target = Vec3(tx, ty, 0.032f))
+                    val allVisible = mustSee.all { pt ->
+                        val s = probe.projectToScreen(pt, testW, testH) ?: return@all false
+                        val u = s.first / testW
+                        val v = s.second / testH
+                        u in 0.11f..0.82f && v in 0.17f..0.77f
+                    }
+                    if (allVisible || dist >= 4.55f) break
+                    dist = (dist + 0.28f).coerceAtMost(4.6f)
+                }
+            } else {
                 val bias = 0.042f * (dist / 1.9f)
                 tx = (fx + rx * bias).coerceIn(-tableHalfW * 0.92f, tableHalfW * 0.92f)
                 ty = (fy + ry * bias).coerceIn(-tableHalfH * 0.88f, tableHalfH * 0.88f)
-                val probe = OrbitCamera(yawRad = yaw, pitchRad = clampedPitch, distance = dist, target = Vec3(tx, ty, 0.032f))
-                val allVisible = mustSee.all { pt ->
-                    val s = probe.projectToScreen(pt, testW, testH) ?: return@all false
-                    val u = s.first / testW
-                    val v = s.second / testH
-                    u in 0.11f..0.82f && v in 0.17f..0.77f
-                }
-                if (allVisible || dist >= 4.55f) break
-                dist = (dist + 0.28f).coerceAtMost(4.6f)
             }
 
             return OrbitCamera(

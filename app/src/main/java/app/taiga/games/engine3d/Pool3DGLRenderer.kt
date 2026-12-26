@@ -55,6 +55,9 @@ data class Pool3DSceneState(
     val cueDeflectX: Float = 0f,
     val cueDeflectY: Float = 0f,
     val hasCueDeflect: Boolean = false,
+    val cuePath: List<Pair<Float, Float>> = emptyList(),
+    val objPath: List<Pair<Float, Float>> = emptyList(),
+    val deflectPath: List<Pair<Float, Float>> = emptyList(),
     val tableCallText: String = "",
     val tableCallIsFoul: Boolean = false,
     val isSnooker: Boolean = false,
@@ -164,6 +167,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private lateinit var legMesh: GpuMesh
     private lateinit var footMesh: GpuMesh
     private lateinit var pocketWellMesh: GpuMesh
+    private lateinit var pocketHoleMesh: GpuMesh
     private lateinit var cornerCastMesh: GpuMesh
     private lateinit var sideCastMesh: GpuMesh
     private lateinit var cornerLeatherMesh: GpuMesh
@@ -278,80 +282,79 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private fun buildTableGeometry(hw: Float, hh: Float, railTopZ: Float, pocketR: Float) {
         builtHalfW = hw; builtHalfH = hh
         val railW = 0.092f
-        val cushW = 0.022f
+        val cushW = 0.020f
         val railH = railTopZ + 0.022f
         val trimW = 0.010f
-        // Pull rails closer around pockets so castings wrap flush with zero overhanging ears
-        val cornerGap = 0.044f
-        val sideGap = 0.042f
+        // Exact cutout half-widths where wood rail ends meet flush pocket housings
+        val cornerGap = 0.056f
+        val sideGap = 0.050f
 
         val halfLongLen = (hw - cornerGap - sideGap).coerceAtLeast(0.15f)
         val shortLen = (hh * 2f - cornerGap * 2f).coerceAtLeast(0.2f)
 
-        feltMesh = GpuMesh(Mesh3D.quadXY(hw + 0.020f, hh + 0.020f, 3.2f, 1.6f))
+        feltMesh = GpuMesh(Mesh3D.quadXY(hw + 0.018f, hh + 0.018f, 3.2f, 1.6f))
         kitchenQuadMesh = GpuMesh(Mesh3D.quadXY(hw * 0.25f, hh, 1.5f, 3.0f))
         snookerDDiscMesh = GpuMesh(Mesh3D.semiDiscNegX(0.15f, 32))
         snookerDArcMesh = GpuMesh(Mesh3D.semiArcNegX(0.15f, 0.0042f, 36))
-        // Matches 960×288 texture aspect ratio laid BIG across the long X-axis of the table!
-        callDecalMesh = GpuMesh(Mesh3D.quadXY(0.56f, 0.168f, 1f, 1f))
+        // Clean legible size laid along the long X-axis in the open felt
+        callDecalMesh = GpuMesh(Mesh3D.quadXY(0.46f, 0.138f, 1f, 1f))
 
-        // Tapered wooden rails meeting the corner/side pocket throats organically
-        railHalfLongLMesh = GpuMesh(Mesh3D.beveledBarX(halfLongLen, railW, railH, bevelLeft = 0.028f, bevelRight = 0.018f))
-        railHalfLongRMesh = GpuMesh(Mesh3D.beveledBarX(halfLongLen, railW, railH, bevelLeft = 0.018f, bevelRight = 0.028f))
-        railShortMesh = GpuMesh(Mesh3D.beveledBarX(shortLen, railW, railH, bevelLeft = 0.028f, bevelRight = 0.028f))
+        // Crisp solid walnut rail segments meeting the flush pocket housings with ZERO gaps!
+        val railBox = Mesh3D.box(halfLongLen, railW, railH)
+        railHalfLongLMesh = GpuMesh(railBox)
+        railHalfLongRMesh = GpuMesh(railBox)
+        railShortMesh = GpuMesh(Mesh3D.box(shortLen, railW, railH))
 
         trimHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, trimW, railH + 0.001f))
         trimShortMesh = GpuMesh(Mesh3D.box(trimW, shortLen, railH + 0.001f))
 
-        // Angled rubber cushion jaws (like real Diamond/Supreme/Brunswick pocket throats!)
+        // Cushion rubber noses cleanly aligned inside the rail segments
         val cushH = railTopZ * 0.72f
-        cushionHalfLongLMesh = GpuMesh(Mesh3D.beveledBarX(halfLongLen + 0.008f, cushW, cushH, bevelLeft = 0.026f, bevelRight = 0.016f))
-        cushionHalfLongRMesh = GpuMesh(Mesh3D.beveledBarX(halfLongLen + 0.008f, cushW, cushH, bevelLeft = 0.016f, bevelRight = 0.026f))
-        cushionShortMesh = GpuMesh(Mesh3D.beveledBarX(shortLen + 0.008f, cushW, cushH, bevelLeft = 0.026f, bevelRight = 0.026f))
+        val cushLong = Mesh3D.box(halfLongLen - 0.002f, cushW, cushH)
+        cushionHalfLongLMesh = GpuMesh(cushLong)
+        cushionHalfLongRMesh = GpuMesh(cushLong)
+        cushionShortMesh = GpuMesh(Mesh3D.box(shortLen - 0.002f, cushW, cushH))
 
         apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 1.98f, hh * 2f + railW * 1.98f, 0.17f))
-        pocketWellMesh = GpuMesh(Mesh3D.pocketWell(0.050f, 0.11f, 24))
+        pocketWellMesh = GpuMesh(Mesh3D.pocketWell(0.048f, 0.11f, 24))
+        pocketHoleMesh = GpuMesh(Mesh3D.discXY(0.047f, 24))
 
-        // Corner pocket: flush brushed satin-brass/gunmetal wrap hugging rail outer edge with zero ear overhang!
+        // Flush satin-brass corner housings matching the exact rail rectangle perimeter (ZERO overhang!)
         cornerCastMesh = GpuMesh(
-            Mesh3D.pocketCasting(
-                innerR = 0.054f,
-                outerR = railW + 0.004f,
-                height = railH + 0.0015f,
-                startRad = (PI * 0.06).toFloat(),
-                sweepRad = (PI * 0.88).toFloat(),
+            Mesh3D.flushCornerPocketCap(
+                innerR = 0.052f,
+                outerR = railW + 0.008f,
+                cutBack = cornerGap,
+                height = railH + 0.001f,
                 segs = 24,
             ),
         )
         cornerLeatherMesh = GpuMesh(
-            Mesh3D.pocketCasting(
-                innerR = 0.047f,
-                outerR = 0.055f,
-                height = railH + 0.001f,
-                startRad = (PI * 0.02).toFloat(),
-                sweepRad = (PI * 0.96).toFloat(),
+            Mesh3D.flushCornerPocketCap(
+                innerR = 0.045f,
+                outerR = 0.056f,
+                cutBack = 0.050f,
+                height = railH + 0.0005f,
                 segs = 24,
             ),
         )
-        // Side pocket: tight flush molded liner whose outer edge lands cleanly inside the long rail edge!
+        // Flush side pocket housing sitting completely inside the straight long rail width!
         sideCastMesh = GpuMesh(
-            Mesh3D.pocketCasting(
-                innerR = 0.051f,
-                outerR = railW - 0.012f,
-                height = railH + 0.0015f,
-                startRad = 0.02f,
-                sweepRad = (PI - 0.04).toFloat(),
-                segs = 22,
+            Mesh3D.flushSidePocketCap(
+                innerR = 0.049f,
+                halfGapX = sideGap,
+                depthY = railW + 0.006f,
+                height = railH + 0.001f,
+                segs = 20,
             ),
         )
         sideLeatherMesh = GpuMesh(
-            Mesh3D.pocketCasting(
-                innerR = 0.044f,
-                outerR = 0.052f,
-                height = railH + 0.001f,
-                startRad = 0f,
-                sweepRad = PI.toFloat(),
-                segs = 22,
+            Mesh3D.flushSidePocketCap(
+                innerR = 0.042f,
+                halfGapX = 0.046f,
+                depthY = 0.056f,
+                height = railH + 0.0005f,
+                segs = 20,
             ),
         )
     }
@@ -495,20 +498,20 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             }
         }
         if (s.tableCallText.isNotBlank() && callDecalTex != 0) {
-            // Laid BIG across the long X-axis of the table (easy to read, subtle light green on dark baize!)
+            // Laid across the long X-axis centered in the open green between kitchen and rack
             drawMesh(
                 callDecalMesh,
-                Mat4.translate(0.0f, 0f, 0.0018f),
-                callDecalTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.92f, unlit = true,
+                Mat4.translate(-0.08f, 0f, 0.0018f),
+                callDecalTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.90f, unlit = true,
             )
         }
 
-        // 6. Segmented beveled bar-box rails & angled rubber cushion jaws
+        // 6. Crisp solid walnut rail segments flush with corner & side pocket housings
         val railW = 0.092f
         val railZ = s.railTopZ * 0.5f - 0.011f
         val cushZ = if (s.isSnooker) s.ballR * 0.82f else s.railTopZ * 0.36f
-        val cornerGap = 0.044f
-        val sideGap = 0.042f
+        val cornerGap = 0.056f
+        val sideGap = 0.050f
         val segCenterX = (s.halfW - cornerGap + sideGap) * 0.5f
         val longRailY = s.halfH + railW * 0.5f
         val shortRailX = s.halfW + railW * 0.5f
@@ -516,13 +519,10 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val trimShortX = s.halfW + railW + 0.003f
 
         for (sy in listOf(-1f, 1f)) {
-            val rot = if (sy > 0f) 0f else PI.toFloat()
             for (sx in listOf(-1f, 1f)) {
-                val railMesh = if (sx * sy < 0f) railHalfLongLMesh else railHalfLongRMesh
-                val cushMesh = if (sx * sy < 0f) cushionHalfLongLMesh else cushionHalfLongRMesh
-                drawMesh(railMesh, Mat4.multiply(Mat4.translate(sx * segCenterX, sy * longRailY, railZ), Mat4.rotateZ(rot)), walnutTex, 1f, 1f, 1f, 0.30f, 38f, 0.12f)
+                drawMesh(railHalfLongLMesh, Mat4.translate(sx * segCenterX, sy * longRailY, railZ), walnutTex, 1f, 1f, 1f, 0.30f, 38f, 0.12f)
                 drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.62f, 0.55f, 0.40f, 0.78f, 60f, 0.40f, metallic = 0.88f)
-                drawMesh(cushMesh, Mat4.multiply(Mat4.translate(sx * segCenterX, sy * (s.halfH + 0.008f), cushZ), Mat4.rotateZ(rot)), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
+                drawMesh(cushionHalfLongLMesh, Mat4.translate(sx * segCenterX, sy * (s.halfH + 0.008f), cushZ), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
             }
         }
         for (sx in listOf(-1f, 1f)) {
@@ -532,27 +532,28 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             drawMesh(cushionShortMesh, Mat4.multiply(Mat4.translate(sx * (s.halfW + 0.008f), 0f, cushZ), Mat4.rotateZ(rot)), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
         }
 
-        // 7. Embedded flush pockets: satin-brass corner wraps + flush molded dark liners + recessed deep wells
-        val cOff = 0.004f
+        // 7. Embedded flush pockets: exact square-edge satin-brass corner caps + flush dark leather collars + deep wells
         val corners = listOf(
-            Triple(-s.halfW - cOff, -s.halfH - cOff, PI.toFloat() * 0.75f),
-            Triple(s.halfW + cOff, -s.halfH - cOff, -PI.toFloat() * 0.75f),
-            Triple(s.halfW + cOff, s.halfH + cOff, -PI.toFloat() * 0.25f),
-            Triple(-s.halfW - cOff, s.halfH + cOff, PI.toFloat() * 0.25f),
+            Triple(s.halfW, s.halfH, 0f),
+            Triple(-s.halfW, s.halfH, (PI * 0.5).toFloat()),
+            Triple(-s.halfW, -s.halfH, PI.toFloat()),
+            Triple(s.halfW, -s.halfH, (-PI * 0.5).toFloat()),
         )
         corners.forEach { (px, py, rotZ) ->
-            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.0005f), Mat4.rotateZ(rotZ))
-            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0008f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
+            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ), Mat4.rotateZ(rotZ))
+            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0009f), 0, 0.010f, 0.010f, 0.011f, 0.02f, 6f, 0f)
+            drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
             drawMesh(cornerLeatherMesh, tMat, 0, 0.045f, 0.042f, 0.045f, 0.20f, 20f, 0.06f)
             drawMesh(cornerCastMesh, tMat, 0, 0.72f, 0.60f, 0.36f, 0.88f, 72f, 0.46f, metallic = 0.92f)
         }
         val sides = listOf(
-            Triple(0f, -s.halfH - 0.012f, PI.toFloat()),
-            Triple(0f, s.halfH + 0.012f, 0f),
+            Triple(0f, s.halfH + 0.002f, 0f),
+            Triple(0f, -s.halfH - 0.002f, PI.toFloat()),
         )
         sides.forEach { (px, py, rotZ) ->
-            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.0005f), Mat4.rotateZ(rotZ))
-            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0008f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
+            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ), Mat4.rotateZ(rotZ))
+            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0009f), 0, 0.010f, 0.010f, 0.011f, 0.02f, 6f, 0f)
+            drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
             drawMesh(sideLeatherMesh, tMat, 0, 0.045f, 0.042f, 0.045f, 0.18f, 18f, 0.05f)
             drawMesh(sideCastMesh, tMat, 0, 0.18f, 0.16f, 0.15f, 0.42f, 38f, 0.18f, metallic = 0.55f)
         }
@@ -620,25 +621,54 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                 )
             }
             if (s.hasAimEnd) {
-                val dx = s.aimEndX - cue.x
-                val dy = s.aimEndY - cue.y
-                val len = sqrt(dx * dx + dy * dy)
-                if (len > s.ballR * 1.5f) {
-                    val mx = (cue.x + s.aimEndX) * 0.5f
-                    val my = (cue.y + s.aimEndY) * 0.5f
-                    val mAim = Mat4.multiply(
-                        Mat4.translate(mx, my, 0.0028f),
-                        Mat4.multiply(Mat4.rotateZ(s.aimYaw), Mat4.scale(len, 1f, 1f)),
-                    )
-                    drawMesh(aimSegMesh, mAim, 0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, 0.60f)
+                fun drawPoly(pts: List<Pair<Float, Float>>, z: Float, widthScale: Float, r: Float, g: Float, b: Float, a: Float) {
+                    for (i in 0 until pts.lastIndex) {
+                        val p0 = pts[i]
+                        val p1 = pts[i + 1]
+                        val segDx = p1.first - p0.first
+                        val segDy = p1.second - p0.second
+                        val segLen = sqrt(segDx * segDx + segDy * segDy)
+                        if (segLen > 0.008f) {
+                            val yaw = kotlin.math.atan2(segDy, segDx)
+                            val m = Mat4.multiply(
+                                Mat4.translate((p0.first + p1.first) * 0.5f, (p0.second + p1.second) * 0.5f, z),
+                                Mat4.multiply(Mat4.rotateZ(yaw), Mat4.scale(segLen, widthScale, 1f)),
+                            )
+                            drawMesh(aimSegMesh, m, 0, r, g, b, 0f, 4f, 0f, 0f, a)
+                        }
+                    }
+                }
+                if (s.cuePath.size >= 2) {
+                    drawPoly(s.cuePath, 0.0028f, 1.0f, 0.98f, 0.96f, 0.92f, 0.62f)
                     val gR = s.ballR * 0.92f
                     drawMesh(
                         ringMesh,
                         Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)),
                         0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, 0.34f,
                     )
+                } else {
+                    val dx = s.aimEndX - cue.x
+                    val dy = s.aimEndY - cue.y
+                    val len = sqrt(dx * dx + dy * dy)
+                    if (len > s.ballR * 1.5f) {
+                        val mx = (cue.x + s.aimEndX) * 0.5f
+                        val my = (cue.y + s.aimEndY) * 0.5f
+                        val mAim = Mat4.multiply(
+                            Mat4.translate(mx, my, 0.0028f),
+                            Mat4.multiply(Mat4.rotateZ(s.aimYaw), Mat4.scale(len, 1f, 1f)),
+                        )
+                        drawMesh(aimSegMesh, mAim, 0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, 0.60f)
+                        val gR = s.ballR * 0.92f
+                        drawMesh(
+                            ringMesh,
+                            Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)),
+                            0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, 0.34f,
+                        )
+                    }
                 }
-                if (s.hasObjPath) {
+                if (s.objPath.size >= 2) {
+                    drawPoly(s.objPath, 0.0029f, 1.15f, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0.74f)
+                } else if (s.hasObjPath) {
                     val odx = s.objEndX - s.aimEndX
                     val ody = s.objEndY - s.aimEndY
                     val olen = sqrt(odx * odx + ody * ody)
@@ -651,7 +681,9 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                         drawMesh(aimSegMesh, mObj, 0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, 0.72f)
                     }
                 }
-                if (s.hasCueDeflect) {
+                if (s.deflectPath.size >= 2) {
+                    drawPoly(s.deflectPath, 0.0027f, 0.78f, 0.78f, 0.92f, 1.0f, 0.46f)
+                } else if (s.hasCueDeflect) {
                     val cdx = s.cueDeflectX - s.aimEndX
                     val cdy = s.cueDeflectY - s.aimEndY
                     val clen = sqrt(cdx * cdx + cdy * cdy)

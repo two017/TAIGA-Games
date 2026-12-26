@@ -279,7 +279,10 @@ class Pool3DTest {
         val (afterSoft, _) = Pool3DRules.evaluateShot(brk, soft)
         assertTrue(afterSoft.lastFoul)
         assertTrue(afterSoft.lastCall.contains("SOFT BREAK"))
-        assertTrue(afterSoft.kitchenOnly)
+        assertEquals("ARYK", afterSoft.pendingBreakChoiceFor)
+        assertEquals("ARYR", afterSoft.lastBreaker)
+        assertEquals(false, afterSoft.ballInHand)
+        assertEquals(false, afterSoft.kitchenOnly)
 
         val mid = brk.copy(isBreak = false)
         val noRail = Pool3D.ShotResult(
@@ -479,5 +482,170 @@ class Pool3DTest {
         val finalFx = t.fixtures.firstOrNull { it.key == "F" } ?: error("Expected Final fixture")
         assertEquals("ARYR", finalFx.a)
         assertEquals("ARYK", finalFx.b)
+    }
+
+    @Test
+    fun rotationRackPutsOneAtApexTwoThreeCornersFifteenCenter() {
+        val rack = Pool3D.buildRotationRack(123L)
+        assertEquals(16, rack.size)
+        val obj = rack.drop(1).map { it.id }
+        assertEquals(15, obj.toSet().size)
+        assertEquals("#1 must sit at apex spot", 1, obj[0])
+        assertEquals("#15 must sit in center slot", 15, obj[4])
+        assertEquals("#2 must sit at back-left corner", 2, obj[10])
+        assertEquals("#3 must sit at back-right corner", 3, obj[14])
+    }
+
+    @Test
+    fun straightOnBreakAtMaxPowerHitsFourRailsOrPots() {
+        val rack = Pool3D.buildEightBallRack(7L)
+        val res = Pool3D.simulate(
+            rack,
+            Pool3D.ShotInput(aimYaw = 0.0, elevationDeg = 4.0, tipX = 0.0, tipY = 0.0, power = 1.0, isBreak = true),
+        )
+        val potted = res.events.filterIsInstance<Pool3D.ShotEvent.Pocketed>().filter { it.ballId != 0 }
+        assertTrue(
+            "Expected legal break (>=4 rail hits or pot); got rails=${res.breakRailIds.size}, potted=${potted.size}",
+            res.breakRailIds.size >= 4 || potted.isNotEmpty(),
+        )
+    }
+
+    @Test
+    fun illegalBreakThreeChoicesWorkCorrectly() {
+        val brk = Pool3DRules.startMatch(Pool3DRules.GameMode.EIGHT_BALL, listOf("ARYR", "ARYK"))
+        val rack = Pool3DRules.startingBallsFor(brk, 9L)
+        val softRes = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = rack.map { if (it.id == 1) it.copy(x = 0.25) else it },
+            events = listOf(Pool3D.ShotEvent.BallHit(1)),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 1,
+            breakRailIds = setOf(1),
+        )
+        val (pending, afterBalls) = Pool3DRules.evaluateShot(brk, softRes)
+        assertEquals("ARYK", pending.pendingBreakChoiceFor)
+        assertEquals("ARYR", pending.lastBreaker)
+
+        val (acc, accBalls) = Pool3DRules.resolveBreakChoice(pending, afterBalls, Pool3DRules.BreakChoice.ACCEPT)
+        assertEquals("ARYK", acc.currentPlayer)
+        assertEquals(false, acc.isBreak)
+        assertEquals(null, acc.pendingBreakChoiceFor)
+        assertEquals(0.25, accBalls.first { it.id == 1 }.x, 1e-6)
+
+        val (selfR, selfBalls) = Pool3DRules.resolveBreakChoice(pending, afterBalls, Pool3DRules.BreakChoice.SELF_REBREAK, seed = 20L)
+        assertEquals("ARYK", selfR.currentPlayer)
+        assertTrue(selfR.isBreak)
+        assertTrue(selfR.kitchenOnly)
+        assertEquals(16, selfBalls.count { it.status == Pool3D.BallStatus.ON_TABLE })
+
+        val (oppR, _) = Pool3DRules.resolveBreakChoice(pending, afterBalls, Pool3DRules.BreakChoice.OPP_REBREAK, seed = 21L)
+        assertEquals("ARYR", oppR.currentPlayer)
+        assertTrue(oppR.isBreak)
+        assertTrue(oppR.kitchenOnly)
+    }
+
+    @Test
+    fun eightBall2v2SharesTeamGroupsAndAwardsTeamWin() {
+        val m = Pool3DRules.startMatch(Pool3DRules.GameMode.EIGHT_BALL_2V2, listOf("ARYR", "ARYK", "NIKK", "AYUR")).copy(isBreak = false)
+        val potSolid = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(
+                Pool3D.Ball(0, 0.0, 0.0),
+                Pool3D.Ball(3, 0.0, 0.0, status = Pool3D.BallStatus.POCKETED),
+                Pool3D.Ball(11, 0.4, 0.2),
+                Pool3D.Ball(8, 0.5, 0.0),
+            ),
+            events = listOf(Pool3D.ShotEvent.BallHit(3), Pool3D.ShotEvent.Pocketed(3, 2)),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 3,
+        )
+        val (afterGrp, _) = Pool3DRules.evaluateShot(m, potSolid)
+        assertEquals(Pool3DRules.Group.SOLIDS, afterGrp.groups["ARYR"])
+        assertEquals(Pool3DRules.Group.SOLIDS, afterGrp.groups["NIKK"])
+        assertEquals(Pool3DRules.Group.STRIPES, afterGrp.groups["ARYK"])
+        assertEquals(Pool3DRules.Group.STRIPES, afterGrp.groups["AYUR"])
+
+        val winShot = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(
+                Pool3D.Ball(0, 0.0, 0.0),
+                Pool3D.Ball(8, 0.0, 0.0, status = Pool3D.BallStatus.POCKETED),
+                Pool3D.Ball(11, 0.4, 0.2),
+            ),
+            events = listOf(Pool3D.ShotEvent.BallHit(8), Pool3D.ShotEvent.Pocketed(8, 0)),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 8,
+        )
+        val (won, _) = Pool3DRules.evaluateShot(afterGrp, winShot)
+        assertEquals("ARYR & NIKK", won.winner)
+    }
+
+    @Test
+    fun railRunningBallDoesNotFalselyDropIntoSidePocket() {
+        // Ball rolling smoothly parallel along the top cushion right past x = 0 side pocket
+        val balls = listOf(
+            Pool3D.Ball(0, -0.55, Pool3D.HALF_H - Pool3D.BALL_R - 0.002),
+        )
+        val res = Pool3D.simulate(
+            balls,
+            Pool3D.ShotInput(aimYaw = 0.0, elevationDeg = 0.0, power = 0.55),
+        )
+        val cueFinal = res.finalBalls.first { it.id == 0 }
+        assertEquals("Ball rolling parallel along rail must NOT falsely drop into side pocket", Pool3D.BallStatus.ON_TABLE, cueFinal.status)
+        assertTrue("Ball should have traveled past side pocket x=0 (was ${cueFinal.x})", cueFinal.x > 0.20)
+    }
+
+    @Test
+    fun pocketedBallEmitsSmoothDropProgressFrames() {
+        val balls = listOf(
+            Pool3D.Ball(0, -0.55, 0.0),
+            Pool3D.Ball(1, Pool3D.HALF_W - 0.14, Pool3D.HALF_H - 0.14),
+        )
+        val angle = kotlin.math.atan2(Pool3D.HALF_H - 0.14, (Pool3D.HALF_W - 0.14) - (-0.55))
+        // Aim directly at corner pocket through ball #1
+        val cornerRes = Pool3D.simulate(
+            listOf(Pool3D.Ball(0, Pool3D.HALF_W - 0.25, Pool3D.HALF_H - 0.25)),
+            Pool3D.ShotInput(aimYaw = PI / 4.0, elevationDeg = 0.0, power = 0.45),
+        )
+        assertEquals(Pool3D.BallStatus.POCKETED, cornerRes.finalBalls.first { it.id == 0 }.status)
+        val midDrops = cornerRes.frames.flatten().filter {
+            it.id == 0 && it.status == Pool3D.BallStatus.POCKETED && it.dropProgress > 0.05f && it.dropProgress < 0.95f
+        }
+        assertTrue("Expected smooth intermediate pocket drop frames, got ${midDrops.size}", midDrops.isNotEmpty())
+        assertTrue("Pocketed ball should sink below slate surface", midDrops.any { it.z < Pool3D.BALL_R.toFloat() })
+        assertTrue(angle != 0.0 && balls.size == 2)
+    }
+
+    @Test
+    fun onlineRoundTripPreservesIsBreakAndBreakChoiceFields() {
+        val og = newOnlinePool3DGame(Pool3DRules.GameMode.EIGHT_BALL_2V2, listOf("ARYR", "ARYK", "NIKK", "AYUR"), nowMs = 99L)
+        val shot = Pool3D.ShotInput(aimYaw = 0.0, elevationDeg = 4.0, power = 1.0, isBreak = true)
+        val res = Pool3D.simulate(og.balls, shot)
+        val nextM = og.match.copy(pendingBreakChoiceFor = "ARYK", lastBreaker = "ARYR", shotCount = 1)
+        val saved = applyOnlineShot(og, "ARYR", og.balls, shot, res, nextM, res.finalBalls, nowMs = 100L)
+        val restored = pool3dOnlineFrom(saved.id, pool3dOnlineToMap(saved)) ?: error("Decode null")
+        assertEquals(true, restored.lastShot?.isBreak)
+        assertEquals("ARYK", restored.match.pendingBreakChoiceFor)
+        assertEquals("ARYR", restored.match.lastBreaker)
+        assertEquals(Pool3DRules.GameMode.EIGHT_BALL_2V2, restored.match.mode)
+    }
+
+    @Test
+    fun previewAimReturnsRealContactAndObjectTrajectory() {
+        val balls = listOf(
+            Pool3D.Ball(0, -0.35, 0.0),
+            Pool3D.Ball(1, 0.0, 0.0),
+        )
+        val p = Pool3D.previewAim(
+            balls,
+            Pool3D.ShotInput(aimYaw = 0.0, elevationDeg = 4.0, power = 0.7),
+        )
+        assertTrue("Expected cue path points", p.cuePoints.size >= 2)
+        assertTrue("Expected ball hit on #1", p.hitIsBall && p.hitBallId == 1)
+        assertTrue("Expected object ball trajectory", p.objPoints.size >= 2)
+        assertTrue("Expected cue deflection path", p.deflectPoints.size >= 2)
     }
 }

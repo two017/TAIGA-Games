@@ -13,6 +13,7 @@ data class Pool3DShotRecord(
     val tipY: Double,
     val power: Double,
     val preBalls: List<Pool3D.Ball>,
+    val isBreak: Boolean = false,
 ) {
     fun toShotInput(): Pool3D.ShotInput = Pool3D.ShotInput(
         aimYaw = aimYaw,
@@ -20,6 +21,7 @@ data class Pool3DShotRecord(
         tipX = tipX,
         tipY = tipY,
         power = power,
+        isBreak = isBreak,
     )
 }
 
@@ -67,6 +69,7 @@ fun applyOnlineShot(
         tipY = shot.tipY,
         power = shot.power,
         preBalls = preBalls,
+        isBreak = shot.isBreak,
     ),
     updatedAt = nowMs,
 )
@@ -110,6 +113,8 @@ fun pool3dOnlineToMap(g: Pool3DOnlineGame): Map<String, Any> {
         "unassignedGroups" to g.match.unassignedGroups.map { mapOf("b" to it) },
         "discardedBalls" to g.match.discardedBalls,
         "pendingGroupPicker" to (g.match.pendingGroupPicker ?: ""),
+        "pendingBreakChoiceFor" to (g.match.pendingBreakChoiceFor ?: ""),
+        "lastBreaker" to (g.match.lastBreaker ?: ""),
         "scores" to g.match.scores,
         "lives" to g.match.lives,
         "snookerNeedColor" to g.match.snookerNeedColor,
@@ -133,6 +138,7 @@ fun pool3dOnlineToMap(g: Pool3DOnlineGame): Map<String, Any> {
             "tipX" to s.tipX,
             "tipY" to s.tipY,
             "power" to s.power,
+            "isBreak" to s.isBreak,
             "preBalls" to s.preBalls.map { ballToMap(it) },
         )
     }
@@ -178,6 +184,8 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
     }.orEmpty()
     val discardedBalls = (d["discardedBalls"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
     val pendingGroupPicker = d["pendingGroupPicker"]?.toString()?.takeIf { it.isNotBlank() }
+    val pendingBreakChoiceFor = d["pendingBreakChoiceFor"]?.toString()?.takeIf { it.isNotBlank() }
+    val lastBreaker = d["lastBreaker"]?.toString()?.takeIf { it.isNotBlank() }
 
     val scores = intMapFrom(d["scores"]).let { if (it.isEmpty()) players.associateWith { 0 } else it }
     val lives = intMapFrom(d["lives"]).let {
@@ -201,6 +209,7 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
             tipY = (sm["tipY"] as? Number)?.toDouble() ?: 0.0,
             power = (sm["power"] as? Number)?.toDouble() ?: 0.5,
             preBalls = pre,
+            isBreak = sm["isBreak"] as? Boolean ?: false,
         )
     }
 
@@ -214,6 +223,8 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
         unassignedGroups = unassignedGroups,
         discardedBalls = discardedBalls,
         pendingGroupPicker = pendingGroupPicker,
+        pendingBreakChoiceFor = pendingBreakChoiceFor,
+        lastBreaker = lastBreaker,
         scores = scores,
         lives = lives,
         snookerNeedColor = snookerNeedColor,
