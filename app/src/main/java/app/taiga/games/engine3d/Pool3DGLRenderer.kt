@@ -139,6 +139,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private var uFogColor = 0
     private var uFogStart = 0
     private var uFogEnd = 0
+    private var uUnlit = 0
 
     private var suMvp = 0
     private var suTex = 0
@@ -176,6 +177,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private lateinit var aimSegMesh: GpuMesh
 
     private val ballTex = IntArray(16)
+    private val snookerTex = HashMap<Int, Int>()
     private var feltTex = 0
     private var walnutTex = 0
     private var floorTex = 0
@@ -219,6 +221,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         uFogColor = GLES30.glGetUniformLocation(program, "uFogColor")
         uFogStart = GLES30.glGetUniformLocation(program, "uFogStart")
         uFogEnd = GLES30.glGetUniformLocation(program, "uFogEnd")
+        uUnlit = GLES30.glGetUniformLocation(program, "uUnlit")
 
         shadowProgram = buildProgram(SHADOW_VERT, SHADOW_FRAG)
         suMvp = GLES30.glGetUniformLocation(shadowProgram, "uMvp")
@@ -250,6 +253,12 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             ballTex[id] = uploadTexture(bmp, repeat = false)
             bmp.recycle()
         }
+        // Snooker textures: 101 shared crimson red + 202..207 colors
+        listOf(101, 202, 203, 204, 205, 206, 207).forEach { id ->
+            val bmp = PoolBallTextures.snookerBallTexture(id)
+            snookerTex[id] = uploadTexture(bmp, repeat = false)
+            bmp.recycle()
+        }
         PoolBallTextures.feltTexture().let { feltTex = uploadTexture(it, repeat = true); it.recycle() }
         PoolBallTextures.walnutTexture().let { walnutTex = uploadTexture(it, repeat = true); it.recycle() }
         PoolBallTextures.floorPlankTexture().let { floorTex = uploadTexture(it, repeat = true); it.recycle() }
@@ -267,63 +276,65 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val cushW = 0.022f
         val railH = railTopZ + 0.022f
         val trimW = 0.012f
-        val cornerGap = pocketR * 1.12f
-        val sideGap = pocketR * 0.88f
+        val cornerGap = 0.066f
+        val sideGap = 0.056f
 
         val halfLongLen = (hw - cornerGap - sideGap).coerceAtLeast(0.15f)
         val shortLen = (hh * 2f - cornerGap * 2f).coerceAtLeast(0.2f)
 
         feltMesh = GpuMesh(Mesh3D.quadXY(hw + 0.022f, hh + 0.022f, 3.2f, 1.6f))
         kitchenQuadMesh = GpuMesh(Mesh3D.quadXY(hw * 0.25f, hh, 1.5f, 3.0f))
-        callDecalMesh = GpuMesh(Mesh3D.quadXY(0.42f, 0.08f, 1f, 1f))
+        // Matches 640×192 texture aspect ratio cleanly for wrapped multi-line felt text
+        callDecalMesh = GpuMesh(Mesh3D.quadXY(0.32f, 0.096f, 1f, 1f))
         railHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, railW, railH))
         railShortMesh = GpuMesh(Mesh3D.box(railW, shortLen, railH))
         trimHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, trimW, railH + 0.002f))
         trimShortMesh = GpuMesh(Mesh3D.box(trimW, shortLen, railH + 0.002f))
-        cushionHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen - 0.006f, cushW, railTopZ * 0.72f))
-        cushionShortMesh = GpuMesh(Mesh3D.box(cushW, shortLen - 0.006f, railTopZ * 0.72f))
-        apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 2.02f, hh * 2f + railW * 2.02f, 0.17f))
-        pocketWellMesh = GpuMesh(Mesh3D.discXY(pocketR * 0.82f, 24))
+        cushionHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen - 0.004f, cushW, railTopZ * 0.72f))
+        cushionShortMesh = GpuMesh(Mesh3D.box(cushW, shortLen - 0.004f, railTopZ * 0.72f))
+        apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 2.0f, hh * 2f + railW * 2.0f, 0.17f))
+        pocketWellMesh = GpuMesh(Mesh3D.discXY(0.052f, 24))
 
-        // Flush low-profile antique-brass pocket castings (stay cleanly inside the rail footprint)
+        // Corner pocket: flush brushed chrome corner plate + molded dark rubber U-liner (matches real table corner!)
         cornerCastMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = pocketR * 0.88f,
-                outerR = pocketR * 1.24f,
-                height = railH + 0.003f,
-                startRad = (-PI * 0.12).toFloat(),
-                sweepRad = (PI * 1.24).toFloat(),
-                segs = 22,
+                innerR = 0.056f,
+                outerR = 0.092f,
+                height = railH + 0.002f,
+                startRad = (-PI * 0.08).toFloat(),
+                sweepRad = (PI * 1.16).toFloat(),
+                segs = 24,
             ),
         )
         cornerLeatherMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = pocketR * 0.76f,
-                outerR = pocketR * 0.90f,
+                innerR = 0.048f,
+                outerR = 0.058f,
                 height = railH + 0.001f,
-                startRad = (-PI * 0.14).toFloat(),
-                sweepRad = (PI * 1.28).toFloat(),
-                segs = 22,
+                startRad = (-PI * 0.12).toFloat(),
+                sweepRad = (PI * 1.24).toFloat(),
+                segs = 24,
             ),
         )
+        // Side pocket: tight dark molded rubber U-liner sitting 100% flush INSIDE the walnut rail width!
         sideCastMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = pocketR * 0.84f,
-                outerR = pocketR * 1.12f,
-                height = railH + 0.003f,
+                innerR = 0.053f,
+                outerR = 0.068f,
+                height = railH + 0.0015f,
                 startRad = 0f,
                 sweepRad = PI.toFloat(),
-                segs = 20,
+                segs = 22,
             ),
         )
         sideLeatherMesh = GpuMesh(
             Mesh3D.pocketCasting(
-                innerR = pocketR * 0.72f,
-                outerR = pocketR * 0.86f,
+                innerR = 0.046f,
+                outerR = 0.055f,
                 height = railH + 0.001f,
                 startRad = 0f,
                 sweepRad = PI.toFloat(),
-                segs = 20,
+                segs = 22,
             ),
         )
     }
@@ -365,6 +376,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             spec: Float, shine: Float, fresnel: Float,
             metallic: Float = 0f,
             alpha: Float = 1f,
+            unlit: Boolean = false,
         ) {
             Mat4.multiply(vp, model, mvp)
             GLES30.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
@@ -383,6 +395,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             GLES30.glUniform1f(uFresnel, fresnel)
             GLES30.glUniform1f(uMetallic, metallic)
             GLES30.glUniform1f(uAlpha, alpha)
+            GLES30.glUniform1i(uUnlit, if (unlit) 1 else 0)
             mesh.draw(0, 1, 2)
         }
 
@@ -425,34 +438,35 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             drawMesh(
                 kitchenQuadMesh,
                 Mat4.translate(-s.halfW * 0.75f, 0f, 0.0014f),
-                kitchenHatchTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.90f,
+                kitchenHatchTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.85f, unlit = true,
             )
             drawMesh(
                 aimSegMesh,
-                Mat4.multiply(Mat4.translate(headX, 0f, 0.002f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 1.8f, 1f))),
-                0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, 0.88f,
+                Mat4.multiply(Mat4.translate(headX, 0f, 0.002f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 1.5f, 1f))),
+                0, 0.66f, 0.94f, 0.75f, 0f, 4f, 0f, 0f, 0.78f, unlit = true,
             )
         } else {
             drawMesh(
                 aimSegMesh,
                 Mat4.multiply(Mat4.translate(headX, 0f, 0.0015f), Mat4.multiply(Mat4.rotateZ((PI / 2.0).toFloat()), Mat4.scale(s.halfH * 1.98f, 0.7f, 1f))),
-                0, 0.96f, 0.95f, 0.91f, 0f, 4f, 0f, 0f, 0.22f,
+                0, 0.96f, 0.95f, 0.91f, 0f, 4f, 0f, 0f, 0.22f, unlit = true,
             )
         }
         if (s.tableCallText.isNotBlank() && callDecalTex != 0) {
+            // Rotate -90 deg so the text reads cleanly left-to-right on portrait phones!
             drawMesh(
                 callDecalMesh,
-                Mat4.translate(0.10f, 0f, 0.0016f),
-                callDecalTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.82f,
+                Mat4.multiply(Mat4.translate(0.10f, 0f, 0.0017f), Mat4.rotateZ((-PI / 2.0).toFloat())),
+                callDecalTex, 1f, 1f, 1f, 0f, 4f, 0f, 0f, 0.90f, unlit = true,
             )
         }
 
-        // 6. Segmented bar-box rails (real gaps at all 6 embedded pockets!), K66 cushions & antique-brass trim
+        // 6. Segmented bar-box rails (tight pocket cutouts matching real tables!)
         val railW = 0.092f
         val railZ = s.railTopZ * 0.5f - 0.011f
         val cushZ = s.railTopZ * 0.36f
-        val cornerGap = s.pocketR * 1.12f
-        val sideGap = s.pocketR * 0.88f
+        val cornerGap = 0.066f
+        val sideGap = 0.056f
         val segCenterX = (s.halfW - cornerGap + sideGap) * 0.5f
         val longRailY = s.halfH + railW * 0.5f
         val shortRailX = s.halfW + railW * 0.5f
@@ -462,18 +476,18 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         for (sy in listOf(-1f, 1f)) {
             for (sx in listOf(-1f, 1f)) {
                 drawMesh(railHalfLongMesh, Mat4.translate(sx * segCenterX, sy * longRailY, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.10f)
-                drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.44f, 0.32f, 0.18f, 0.72f, 52f, 0.34f, metallic = 0.86f)
+                drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.54f, 0.54f, 0.56f, 0.72f, 56f, 0.34f, metallic = 0.88f)
                 drawMesh(cushionHalfLongMesh, Mat4.translate(sx * segCenterX, sy * (s.halfH + 0.009f), cushZ), 0, 0.03f, 0.30f, 0.21f, 0.08f, 12f, 0.04f)
             }
         }
         for (sx in listOf(-1f, 1f)) {
             drawMesh(railShortMesh, Mat4.translate(sx * shortRailX, 0f, railZ), walnutTex, 1f, 1f, 1f, 0.28f, 36f, 0.10f)
-            drawMesh(trimShortMesh, Mat4.translate(sx * trimShortX, 0f, railZ), 0, 0.44f, 0.32f, 0.18f, 0.72f, 52f, 0.34f, metallic = 0.86f)
+            drawMesh(trimShortMesh, Mat4.translate(sx * trimShortX, 0f, railZ), 0, 0.54f, 0.54f, 0.56f, 0.72f, 56f, 0.34f, metallic = 0.88f)
             drawMesh(cushionShortMesh, Mat4.translate(sx * (s.halfW + 0.009f), 0f, cushZ), 0, 0.03f, 0.30f, 0.21f, 0.08f, 12f, 0.04f)
         }
 
-        // 7. Embedded pockets: deep black drop well, stitched dark leather liner, and flush antique-brass casting
-        val cOff = 0.016f
+        // 7. Embedded pockets: brushed chrome corner plates + flush molded charcoal rubber liners (zero bulge!)
+        val cOff = 0.006f
         val corners = listOf(
             Triple(-s.halfW - cOff, -s.halfH - cOff, PI.toFloat() * 0.75f),
             Triple(s.halfW + cOff, -s.halfH - cOff, -PI.toFloat() * 0.75f),
@@ -483,8 +497,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         corners.forEach { (px, py, rotZ) ->
             val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.001f), Mat4.rotateZ(rotZ))
             drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0014f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
-            drawMesh(cornerLeatherMesh, tMat, 0, 0.06f, 0.045f, 0.038f, 0.16f, 18f, 0.06f)
-            drawMesh(cornerCastMesh, tMat, 0, 0.56f, 0.40f, 0.20f, 0.78f, 60f, 0.42f, metallic = 0.90f)
+            drawMesh(cornerLeatherMesh, tMat, 0, 0.06f, 0.06f, 0.065f, 0.20f, 20f, 0.06f)
+            drawMesh(cornerCastMesh, tMat, 0, 0.62f, 0.63f, 0.66f, 0.82f, 64f, 0.44f, metallic = 0.90f)
         }
         val sides = listOf(
             Triple(0f, -s.halfH - 0.022f, PI.toFloat()),
@@ -493,8 +507,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         sides.forEach { (px, py, rotZ) ->
             val tMat = Mat4.multiply(Mat4.translate(px, py, railZ + 0.001f), Mat4.rotateZ(rotZ))
             drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0014f), 0, 0.012f, 0.011f, 0.012f, 0.02f, 6f, 0f)
-            drawMesh(sideLeatherMesh, tMat, 0, 0.06f, 0.045f, 0.038f, 0.16f, 18f, 0.06f)
-            drawMesh(sideCastMesh, tMat, 0, 0.56f, 0.40f, 0.20f, 0.78f, 60f, 0.42f, metallic = 0.90f)
+            drawMesh(sideLeatherMesh, tMat, 0, 0.05f, 0.05f, 0.056f, 0.18f, 18f, 0.05f)
+            drawMesh(sideCastMesh, tMat, 0, 0.14f, 0.14f, 0.155f, 0.36f, 34f, 0.16f, metallic = 0.42f)
         }
 
         // 8. Warm champagne-gold inlaid diamond sights + chalk cube on foot rail
@@ -529,14 +543,18 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         }
         GLES30.glDepthMask(true)
 
-        // 10. 3D UV-mapped billiard balls rotated by exact simulation quaternion
+        // 10. 3D UV-mapped billiard & Snooker balls rotated by exact simulation quaternion
         GLES30.glUseProgram(program)
         s.balls.forEach { b ->
             val rot = Mat4.fromQuat(b.qx, b.qy, b.qz, b.qw)
             val sc = Mat4.scale(s.ballR * b.scale, s.ballR * b.scale, s.ballR * b.scale)
             val tr = Mat4.translate(b.x, b.y, b.z)
             val model = Mat4.multiply(tr, Mat4.multiply(rot, sc))
-            val texId = ballTex.getOrElse(b.id) { ballTex[0] }
+            val texId = when {
+                b.id in 101..115 -> snookerTex[101] ?: ballTex[3]
+                b.id in 202..207 -> snookerTex[b.id] ?: ballTex[8]
+                else -> ballTex.getOrElse(b.id) { ballTex[0] }
+            }
             drawMesh(sphereMesh, model, texId, 1f, 1f, 1f, 0.96f, 128f, 0.42f, metallic = 0.08f, alpha = b.alpha)
         }
 
@@ -708,6 +726,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             uniform vec3 uFogColor;
             uniform float uFogStart;
             uniform float uFogEnd;
+            uniform int uUnlit;
             out vec4 fragColor;
 
             vec3 lamp(vec3 lp, vec3 lightCol, vec3 n, vec3 v, vec3 albedo, float metal) {
@@ -724,7 +743,14 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             }
 
             void main() {
-                vec3 albedo = uUseTex == 1 ? texture(uTex, vUv).rgb : uBaseColor;
+                vec4 texSample = uUseTex == 1 ? texture(uTex, vUv) : vec4(uBaseColor, 1.0);
+                float outAlpha = uAlpha * texSample.a;
+                if (outAlpha < 0.01) discard;
+                vec3 albedo = texSample.rgb;
+                if (uUnlit == 1) {
+                    fragColor = vec4(albedo, outAlpha);
+                    return;
+                }
                 vec3 n = normalize(vWorldNorm);
                 vec3 v = normalize(uEyePos - vWorldPos);
 
@@ -733,7 +759,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                 vec3 envCol = mix(vec3(0.12, 0.095, 0.08), vec3(0.38, 0.36, 0.33), hemi);
                 vec3 col = albedo * envCol * (1.0 - uMetallic * 0.35);
 
-                // Procedural pool-hall pendant-lamp reflection for glossy balls & antique brass
+                // Procedural pool-hall pendant-lamp reflection for glossy balls & brushed metal
                 if (uMetallic > 0.01 || uFresnel > 0.25) {
                     vec3 refl = reflect(-v, n);
                     float skyBand = smoothstep(-0.18, 0.58, refl.z);
@@ -749,7 +775,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                 float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * uFresnel;
                 col += mix(vec3(0.92, 0.94, 0.98), albedo * 1.2, uMetallic) * rim * 0.72;
 
-                // ACES filmic tone mapping prevents metallic brass/trim from blowing out to flat white
+                // ACES filmic tone mapping prevents metallic trim from blowing out to flat white
                 col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
                 col = clamp(col, 0.0, 1.0);
 
@@ -757,7 +783,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                 float eyeDist = length(uEyePos - vWorldPos);
                 float fog = smoothstep(uFogStart, uFogEnd, eyeDist);
                 col = mix(col, uFogColor, fog * 0.88);
-                fragColor = vec4(col, uAlpha);
+                fragColor = vec4(col, outAlpha);
             }
         """
 

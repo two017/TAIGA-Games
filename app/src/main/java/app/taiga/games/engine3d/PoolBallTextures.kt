@@ -182,41 +182,88 @@ object PoolBallTextures {
         return bmp
     }
 
-    /** Subtle diagonal-hatched overlay marking the legal break-kitchen placement zone. */
+    /** Equirectangular glossy texture for Snooker balls (reds 101..115, colors 202..207). */
+    fun snookerBallTexture(id: Int): Bitmap {
+        val w = 128; val h = 64
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val col = when (id) {
+            in 101..115 -> Color.rgb(178, 26, 30)   // crimson red
+            202 -> Color.rgb(240, 198, 30)          // yellow
+            203 -> Color.rgb(22, 126, 66)           // green
+            204 -> Color.rgb(122, 70, 36)           // brown
+            205 -> Color.rgb(22, 82, 192)           // blue
+            206 -> Color.rgb(236, 124, 160)         // pink
+            207 -> Color.rgb(22, 22, 24)            // black
+            else -> Color.rgb(178, 26, 30)
+        }
+        c.drawColor(col)
+        return bmp
+    }
+
+    /** Subtle light-green diagonal hatching directly over the dark green felt (zero dark backdrop). */
     fun kitchenHatchTexture(): Bitmap {
         val w = 256; val h = 256
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(Color.argb(46, 255, 86, 22))
+        c.drawColor(Color.TRANSPARENT)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(115, 255, 112, 36)
-            strokeWidth = 6f
+            color = Color.argb(128, 168, 238, 192)
+            strokeWidth = 3.5f
         }
         var x = -h
         while (x < w + h) {
             c.drawLine(x.toFloat(), 0f, (x - h).toFloat(), h.toFloat(), p)
-            x += 28
+            x += 32
         }
         return bmp
     }
 
-    /** Crisp stencil readout painted right onto the center of the felt showing the last shot's call. */
+    /** Subtle light-green stencil text painted directly onto the felt, cleanly wrapped at · / • bullets. */
     fun tableCallTexture(text: String, isFoul: Boolean): Bitmap {
-        val w = 512; val h = 96
+        val w = 640; val h = 192
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(Color.TRANSPARENT)
         if (text.isBlank()) return bmp
+
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isFoul) Color.argb(210, 255, 110, 48) else Color.argb(175, 244, 241, 232)
+            color = if (isFoul) Color.argb(185, 255, 196, 152) else Color.argb(165, 178, 244, 200)
             textAlign = Paint.Align.CENTER
-            textSize = if (text.length > 26) 24f else 28f
+            textSize = 30f
             letterSpacing = 0.08f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
+
+        // Split into natural lines at bullet separators so long calls never clip!
+        val parts = text.uppercase().split("·", "•").map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = mutableListOf<String>()
+        var cur = ""
+        val maxLineW = w - 48f
+        for (part in parts) {
+            val cand = if (cur.isEmpty()) part else "$cur · $part"
+            if (cur.isNotEmpty() && tp.measureText(cand) > maxLineW) {
+                lines.add(cur)
+                cur = part
+            } else {
+                cur = cand
+            }
+        }
+        if (cur.isNotEmpty()) lines.add(cur)
+
+        // Scale down font slightly if more than 3 lines or a single wide segment
+        val widest = lines.maxOfOrNull { tp.measureText(it) } ?: 1f
+        if (widest > maxLineW) tp.textSize *= (maxLineW / widest).coerceAtLeast(0.55f)
+        if (lines.size > 3) tp.textSize *= (3f / lines.size).coerceAtLeast(0.62f)
+
+        val lineH = tp.textSize * 1.38f
         val fm = tp.fontMetrics
-        val by = h * 0.5f - (fm.ascent + fm.descent) * 0.5f
-        c.drawText(text.uppercase(), w * 0.5f, by, tp)
+        val totalH = lineH * lines.size
+        var y = (h - totalH) * 0.5f + lineH * 0.5f - (fm.ascent + fm.descent) * 0.5f
+        lines.forEach { ln ->
+            c.drawText(ln, w * 0.5f, y, tp)
+            y += lineH
+        }
         return bmp
     }
 }

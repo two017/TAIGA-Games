@@ -43,6 +43,7 @@ import java.time.LocalDate
 val ORDER = listOf("ARYR", "ARYK", "NIKK", "AYUR")
 val PLAYERS = listOf("ARYR", "ARYK", "NIKK", "AYUR")
 val STAND = listOf("ARYR", "ARYK", "NIKK", "AYUR")
+val EXTENDED_PLAYERS = listOf("ARYR", "ARYK", "NIKK", "AYUR", "SOMI")
 
 val PLAYER_NAMES = mapOf(
     "ARYR" to "Aryan R",

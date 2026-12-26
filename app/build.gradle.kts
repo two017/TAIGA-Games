@@ -20,12 +20,25 @@ android {
             ?: "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "local"}"
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("TAIGA_GAMES_KEYSTORE_FILE")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("TAIGA_GAMES_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("TAIGA_GAMES_KEY_ALIAS")
+                keyPassword = System.getenv("TAIGA_GAMES_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            val hasReleaseKey = !System.getenv("TAIGA_GAMES_KEYSTORE_FILE").isNullOrBlank()
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {

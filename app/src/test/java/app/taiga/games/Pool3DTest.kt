@@ -228,21 +228,84 @@ class Pool3DTest {
     }
 
     @Test
-    fun cutthroatLastPlayerStandingWins() {
-        val state = Pool3DRules.startMatch(Pool3DRules.GameMode.CUTTHROAT, listOf("ARYR", "ARYK", "NIKK")).copy(isBreak = false)
-        val fakeResult = Pool3D.ShotResult(
+    fun cutthroatOpenPickAndOwnBallFoulAndLastStandingWins() {
+        val start = Pool3DRules.startMatch(Pool3DRules.GameMode.CUTTHROAT, listOf("ARYR", "ARYK", "NIKK")).copy(isBreak = false)
+        assertEquals(3, start.unassignedGroups.size)
+        val picked1 = Pool3DRules.pickCutthroatGroup(start, "ARYR", 0) // ARYR defends 1-5
+        val picked2 = Pool3DRules.pickCutthroatGroup(picked1, "ARYK", 0) // ARYK defends 6-10; NIKK auto gets 11-15
+        assertEquals(listOf(1, 2, 3, 4, 5), picked2.assignedBalls["ARYR"])
+        assertEquals(listOf(6, 7, 8, 9, 10), picked2.assignedBalls["ARYK"])
+        assertEquals(listOf(11, 12, 13, 14, 15), picked2.assignedBalls["NIKK"])
+
+        // Hitting your OWN group's ball first is a foul in Cutthroat!
+        val ownHit = Pool3D.ShotResult(
             frames = emptyList(),
-            finalBalls = listOf(
-                Pool3D.Ball(0, 0.0, 0.0),
-                Pool3D.Ball(7, 0.4, 0.0), // only NIKK/ARYK group 6-10 alive
-            ),
-            events = listOf(Pool3D.ShotEvent.BallHit(1), Pool3D.ShotEvent.Pocketed(1, 0)),
+            finalBalls = listOf(Pool3D.Ball(0, 0.0, 0.0), Pool3D.Ball(2, 0.2, 0.0), Pool3D.Ball(7, 0.4, 0.0)),
+            events = listOf(Pool3D.ShotEvent.BallHit(2)),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 2,
+            railAfterContactIds = setOf(2),
+        )
+        val (afterFoul, _) = Pool3DRules.evaluateShot(picked2, ownHit)
+        assertTrue(afterFoul.lastFoul)
+        assertTrue(afterFoul.lastCall.contains("HIT OWN GROUP"))
+
+        // Last surviving group wins!
+        val endShot = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(Pool3D.Ball(0, 0.0, 0.0), Pool3D.Ball(7, 0.4, 0.0)),
+            events = listOf(Pool3D.ShotEvent.BallHit(12), Pool3D.ShotEvent.Pocketed(12, 0)),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 12,
+        )
+        val (next, _) = Pool3DRules.evaluateShot(picked2, endShot)
+        assertEquals("ARYK", next.winner)
+    }
+
+    @Test
+    fun softBreakAndNoRailFoulsAreEnforced() {
+        val brk = Pool3DRules.startMatch(Pool3DRules.GameMode.EIGHT_BALL, listOf("ARYR", "ARYK"))
+        val soft = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(Pool3D.Ball(0, 0.0, 0.0), Pool3D.Ball(1, 0.3, 0.0)),
+            events = listOf(Pool3D.ShotEvent.BallHit(1)),
             maxCueHeight = Pool3D.BALL_R,
             clearedIds = emptySet(),
             firstHitId = 1,
+            breakRailIds = setOf(1, 2), // fewer than 4 rails and no pot!
         )
-        val (next, _) = Pool3DRules.evaluateShot(state, fakeResult)
-        assertEquals("ARYK", next.winner)
+        val (afterSoft, _) = Pool3DRules.evaluateShot(brk, soft)
+        assertTrue(afterSoft.lastFoul)
+        assertTrue(afterSoft.lastCall.contains("SOFT BREAK"))
+        assertTrue(afterSoft.kitchenOnly)
+
+        val mid = brk.copy(isBreak = false)
+        val noRail = Pool3D.ShotResult(
+            frames = emptyList(),
+            finalBalls = listOf(Pool3D.Ball(0, 0.0, 0.0), Pool3D.Ball(1, 0.3, 0.0)),
+            events = listOf(Pool3D.ShotEvent.BallHit(1)),
+            maxCueHeight = Pool3D.BALL_R,
+            clearedIds = emptySet(),
+            firstHitId = 1,
+            railAfterContactIds = emptySet(),
+        )
+        val (afterNoRail, _) = Pool3DRules.evaluateShot(mid, noRail)
+        assertTrue(afterNoRail.lastFoul)
+        assertTrue(afterNoRail.lastCall.contains("NO RAIL"))
+    }
+
+    @Test
+    fun nineBallAndSnookerRacksAreValid() {
+        val nine = Pool3D.buildNineBallRack(42L)
+        assertEquals(10, nine.size)
+        assertEquals(1, nine[1].id)
+        assertEquals(9, nine[5].id)
+
+        val snooker = Pool3D.buildSnookerRack()
+        assertEquals(22, snooker.size) // cue + 6 colors + 15 reds
+        assertEquals(Pool3D.SNOOKER_BALL_R, Pool3DRules.ballRadiusFor(Pool3DRules.GameMode.SNOOKER), 1e-6)
     }
 
     @Test
@@ -262,7 +325,6 @@ class Pool3DTest {
         assertEquals(saved.match.ballInHand, restored.match.ballInHand)
         assertEquals(saved.balls.size, restored.balls.size)
 
-        // Verify opponent device deterministically replays the exact same final ball positions & quaternions
         val ls = restored.lastShot ?: error("lastShot missing after round-trip")
         val replayed = Pool3D.simulate(ls.preBalls, ls.toShotInput())
         assertEquals(res.finalBalls.size, replayed.finalBalls.size)
@@ -279,7 +341,7 @@ class Pool3DTest {
     fun eightBallRackFollowsCenterAndCornerRules() {
         for (seed in 1L..12L) {
             val rack = Pool3D.buildEightBallRack(seed)
-            assertEquals(16, rack.size) // cue + 15 object balls
+            assertEquals(16, rack.size)
             val objIds = rack.drop(1).map { it.id }
             assertEquals(15, objIds.toSet().size)
             assertEquals("8-ball must sit in center slot (row 2 col 1)", 8, objIds[4])
@@ -293,22 +355,21 @@ class Pool3DTest {
     @Test
     fun cutthroatDividesBallsEquallyFor2To5Players() {
         val m2 = Pool3DRules.startMatch(Pool3DRules.GameMode.CUTTHROAT, listOf("A", "B"))
-        assertEquals(7, m2.assignedBalls["A"]?.size)
-        assertEquals(7, m2.assignedBalls["B"]?.size)
+        assertEquals(listOf(7, 7), m2.unassignedGroups.map { it.size })
         assertEquals(listOf(15), m2.discardedBalls)
         assertEquals(15, Pool3DRules.startingBallsFor(m2, 1L).size) // cue + 14
 
         val m3 = Pool3DRules.startMatch(Pool3DRules.GameMode.CUTTHROAT, listOf("A", "B", "C"))
-        assertEquals(5, m3.assignedBalls["A"]?.size)
+        assertEquals(listOf(5, 5, 5), m3.unassignedGroups.map { it.size })
         assertTrue(m3.discardedBalls.isEmpty())
 
         val m4 = Pool3DRules.startMatch(Pool3DRules.GameMode.CUTTHROAT, listOf("A", "B", "C", "D"))
-        assertEquals(3, m4.assignedBalls["A"]?.size)
+        assertEquals(listOf(3, 3, 3, 3), m4.unassignedGroups.map { it.size })
         assertEquals(listOf(13, 14, 15), m4.discardedBalls)
         assertEquals(13, Pool3DRules.startingBallsFor(m4, 1L).size) // cue + 12
 
-        val m5 = Pool3DRules.startMatch(Pool3DRules.GameMode.CUTTHROAT, listOf("A", "B", "C", "D", "E"))
-        assertEquals(3, m5.assignedBalls["E"]?.size)
+        val m5 = Pool3DRules.startMatch(Pool3DRules.GameMode.CUTTHROAT, EXTENDED_PLAYERS)
+        assertEquals(listOf(3, 3, 3, 3, 3), m5.unassignedGroups.map { it.size })
         assertTrue(m5.discardedBalls.isEmpty())
     }
 }

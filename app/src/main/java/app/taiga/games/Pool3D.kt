@@ -24,8 +24,17 @@ object Pool3D {
     const val HALF_W = 0.88
     const val HALF_H = 0.44
     const val BALL_R = 0.032            // chunky pool ball relative to table width
+    const val SNOOKER_BALL_R = 0.0215   // smaller snooker ball gives authentic spacious table ratio
+    const val SNOOKER_RED_BASE = 101    // 101..115 = 15 crimson snooker reds
+    const val SNOOKER_YELLOW = 202
+    const val SNOOKER_GREEN = 203
+    const val SNOOKER_BROWN = 204
+    const val SNOOKER_BLUE = 205
+    const val SNOOKER_PINK = 206
+    const val SNOOKER_BLACK = 207
     const val RAIL_H = 0.041            // K66 cushion nose height above slate
     const val POCKET_R = 0.068          // corner/side capture radius
+    const val SNOOKER_POCKET_R = 0.052  // tighter rounded snooker pockets
     const val RAIL_TOP_Z = 0.062        // outer wood rail height for cue clearance
     const val GRAVITY = 9.81
     const val DT = 1.0 / 300.0          // fixed 300 Hz substep for determinism & zero tunneling
@@ -53,7 +62,7 @@ object Pool3D {
     enum class BallStatus { ON_TABLE, POCKETED, OFF_TABLE }
 
     data class Ball(
-        val id: Int,                    // 0 = cue ball, 1..15 = object balls
+        val id: Int,                    // 0 = cue, 1..15 = pool, 101..115 = reds, 202..207 = snooker colors
         val x: Double,
         val y: Double,
         val z: Double = BALL_R,
@@ -79,8 +88,8 @@ object Pool3D {
     )
 
     data class CueConstraint(
-        val minElevationDeg: Double,    // forced minimum pitch to clear rail or blocking ball
-        val minTipY: Double,            // forced minimum tip height fraction when jacked up
+        val minElevationDeg: Double,    // forced minimum pitch to clear an obstructing ball behind cue
+        val minTipY: Double,            // forced minimum tip height fraction when near rail or jacked up
         val reason: String?,            // "RAIL", "BALL", or null
     )
 
@@ -113,6 +122,8 @@ object Pool3D {
         val maxCueHeight: Double,
         val clearedIds: Set<Int>,
         val firstHitId: Int?,
+        val breakRailIds: Set<Int> = emptySet(),
+        val railAfterContactIds: Set<Int> = emptySet(),
     )
 
     // ───────── Setup presets ─────────
@@ -188,22 +199,90 @@ object Pool3D {
 
     fun buildCutthroatRack(seed: Long = System.nanoTime()): List<Ball> = buildEightBallRack(seed)
 
+    /** Classic 9-ball diamond: #1 on the apex spot, #9 in the exact center, others shuffled. */
+    fun buildNineBallRack(seed: Long = System.nanoTime()): List<Ball> {
+        val rng = kotlin.random.Random(seed)
+        val others = listOf(2, 3, 4, 5, 6, 7, 8).shuffled(rng).toMutableList()
+        val sp = BALL_R * 2.02
+        val rowStep = sp * sqrt(3.0) / 2.0
+        val apexX = HALF_W * 0.36
+        val positions = listOf(
+            apexX to 0.0,
+            (apexX + rowStep) to (-sp * 0.5),
+            (apexX + rowStep) to (sp * 0.5),
+            (apexX + 2 * rowStep) to (-sp),
+            (apexX + 2 * rowStep) to 0.0,        // #9 center
+            (apexX + 2 * rowStep) to sp,
+            (apexX + 3 * rowStep) to (-sp * 0.5),
+            (apexX + 3 * rowStep) to (sp * 0.5),
+            (apexX + 4 * rowStep) to 0.0,
+        )
+        val out = mutableListOf(Ball(0, -HALF_W * 0.50, 0.0))
+        positions.forEachIndexed { idx, (x, y) ->
+            val id = when (idx) {
+                0 -> 1
+                4 -> 9
+                else -> others.removeAt(0)
+            }
+            out.add(Ball(id, x, y))
+        }
+        return out
+    }
+
+    /** Regulation 22-ball Snooker rack with smaller SNOOKER_BALL_R for spacious table ratio. */
+    fun buildSnookerRack(): List<Ball> {
+        val r = SNOOKER_BALL_R
+        val sp = r * 2.04
+        val rowStep = sp * sqrt(3.0) / 2.0
+        val headX = -HALF_W * 0.52
+        val out = mutableListOf(
+            Ball(0, headX - 0.04, 0.07, z = r),                    // cue inside D
+            Ball(SNOOKER_YELLOW, headX, -0.15, z = r),             // yellow
+            Ball(SNOOKER_GREEN, headX, 0.15, z = r),               // green
+            Ball(SNOOKER_BROWN, headX, 0.0, z = r),                // brown (baulk spot)
+            Ball(SNOOKER_BLUE, 0.0, 0.0, z = r),                   // blue (center spot)
+            Ball(SNOOKER_PINK, HALF_W * 0.44, 0.0, z = r),         // pink (pyramid spot)
+            Ball(SNOOKER_BLACK, HALF_W * 0.80, 0.0, z = r),        // black spot
+        )
+        val apexX = HALF_W * 0.44 + sp * 1.05
+        var redId = SNOOKER_RED_BASE
+        for (row in 0 until 5) {
+            for (col in 0..row) {
+                out.add(Ball(redId++, apexX + row * rowStep, (col - row * 0.5) * sp, z = r))
+            }
+        }
+        return out
+    }
+
+    fun snookerSpot(id: Int): Pair<Double, Double> = when (id) {
+        SNOOKER_YELLOW -> (-HALF_W * 0.52) to -0.15
+        SNOOKER_GREEN -> (-HALF_W * 0.52) to 0.15
+        SNOOKER_BROWN -> (-HALF_W * 0.52) to 0.0
+        SNOOKER_BLUE -> 0.0 to 0.0
+        SNOOKER_PINK -> (HALF_W * 0.44) to 0.0
+        SNOOKER_BLACK -> (HALF_W * 0.80) to 0.0
+        else -> 0.0 to 0.0
+    }
+
     // ───────── Cue obstruction solver (rail & blocking balls) ─────────
 
     /**
-     * Ray-casts the cue shaft backwards from the cue ball along aimYaw to find the lowest
-     * pitch angle that avoids clipping the outer rail or any blocking object ball.
+     * Ray-casts the cue shaft backwards from the cue ball along aimYaw:
+     * - Near a rail: you may shoot straight-on (0° level pitch resting on the cushion),
+     *   but only the top portion of the cue ball above the rail clearance is reachable.
+     * - Blocking ball behind the cue ball: you MUST elevate high enough to clear the blocker.
      */
-    fun cueConstraint(balls: List<Ball>, aimYaw: Double): CueConstraint {
+    fun cueConstraint(balls: List<Ball>, aimYaw: Double, ballR: Double = BALL_R): CueConstraint {
         val cue = balls.firstOrNull { it.id == 0 && it.status == BallStatus.ON_TABLE }
             ?: return CueConstraint(0.0, -0.75, null)
         // Shaft extends backwards from cue ball
         val bx = -cos(aimYaw)
         val by = -sin(aimYaw)
         var minElevRad = 0.0
+        var minTipY = -0.75
         var reason: String? = null
 
-        // Check rail intersection behind cue ball
+        // Check rail intersection behind cue ball: restricts low tip strike, NOT flat elevation!
         val tx = when {
             bx > 1e-6 -> (HALF_W - cue.x) / bx
             bx < -1e-6 -> (-HALF_W - cue.x) / bx
@@ -215,28 +294,24 @@ object Pool3D {
             else -> Double.POSITIVE_INFINITY
         }
         val dRail = min(tx, ty)
-        if (dRail in 0.001..0.85) {
-            // Distance from cue center to rail edge along shaft; cue butt bottom edge must clear RAIL_TOP_Z
-            val clearance = (RAIL_TOP_Z - BALL_R + 0.012).coerceAtLeast(0.0)
-            val elev = atan2(clearance, dRail)
-            if (elev > minElevRad) {
-                minElevRad = elev
-                reason = "RAIL"
-            }
+        if (dRail in 0.001..0.34) {
+            // Closer to the rail forces hitting higher on the cue ball while keeping level aiming legal
+            val frac = ((0.34 - dRail) / 0.30).coerceIn(0.0, 1.0)
+            minTipY = maxOf(minTipY, -0.75 + frac * 1.18).coerceAtMost(0.45)
+            reason = "RAIL"
         }
 
-        // Check blocking balls sitting behind the cue ball along the shaft
+        // Check blocking balls sitting behind the cue ball along the shaft — these DO force high pitch
         balls.forEach { other ->
             if (other.id == 0 || other.status != BallStatus.ON_TABLE) return@forEach
             val dx = other.x - cue.x
             val dy = other.y - cue.y
             val proj = dx * bx + dy * by
-            if (proj <= BALL_R * 0.8 || proj > 0.85) return@forEach
+            if (proj <= ballR * 0.8 || proj > 0.85) return@forEach
             val perp = abs(dx * (-by) + dy * bx)
-            if (perp < BALL_R * 1.65) {
-                // Shaft bottom edge must clear the top of the obstructing ball
-                val clearDist = (proj - BALL_R * 0.35).coerceAtLeast(0.025)
-                val elev = atan2(BALL_R * 1.55 + 0.010, clearDist)
+            if (perp < ballR * 1.65) {
+                val clearDist = (proj - ballR * 0.35).coerceAtLeast(0.025)
+                val elev = atan2(ballR * 1.55 + 0.010, clearDist)
                 if (elev > minElevRad) {
                     minElevRad = elev
                     reason = "BALL"
@@ -245,23 +320,26 @@ object Pool3D {
         }
 
         val minDeg = Math.toDegrees(minElevRad).coerceIn(0.0, 68.0)
-        // When forced steeply upward (e.g. frozen to rail or blocked closely), the lower half is unreachable.
-        val minTipY = if (minDeg > 10.0) {
-            ((minDeg - 10.0) / 50.0 * 0.55).coerceIn(0.0, 0.52)
-        } else {
-            -0.75
+        if (minDeg > 10.0) {
+            minTipY = maxOf(minTipY, ((minDeg - 10.0) / 50.0 * 0.55).coerceIn(0.0, 0.52))
         }
         return CueConstraint(minDeg, minTipY, reason)
     }
 
     // ───────── Deterministic 3D simulation ─────────
 
-    fun simulate(initial: List<Ball>, rawShot: ShotInput, frameStride: Int = 5): ShotResult {
+    fun simulate(
+        initial: List<Ball>,
+        rawShot: ShotInput,
+        frameStride: Int = 5,
+        ballR: Double = BALL_R,
+        pocketR: Double = POCKET_R,
+    ): ShotResult {
         val state = initial.map { it.copy() }.toMutableList()
         val cue = state.firstOrNull { it.id == 0 && it.status == BallStatus.ON_TABLE }
-            ?: return ShotResult(listOf(snap(state)), state, emptyList(), BALL_R, emptySet(), null)
+            ?: return ShotResult(listOf(snap(state)), state, emptyList(), ballR, emptySet(), null)
 
-        val constraint = cueConstraint(state, rawShot.aimYaw)
+        val constraint = cueConstraint(state, rawShot.aimYaw, ballR)
         val elevDeg = rawShot.elevationDeg.coerceIn(constraint.minElevationDeg, 75.0)
         val tipY = rawShot.tipY.coerceIn(constraint.minTipY, 0.75)
         val tipX = rawShot.tipX.coerceIn(-0.75, 0.75)
@@ -285,23 +363,23 @@ object Pool3D {
         val uz = cos(theta)
 
         // Tip contact offset from ball center
-        val ox = tipX * BALL_R
-        val oy = tipY * BALL_R
+        val ox = tipX * ballR
+        val oy = tipY * ballR
         val off2 = ox * ox + oy * oy
-        val backLen = sqrt((BALL_R * BALL_R - off2).coerceAtLeast(0.0))
+        val backLen = sqrt((ballR * ballR - off2).coerceAtLeast(0.0))
         val px = rx * ox + ux * oy - fx * backLen
         val py = ry * ox + uy * oy - fy * backLen
         val pz = rz * ox + uz * oy - fz * backLen
 
         // Slightly attenuate linear velocity for extreme off-center english
-        val offRatio = sqrt(off2) / BALL_R
+        val offRatio = sqrt(off2) / ballR
         val linScale = 1.0 - 0.14 * offRatio * offRatio
         val vx0 = fx * speed * linScale
         val vy0 = fy * speed * linScale
         val vz0 = fz * speed * linScale
 
         // Solid-sphere angular impulse: w = (r x J) / (0.4 * R^2)
-        val invI = 1.0 / (0.4 * BALL_R * BALL_R)
+        val invI = 1.0 / (0.4 * ballR * ballR)
         val jx = fx * speed
         val jy = fy * speed
         val jz = fz * speed
@@ -315,8 +393,10 @@ object Pool3D {
         val frames = mutableListOf<List<BallSnap>>()
         val events = mutableListOf<ShotEvent>()
         val clearedIds = mutableSetOf<Int>()
+        val breakRailIds = mutableSetOf<Int>()
+        val railAfterContactIds = mutableSetOf<Int>()
         var firstHitId: Int? = null
-        var maxCueZ = BALL_R
+        var maxCueZ = ballR
 
         frames.add(snap(state))
 
@@ -336,44 +416,39 @@ object Pool3D {
                 var wz = b.wz
 
                 // Immediate rebound off slate for downward cue strikes / impacts
-                if (b.z <= BALL_R + 1e-4 && vz < -0.18) {
+                if (b.z <= ballR + 1e-4 && vz < -0.18) {
                     vz = -vz * E_SLATE
                 }
-                val onSlate = b.z <= BALL_R + 1e-4 && vz <= 0.05
+                val onSlate = b.z <= ballR + 1e-4 && vz <= 0.05
 
                 if (onSlate) {
-                    // Velocity of the ball's contact point against the slate: v + w x (0, 0, -R)
-                    val cx = vx - wy * BALL_R
-                    val cy = vy + wx * BALL_R
+                    val cx = vx - wy * ballR
+                    val cy = vy + wx * ballR
                     val slip = hypot(cx, cy)
                     if (slip > 0.025) {
-                        // Sliding friction decelerates contact slip and generates follow/draw/swerve!
                         val dec = MU_SLIDE * GRAVITY * DT
                         val k = min(dec, slip) / slip
                         val ax = -cx * k
                         val ay = -cy * k
                         vx += ax
                         vy += ay
-                        // Torque from slate friction changes spin: dw = (0,0,-R) x F / (0.4 R^2)
-                        val spinK = 2.5 / BALL_R
+                        val spinK = 2.5 / ballR
                         wx += ay * spinK
                         wy += -ax * spinK
                     } else {
-                        // Rolling friction
                         val vMag = hypot(vx, vy)
                         if (vMag > 0.008) {
                             val dec = MU_ROLL * GRAVITY * DT
                             val f = ((vMag - dec).coerceAtLeast(0.0)) / vMag
                             vx *= f
                             vy *= f
-                            wx = -vy / BALL_R
-                            wy = vx / BALL_R
+                            wx = -vy / ballR
+                            wy = vx / ballR
                         } else {
                             vx = 0.0; vy = 0.0; wx = 0.0; wy = 0.0
                         }
                     }
-                    // Vertical-axis spin decay (english drag)
-                    val spinDec = MU_SPIN_Z * GRAVITY / BALL_R * DT
+                    val spinDec = MU_SPIN_Z * GRAVITY / ballR * DT
                     wz = when {
                         wz > spinDec -> wz - spinDec
                         wz < -spinDec -> wz + spinDec
@@ -381,7 +456,6 @@ object Pool3D {
                     }
                     vz = 0.0
                 } else {
-                    // Airborne: only gravity acts
                     vz -= GRAVITY * DT
                 }
 
@@ -389,23 +463,17 @@ object Pool3D {
                 var y = b.y + vy * DT
                 var z = b.z + vz * DT
 
-                // Slate impact / jump rebound!
-                if (z < BALL_R) {
-                    z = BALL_R
-                    if (vz < -0.18) {
-                        // Real jump bounce off slate
-                        vz = -vz * E_SLATE
-                    } else {
-                        vz = 0.0
-                    }
+                if (z < ballR) {
+                    z = ballR
+                    vz = if (vz < -0.18) -vz * E_SLATE else 0.0
                 }
 
                 if (b.id == 0 && z > maxCueZ) maxCueZ = z
 
                 // 2. Check pocket capture (only if not high-jumping over the pocket)
                 var status = b.status
-                if (z < RAIL_H + BALL_R * 0.55) {
-                    val pIdx = POCKETS.indexOfFirst { (px0, py0) -> hypot(x - px0, y - py0) < POCKET_R }
+                if (z < RAIL_H + ballR * 0.55) {
+                    val pIdx = POCKETS.indexOfFirst { (px0, py0) -> hypot(x - px0, y - py0) < pocketR }
                     if (pIdx >= 0) {
                         status = BallStatus.POCKETED
                         events.add(ShotEvent.Pocketed(b.id, pIdx))
@@ -415,52 +483,49 @@ object Pool3D {
 
                 // 3. Cushion bounce OR fly off the table when airborne above the rail!
                 if (status == BallStatus.ON_TABLE) {
-                    val xLimit = HALF_W - BALL_R
-                    val yLimit = HALF_H - BALL_R
-                    val clearsRail = z > RAIL_H + BALL_R * 0.35
+                    val xLimit = HALF_W - ballR
+                    val yLimit = HALF_H - ballR
+                    val clearsRail = z > RAIL_H + ballR * 0.35
 
-                    if (abs(x) > HALF_W + BALL_R * 1.4 || abs(y) > HALF_H + BALL_R * 1.4) {
+                    if (abs(x) > HALF_W + ballR * 1.4 || abs(y) > HALF_H + ballR * 1.4) {
                         status = BallStatus.OFF_TABLE
                         events.add(ShotEvent.OffTable(b.id))
                         events.add(ShotEvent.Foul(if (b.id == 0) "CUE OFF TABLE" else "BALL #${b.id} OFF TABLE"))
                     } else {
                         if (x < -xLimit || x > xLimit) {
-                            if (clearsRail) {
-                                // Airborne ball clears the cushion — keep flying outward!
-                            } else {
+                            if (!clearsRail) {
                                 val oldVx = vx
                                 x = x.coerceIn(-xLimit, xLimit)
                                 vx = -oldVx * E_RAIL
                                 val dvx = vx - oldVx
-                                // Cushion nose contacts above center (z = RAIL_H - BALL_R), flipping forward roll
-                                val noseZ = (RAIL_H - BALL_R).coerceAtLeast(0.0)
-                                wy += (noseZ * dvx) / (0.4 * BALL_R * BALL_R)
-                                val targetWy = vx / BALL_R
+                                val noseZ = (RAIL_H - ballR).coerceAtLeast(0.0)
+                                wy += (noseZ * dvx) / (0.4 * ballR * ballR)
+                                val targetWy = vx / ballR
                                 wy = wy * 0.45 + targetWy * 0.55
-                                // Side english shifts angle parallel to the rail; subtle rubber drag damps tangent speed
                                 val railSign = if (x > 0) 1.0 else -1.0
-                                vy = vy * RAIL_TANGENT_KEEP - wz * BALL_R * 0.28 * railSign
+                                vy = vy * RAIL_TANGENT_KEEP - wz * ballR * 0.28 * railSign
                                 wz *= 0.58
                                 events.add(ShotEvent.RailHit(b.id))
+                                if (b.id != 0) breakRailIds.add(b.id)
+                                if (firstHitId != null) railAfterContactIds.add(b.id)
                             }
                         }
                         if (y < -yLimit || y > yLimit) {
-                            if (clearsRail) {
-                                // Airborne ball clears the cushion — keep flying outward!
-                            } else {
+                            if (!clearsRail) {
                                 val oldVy = vy
                                 y = y.coerceIn(-yLimit, yLimit)
                                 vy = -oldVy * E_RAIL
                                 val dvy = vy - oldVy
-                                // Cushion nose contacts above center (z = RAIL_H - BALL_R), flipping forward roll
-                                val noseZ = (RAIL_H - BALL_R).coerceAtLeast(0.0)
-                                wx += -(noseZ * dvy) / (0.4 * BALL_R * BALL_R)
-                                val targetWx = -vy / BALL_R
+                                val noseZ = (RAIL_H - ballR).coerceAtLeast(0.0)
+                                wx += -(noseZ * dvy) / (0.4 * ballR * ballR)
+                                val targetWx = -vy / ballR
                                 wx = wx * 0.45 + targetWx * 0.55
                                 val railSign = if (y > 0) 1.0 else -1.0
-                                vx = vx * RAIL_TANGENT_KEEP + wz * BALL_R * 0.28 * railSign
+                                vx = vx * RAIL_TANGENT_KEEP + wz * ballR * 0.28 * railSign
                                 wz *= 0.58
                                 events.add(ShotEvent.RailHit(b.id))
+                                if (b.id != 0) breakRailIds.add(b.id)
+                                if (firstHitId != null) railAfterContactIds.add(b.id)
                             }
                         }
                     }
@@ -518,12 +583,12 @@ object Pool3D {
                     val d3 = sqrt(dx * dx + dy * dy + dz * dz)
 
                     // Record clean jump clearance when the airborne cue ball sails over an object ball
-                    if (a.id == 0 && curCue != null && dXY < BALL_R * 1.4 && (a.z - b.z) > BALL_R * 1.9 && b.id !in clearedIds) {
+                    if (a.id == 0 && curCue != null && dXY < ballR * 1.4 && (a.z - b.z) > ballR * 1.9 && b.id !in clearedIds) {
                         clearedIds.add(b.id)
                         events.add(ShotEvent.ClearedBall(b.id))
                     }
 
-                    val minD = BALL_R * 2.0
+                    val minD = ballR * 2.0
                     if (d3 < minD && d3 > 1e-6) {
                         val nx = dx / d3
                         val ny = dy / d3
@@ -531,8 +596,8 @@ object Pool3D {
 
                         // Separate overlapping spheres
                         val overlap = (minD - d3) * 0.5
-                        a = a.copy(x = a.x - nx * overlap, y = a.y - ny * overlap, z = max(BALL_R, a.z - nz * overlap))
-                        b = b.copy(x = b.x + nx * overlap, y = b.y + ny * overlap, z = max(BALL_R, b.z + nz * overlap))
+                        a = a.copy(x = a.x - nx * overlap, y = a.y - ny * overlap, z = max(ballR, a.z - nz * overlap))
+                        b = b.copy(x = b.x + nx * overlap, y = b.y + ny * overlap, z = max(ballR, b.z + nz * overlap))
 
                         // Relative velocity along 3D normal
                         val rvx = b.vx - a.vx
@@ -582,19 +647,19 @@ object Pool3D {
         }
 
         // Report notable jump height if the cue ball clearly lifted off the slate
-        if (maxCueZ > BALL_R * 1.45) {
-            val hopMm = ((maxCueZ - BALL_R) * 1000.0).toInt()
+        if (maxCueZ > ballR * 1.45) {
+            val hopMm = ((maxCueZ - ballR) * 1000.0).toInt()
             events.add(0, ShotEvent.Jumped(hopMm))
         }
         // Legal jumps require a downward/elevated strike; low-tip flat scoop jumps are fouls
-        if (tipY < -0.22 && elevDeg < 16.0 && maxCueZ > BALL_R + 0.014) {
+        if (tipY < -0.22 && elevDeg < 16.0 && maxCueZ > ballR + 0.014) {
             events.add(ShotEvent.Foul("ILLEGAL SCOOP"))
         }
         if (firstHitId == null) {
             events.add(ShotEvent.Foul("NO BALL HIT"))
         }
 
-        return ShotResult(frames, state, events, maxCueZ, clearedIds, firstHitId)
+        return ShotResult(frames, state, events, maxCueZ, clearedIds, firstHitId, breakRailIds, railAfterContactIds)
     }
 
     private fun snap(balls: List<Ball>): List<BallSnap> =

@@ -32,12 +32,31 @@ jobs:
           curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -o gradle.zip
           unzip -q gradle.zip -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.TAIGA_GAMES_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/taiga-games-release.jks"
+            echo "TAIGA_GAMES_KEYSTORE_FILE=$RUNNER_TEMP/taiga-games-release.jks" >> "$GITHUB_ENV"
+          fi
       - name: Unit tests
         run: gradle --no-daemon :app:testDebugUnitTest --stacktrace
-      - name: Build Debug APK
-        run: gradle --no-daemon :app:assembleDebug --stacktrace
+      - name: Build Signed APK
+        env:
+          TAIGA_GAMES_KEYSTORE_PASSWORD: ${{ secrets.TAIGA_GAMES_KEYSTORE_PASSWORD }}
+          TAIGA_GAMES_KEY_ALIAS: ${{ secrets.TAIGA_GAMES_KEY_ALIAS }}
+          TAIGA_GAMES_KEY_PASSWORD: ${{ secrets.TAIGA_GAMES_KEY_PASSWORD }}
+        run: |
+          if [ -n "${TAIGA_GAMES_KEYSTORE_FILE:-}" ]; then
+            gradle --no-daemon :app:assembleRelease --stacktrace
+          else
+            gradle --no-daemon :app:assembleDebug --stacktrace
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: taiga-games-apk
           retention-days: 3
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk

@@ -134,7 +134,7 @@ fun pool3dOnlineToMap(g: Pool3DOnlineGame): Map<String, Any> {
 fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
     val modeName = d["mode"]?.toString() ?: Pool3DRules.GameMode.EIGHT_BALL.name
     val mode = runCatching { Pool3DRules.GameMode.valueOf(modeName) }.getOrDefault(Pool3DRules.GameMode.EIGHT_BALL)
-    val players = (d["players"] as? List<*>)?.map { it.toString() }?.filter { it in ORDER }.orEmpty()
+    val players = (d["players"] as? List<*>)?.map { it.toString() }?.filter { it in EXTENDED_PLAYERS }.orEmpty()
     if (players.size < 2) return null
 
     val rawGroups = (d["groups"] as? Map<*, *>).orEmpty()

@@ -130,16 +130,20 @@ object MarbleRaceEngine {
         Triple("ARYR", floatArrayOf(1.00f, 0.28f, 0.08f), 0),
         Triple("ARYK", floatArrayOf(0.16f, 0.62f, 0.96f), 1),
         Triple("NIKK", floatArrayOf(0.96f, 0.80f, 0.14f), 2),
-        Triple("SAHA", floatArrayOf(0.24f, 0.86f, 0.52f), 3),
-        Triple("KAVI", floatArrayOf(0.76f, 0.42f, 0.98f), 4),
+        Triple("AYUR", floatArrayOf(0.98f, 0.56f, 0.16f), 3),
+        Triple("SOMI", floatArrayOf(0.76f, 0.42f, 0.98f), 4),
     )
+
+    const val FUNNEL_CENTER_S = 22.0f
+    const val FUNNEL_HALF_LEN = 2.6f
+    const val FUNNEL_DROP_Z = 1.65f
 
     fun trackPoint(s: Float, preset: TrackPreset = TrackPreset.HAIRPIN): TrackSample {
         val u = s.coerceIn(0f, TRACK_LEN)
         val x = u
         val y: Float
         val dyDs: Float
-        val z: Float
+        var z: Float
         val halfW: Float
         when (preset) {
             TrackPreset.HAIRPIN -> {
@@ -167,6 +171,11 @@ object MarbleRaceEngine {
                 halfW = preset.halfW
             }
         }
+        // Lower track tier after the mid-course vortex funnel drop!
+        val dropBlend = ((u - (FUNNEL_CENTER_S - 0.6f)) / 1.4f).coerceIn(0f, 1f)
+        val smoothDrop = dropBlend * dropBlend * (3f - 2f * dropBlend)
+        z -= smoothDrop * FUNNEL_DROP_Z
+
         val len = hypot(1f, dyDs).coerceAtLeast(1e-5f)
         val tx = 1f / len
         val ty = dyDs / len
@@ -434,6 +443,18 @@ object MarbleRaceEngine {
                     }
                 }
 
+                // 2b. Mid-track vortex funnel swirl pull toward the center drop pinhole!
+                val dFunnel = s - FUNNEL_CENTER_S
+                if (abs(dFunnel) < FUNNEL_HALF_LEN) {
+                    val pull = (1f - abs(dFunnel) / FUNNEL_HALF_LEN)
+                    // Pull strongly inward toward the pinhole center with a slight spiral swirl
+                    vLat += (-lat * 4.8f + sin(dFunnel * 2.2f) * 1.4f) * pull * subDt
+                    if (abs(dFunnel) < 0.85f && abs(lat) < 0.34f) {
+                        // Drop burst coming out the bottom of the vortex pinhole!
+                        vS = (vS + 8.5f * subDt).coerceAtMost(9.2f)
+                    }
+                }
+
                 // 3. Outer guardrail bounce
                 val tp0 = trackPoint(s, preset)
                 val maxLat = tp0.halfW - MARBLE_R
@@ -457,14 +478,13 @@ object MarbleRaceEngine {
                 )
             }
 
-            // 4. True elastic circle-circle marble-marble collisions (ZERO pass-through!)
+            // 4. True elastic circle-circle marble-marble collisions (including parked finishers!)
             val minSep = MARBLE_R * 2.04f
             val minSep2 = minSep * minSep
             for (i in marbles.indices) {
                 for (j in i + 1 until marbles.size) {
                     val a = marbles[i]
                     val b = marbles[j]
-                    if (a.finishTime != null || b.finishTime != null) continue
                     val ds = b.s - a.s
                     val dl = b.lateral - a.lateral
                     val d2 = ds * ds + dl * dl

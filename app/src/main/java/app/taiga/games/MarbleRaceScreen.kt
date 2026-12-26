@@ -70,9 +70,8 @@ fun MarbleRaceScreen(
     var orbitYaw by remember { mutableFloatStateOf(PI.toFloat()) }
     var orbitPitch by remember { mutableFloatStateOf(0.55f) }
 
-    val trackStatic = remember(preset) {
-        MarbleRaceGLRenderer.buildStaticTrack(preset)
-    }
+    val finishArch = remember(preset) { MarbleRaceGLRenderer.buildFinishArch(preset) }
+    val funnelPos = remember(preset) { MarbleRaceGLRenderer.buildFunnelPos(preset) }
 
     val renderer = remember { MarbleRaceGLRenderer() }
     val rig = remember {
@@ -144,9 +143,9 @@ fun MarbleRaceScreen(
             MarbleRenderItem(it.x, it.y, it.z, it.r, it.g, it.b, MarbleRaceEngine.MARBLE_R, it.rollS, it.rollLat)
         },
         preset = preset,
-        trackSegments = trackStatic.first,
         obstacles = obstacleVisuals,
-        finishArch = trackStatic.second,
+        finishArch = finishArch,
+        funnelPos = funnelPos,
     )
 
     val viewRef = remember { arrayOfNulls<GLSurfaceView>(1) }

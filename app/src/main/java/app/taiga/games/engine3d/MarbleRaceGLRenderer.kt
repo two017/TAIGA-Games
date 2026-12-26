@@ -7,7 +7,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class MarbleRenderItem(
     val x: Float,
@@ -25,13 +29,13 @@ data class MarbleRaceSceneState(
     val camera: OrbitCamera,
     val marbles: List<MarbleRenderItem>,
     val preset: MarbleRaceEngine.TrackPreset,
-    val trackSegments: List<MarbleRaceGLRenderer.TrackSegment>,
     val obstacles: List<MarbleRaceGLRenderer.ObstacleVisual>,
     val finishArch: MarbleRaceGLRenderer.FinishArch,
+    val funnelPos: Vec3,
 )
 
 private class MarbleGpuMesh(data: MeshData) {
-    val indexCount = data.indices.size
+    var indexCount = data.indices.size
     val vbo: Int
     val ibo: Int
 
@@ -39,6 +43,11 @@ private class MarbleGpuMesh(data: MeshData) {
         val bufs = IntArray(2)
         GLES30.glGenBuffers(2, bufs, 0)
         vbo = bufs[0]; ibo = bufs[1]
+        upload(data)
+    }
+
+    fun upload(data: MeshData) {
+        indexCount = data.indices.size
         val vb = ByteBuffer.allocateDirect(data.vertices.size * 4)
             .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
                 put(data.vertices); position(0)
@@ -72,22 +81,13 @@ private class MarbleGpuMesh(data: MeshData) {
 }
 
 /**
- * OpenGL ES 3.0 renderer for the 3D Marble Race.
- * Every obstacle renders at exact physics dimensions (long SPLIT_CANYON dividers,
- * wide CHICANE baffle walls, active pinball bumpers with hit-flash recoil, boost pads),
- * and every marble displays a crisp glass swirl stripe that visibly rolls as it tumbles.
+ * OpenGL ES 3.0 Marble Race renderer with:
+ * - Continuous smooth extruded spline track ribbon & continuous guardrails (zero stairs!)
+ * - Mid-course 3D vortex funnel / pinhole drop-in bowl linking upper & lower track tiers
+ * - Exact-dimension obstacles (flashing bumpers, boost pads, split dividers, chicanes)
+ * - Glossy cat-eye swirl marbles with live rolling spin
  */
 class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
-
-    data class TrackSegment(
-        val cx: Float,
-        val cy: Float,
-        val cz: Float,
-        val yaw: Float,
-        val len: Float,
-        val halfW: Float,
-        val isFinish: Boolean = false,
-    )
 
     data class ObstacleVisual(
         val x: Float,
@@ -122,11 +122,15 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
     private var width = 1
     private var height = 1
     private val mvp = FloatArray(16)
+    private var builtPreset: MarbleRaceEngine.TrackPreset? = null
 
+    private lateinit var bedRibbonMesh: MarbleGpuMesh
+    private lateinit var railsRibbonMesh: MarbleGpuMesh
+    private lateinit var funnelBowlMesh: MarbleGpuMesh
+    private lateinit var funnelHoleMesh: MarbleGpuMesh
     private lateinit var sphereMesh: MarbleGpuMesh
     private lateinit var unitBoxMesh: MarbleGpuMesh
     private lateinit var cylMesh: MarbleGpuMesh
-    private lateinit var railMesh: MarbleGpuMesh
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -143,7 +147,13 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
         sphereMesh = MarbleGpuMesh(Mesh3D.sphere(20, 28))
         unitBoxMesh = MarbleGpuMesh(Mesh3D.box(1f, 1f, 1f))
         cylMesh = MarbleGpuMesh(Mesh3D.taperedVerticalZ(0.92f, 1.0f, 1f, 20))
-        railMesh = MarbleGpuMesh(Mesh3D.box(1.10f, 0.10f, 0.28f))
+        funnelBowlMesh = MarbleGpuMesh(buildFunnelBowlMesh(outerR = 1.65f, innerR = 0.28f, depth = 1.55f, segs = 28))
+        funnelHoleMesh = MarbleGpuMesh(Mesh3D.discXY(0.28f, 20))
+
+        val initialPreset = MarbleRaceEngine.TrackPreset.HAIRPIN
+        bedRibbonMesh = MarbleGpuMesh(buildTrackBedRibbon(initialPreset))
+        railsRibbonMesh = MarbleGpuMesh(buildTrackRailsRibbon(initialPreset))
+        builtPreset = initialPreset
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -156,6 +166,11 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         val s = scene ?: return
         val p = s.preset
+        if (builtPreset != p) {
+            bedRibbonMesh.upload(buildTrackBedRibbon(p))
+            railsRibbonMesh.upload(buildTrackRailsRibbon(p))
+            builtPreset = p
+        }
         val aspect = width.toFloat() / height.toFloat()
         val vp = s.camera.viewProjMatrix(aspect)
         val eye = s.camera.eye()
@@ -174,23 +189,17 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
             mesh.draw()
         }
 
-        // 1. Track bed + raised side guardrails
-        s.trackSegments.forEachIndexed { idx, seg ->
-            val base = Mat4.multiply(Mat4.translate(seg.cx, seg.cy, seg.cz - 0.05f), Mat4.rotateZ(seg.yaw))
-            val bedCol = when {
-                seg.isFinish -> floatArrayOf(0.95f, 0.93f, 0.88f)
-                idx % 2 == 0 -> p.bedRgbA
-                else -> p.bedRgbB
-            }
-            draw(unitBoxMesh, Mat4.multiply(base, Mat4.scale(seg.len * 1.10f, seg.halfW * 2f, 0.10f)), bedCol[0], bedCol[1], bedCol[2], spec = 0.16f)
+        val id = Mat4.identity()
+        // 1. Continuous silky-smooth track bed & raised guardrails (ZERO staircase!)
+        draw(bedRibbonMesh, id, p.bedRgbA[0], p.bedRgbA[1], p.bedRgbA[2], spec = 0.22f)
+        draw(railsRibbonMesh, id, p.railRgb[0], p.railRgb[1], p.railRgb[2], spec = 0.56f)
 
-            val railL = Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, seg.halfW + 0.05f, 0.13f), Mat4.scale(seg.len, 1f, 1f)))
-            val railR = Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, -seg.halfW - 0.05f, 0.13f), Mat4.scale(seg.len, 1f, 1f)))
-            draw(railMesh, railL, p.railRgb[0], p.railRgb[1], p.railRgb[2], spec = 0.52f)
-            draw(railMesh, railR, p.railRgb[0], p.railRgb[1], p.railRgb[2], spec = 0.52f)
-        }
+        // 2. Iconic mid-course 3D vortex funnel / drop-in bowl with center pinhole!
+        val fp = s.funnelPos
+        draw(funnelBowlMesh, Mat4.translate(fp.x, fp.y, fp.z + 0.08f), p.bedRgbB[0] + 0.06f, p.bedRgbB[1] + 0.06f, p.bedRgbB[2] + 0.08f, spec = 0.58f, glow = 0.08f)
+        draw(funnelHoleMesh, Mat4.translate(fp.x, fp.y, fp.z - 1.44f), 0.02f, 0.02f, 0.025f, spec = 0.05f)
 
-        // 2. Obstacles rendered at exact physical dimensions + hit-flash recoil!
+        // 3. Exact-dimension obstacles with hit-flash recoil!
         s.obstacles.forEach { ob ->
             val base = Mat4.multiply(Mat4.translate(ob.x, ob.y, ob.z), Mat4.rotateZ(ob.yaw))
             val f = ob.hitFlash.coerceIn(0f, 1f)
@@ -205,7 +214,6 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
                         Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, 0f, 0.16f), Mat4.scale(ob.halfW * pulse, ob.halfW * pulse, 0.32f))),
                         rCol, gCol, bCol, spec = 0.88f, glow = f * 0.7f,
                     )
-                    // Dark cap ring on top of bumper cylinder for pinball readability
                     draw(
                         cylMesh,
                         Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, 0f, 0.33f), Mat4.scale(ob.halfW * 0.62f * pulse, ob.halfW * 0.62f * pulse, 0.04f))),
@@ -220,13 +228,11 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
                     )
                 }
                 MarbleRaceEngine.ObstacleKind.DIVIDER -> {
-                    // Long solid center island wall dividing the pack into left & right lanes
                     draw(
                         unitBoxMesh,
                         Mat4.multiply(base, Mat4.multiply(Mat4.translate(0f, 0f, 0.16f), Mat4.scale(ob.halfLen * 2f, ob.halfW * 2f, 0.32f))),
-                        0.82f + f * 0.16f, 0.79f + f * 0.16f, 0.74f + f * 0.16f, spec = 0.50f, glow = f * 0.25f,
+                        (0.82f + f * 0.16f).coerceAtMost(1f), (0.79f + f * 0.16f).coerceAtMost(1f), (0.74f + f * 0.16f).coerceAtMost(1f), spec = 0.50f, glow = f * 0.25f,
                     )
-                    // Rounded nose bumper cap on the upstream end
                     draw(
                         cylMesh,
                         Mat4.multiply(base, Mat4.multiply(Mat4.translate(-ob.halfLen, 0f, 0.16f), Mat4.scale(ob.halfW * 1.05f, ob.halfW * 1.05f, 0.33f))),
@@ -246,14 +252,15 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
             }
         }
 
-        // 3. Finish gantry arch
+        // 4. Finish gantry arch + bright finish line bar
         val arch = s.finishArch
         val archBase = Mat4.multiply(Mat4.translate(arch.x, arch.y, arch.z), Mat4.rotateZ(arch.yaw))
+        draw(unitBoxMesh, Mat4.multiply(archBase, Mat4.multiply(Mat4.translate(0f, 0f, 0.015f), Mat4.scale(0.32f, arch.halfW * 2.0f, 0.025f))), 0.96f, 0.94f, 0.90f, spec = 0.4f, glow = 0.18f)
         draw(unitBoxMesh, Mat4.multiply(archBase, Mat4.multiply(Mat4.translate(0f, arch.halfW + 0.08f, 0.65f), Mat4.scale(0.16f, 0.16f, 1.3f))), 0.88f, 0.86f, 0.82f, spec = 0.65f)
         draw(unitBoxMesh, Mat4.multiply(archBase, Mat4.multiply(Mat4.translate(0f, -arch.halfW - 0.08f, 0.65f), Mat4.scale(0.16f, 0.16f, 1.3f))), 0.88f, 0.86f, 0.82f, spec = 0.65f)
         draw(unitBoxMesh, Mat4.multiply(archBase, Mat4.multiply(Mat4.translate(0f, 0f, 1.24f), Mat4.scale(0.20f, arch.halfW * 2.4f, 0.22f))), p.accentRgb[0], p.accentRgb[1], p.accentRgb[2], spec = 0.78f, glow = 0.20f)
 
-        // 4. Rolling glossy glass marbles with visible equatorial swirl stripe!
+        // 5. Rolling glossy glass marbles with visible equatorial swirl stripe
         s.marbles.forEach { m ->
             val rot = Mat4.multiply(Mat4.rotateY(m.rollS), Mat4.rotateX(m.rollLat))
             val model = Mat4.multiply(
@@ -314,7 +321,6 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
             void main() {
                 vec3 base = uColor;
                 if (uStripe > 0.5) {
-                    // Bright glass cat-eye swirl band so rolling spin is instantly visible!
                     float band = smoothstep(0.18, 0.04, abs(vLocalPos.z - sin(vLocalPos.x * 3.0) * 0.16));
                     base = mix(base, vec3(0.96, 0.96, 0.98), band * 0.72);
                 }
@@ -325,48 +331,128 @@ class MarbleRaceGLRenderer : GLSurfaceView.Renderer {
                 float diff = max(dot(N, L), 0.0);
                 float spec = pow(max(dot(N, H), 0.0), 64.0) * uSpec;
                 float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.24;
-                vec3 lit = base * (0.30 + 0.80 * diff + uGlow) + vec3(spec) + vec3(rim * 0.95, rim * 0.72, rim * 0.45);
+                vec3 lit = base * (0.32 + 0.80 * diff + uGlow) + vec3(spec) + vec3(rim * 0.95, rim * 0.72, rim * 0.45);
                 lit = (lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14);
                 lit = clamp(lit, 0.0, 1.0);
                 float dist = length(uEye - vWorldPos);
-                float fog = clamp((dist - 8.0) / 22.0, 0.0, 1.0);
+                float fog = clamp((dist - 9.0) / 24.0, 0.0, 1.0);
                 vec3 finalCol = mix(lit, vec3(0.055, 0.055, 0.068), fog);
                 fragColor = vec4(finalCol, 1.0);
             }
         """.trimIndent()
 
-        fun buildStaticTrack(
-            preset: MarbleRaceEngine.TrackPreset,
-        ): Pair<List<TrackSegment>, FinishArch> {
-            val samples = MarbleRaceEngine.buildTrackSamples(preset, 128)
-            val segs = ArrayList<TrackSegment>(samples.size)
-            for (i in 0 until samples.size - 1) {
-                val p0 = samples[i]
-                val p1 = samples[i + 1]
-                val dx = p1.x - p0.x
-                val dy = p1.y - p0.y
-                val len = kotlin.math.hypot(dx, dy).coerceAtLeast(0.05f)
-                segs.add(
-                    TrackSegment(
-                        cx = (p0.x + p1.x) * 0.5f,
-                        cy = (p0.y + p1.y) * 0.5f,
-                        cz = (p0.z + p1.z) * 0.5f,
-                        yaw = atan2(dy, dx),
-                        len = len,
-                        halfW = (p0.halfW + p1.halfW) * 0.5f,
-                        isFinish = i >= samples.size - 4,
-                    ),
-                )
+        /** Continuous smooth ribbon connecting spline cross-sections (ZERO stairs!). */
+        private fun buildTrackBedRibbon(preset: MarbleRaceEngine.TrackPreset): MeshData {
+            val samples = MarbleRaceEngine.buildTrackSamples(preset, 150)
+            val verts = ArrayList<Float>(samples.size * 2 * Mesh3D.FLOATS_PER_VERTEX)
+            val idx = ArrayList<Short>((samples.size - 1) * 6)
+            for (i in samples.indices) {
+                val p = samples[i]
+                val pNext = samples.getOrElse(i + 1) { p }
+                val pPrev = samples.getOrElse(i - 1) { p }
+                val tx = pNext.x - pPrev.x
+                val ty = pNext.y - pPrev.y
+                val tz = pNext.z - pPrev.z
+                // Smooth surface normal = right x tangent
+                var nx = p.ry * tz
+                var ny = -p.rx * tz
+                var nz = p.rx * ty - p.ry * tx
+                val nLen = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-5f)
+                nx /= nLen; ny /= nLen; nz /= nLen
+                if (nz < 0f) { nx = -nx; ny = -ny; nz = -nz }
+
+                val u = i.toFloat() / (samples.size - 1)
+                val lx = p.x - p.rx * p.halfW; val ly = p.y - p.ry * p.halfW
+                val rx = p.x + p.rx * p.halfW; val ry = p.y + p.ry * p.halfW
+                verts.addAll(listOf(lx, ly, p.z, nx, ny, nz, u, 0f))
+                verts.addAll(listOf(rx, ry, p.z, nx, ny, nz, u, 1f))
             }
+            for (i in 0 until samples.size - 1) {
+                val a = (i * 2).toShort()
+                val b = (a + 1).toShort()
+                val c = (a + 2).toShort()
+                val d = (a + 3).toShort()
+                idx.addAll(listOf(a, b, d, a, d, c))
+            }
+            return MeshData(verts.toFloatArray(), idx.toShortArray())
+        }
+
+        /** Continuous raised left & right sidewalls following the smooth spline slope. */
+        private fun buildTrackRailsRibbon(preset: MarbleRaceEngine.TrackPreset): MeshData {
+            val samples = MarbleRaceEngine.buildTrackSamples(preset, 150)
+            val verts = ArrayList<Float>(samples.size * 8 * Mesh3D.FLOATS_PER_VERTEX)
+            val idx = ArrayList<Short>((samples.size - 1) * 24)
+            val wallH = 0.28f
+            val wallT = 0.10f
+            fun addWallSide(sign: Float) {
+                val baseOffset = verts.size / Mesh3D.FLOATS_PER_VERTEX
+                for (i in samples.indices) {
+                    val p = samples[i]
+                    val inOff = p.halfW * sign
+                    val outOff = (p.halfW + wallT) * sign
+                    val ix = p.x + p.rx * inOff; val iy = p.y + p.ry * inOff
+                    val ox = p.x + p.rx * outOff; val oy = p.y + p.ry * outOff
+                    val nx = -p.rx * sign; val ny = -p.ry * sign
+                    val u = i.toFloat() / (samples.size - 1)
+                    // 0=inBot, 1=inTop, 2=outTop, 3=outBot
+                    verts.addAll(listOf(ix, iy, p.z, nx, ny, 0.2f, u, 0f))
+                    verts.addAll(listOf(ix, iy, p.z + wallH, nx, ny, 0.6f, u, 0.5f))
+                    verts.addAll(listOf(ox, oy, p.z + wallH, -nx, -ny, 0.6f, u, 0.7f))
+                    verts.addAll(listOf(ox, oy, p.z, -nx, -ny, 0.2f, u, 1f))
+                }
+                for (i in 0 until samples.size - 1) {
+                    val b0 = baseOffset + i * 4
+                    val b1 = baseOffset + (i + 1) * 4
+                    // inner face
+                    idx.addAll(listOf(b0.toShort(), (b0 + 1).toShort(), (b1 + 1).toShort(), b0.toShort(), (b1 + 1).toShort(), b1.toShort()))
+                    // top cap
+                    idx.addAll(listOf((b0 + 1).toShort(), (b0 + 2).toShort(), (b1 + 2).toShort(), (b0 + 1).toShort(), (b1 + 2).toShort(), (b1 + 1).toShort()))
+                    // outer face
+                    idx.addAll(listOf((b0 + 2).toShort(), (b0 + 3).toShort(), (b1 + 3).toShort(), (b0 + 2).toShort(), (b1 + 3).toShort(), (b1 + 2).toShort()))
+                }
+            }
+            addWallSide(-1f)
+            addWallSide(1f)
+            return MeshData(verts.toFloatArray(), idx.toShortArray())
+        }
+
+        /** Smooth hyperbolic vortex funnel / drop-in bowl with a central pinhole drop. */
+        private fun buildFunnelBowlMesh(outerR: Float, innerR: Float, depth: Float, segs: Int): MeshData {
+            val rings = 10
+            val verts = ArrayList<Float>((rings + 1) * (segs + 1) * Mesh3D.FLOATS_PER_VERTEX)
+            val idx = ArrayList<Short>(rings * segs * 6)
+            for (r in 0..rings) {
+                val t = r.toFloat() / rings
+                val rad = outerR * (1f - t) + innerR * t
+                val z = -depth * (t * t)
+                for (s in 0..segs) {
+                    val u = s.toFloat() / segs
+                    val a = u * (2f * PI.toFloat())
+                    val c = cos(a); val sn = sin(a)
+                    verts.addAll(listOf(c * rad, sn * rad, z, -c * 0.6f, -sn * 0.6f, 0.8f, u, t))
+                }
+            }
+            val row = segs + 1
+            for (r in 0 until rings) {
+                for (s in 0 until segs) {
+                    val a = (r * row + s).toShort()
+                    val b = (a + 1).toShort()
+                    val c = ((r + 1) * row + s).toShort()
+                    val d = (c + 1).toShort()
+                    idx.addAll(listOf(a, c, d, a, d, b))
+                }
+            }
+            return MeshData(verts.toFloatArray(), idx.toShortArray())
+        }
+
+        fun buildFinishArch(preset: MarbleRaceEngine.TrackPreset): FinishArch {
             val fin = MarbleRaceEngine.trackPoint(MarbleRaceEngine.TRACK_LEN - 0.7f, preset)
-            val arch = FinishArch(
-                x = fin.x,
-                y = fin.y,
-                z = fin.z,
-                yaw = atan2(fin.ty, fin.tx),
-                halfW = fin.halfW,
-            )
-            return segs to arch
+            return FinishArch(fin.x, fin.y, fin.z, atan2(fin.ty, fin.tx), fin.halfW)
+        }
+
+        fun buildFunnelPos(preset: MarbleRaceEngine.TrackPreset): Vec3 {
+            val fp = MarbleRaceEngine.trackPoint(MarbleRaceEngine.FUNNEL_CENTER_S - 0.6f, preset)
+            return Vec3(fp.x, fp.y, fp.z)
         }
 
         fun buildObstacleVisuals(

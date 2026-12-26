@@ -66,6 +66,10 @@ private enum class PoolMode(val label: String) {
     FREE("FREE"),
     EIGHT("8-BALL"),
     CUT("CUT"),
+    NINE("9-BALL"),
+    SNOOKER("SNOOKER"),
+    ROTATION("ROTATION"),
+    KILLER("KILLER"),
 }
 
 @Composable
@@ -160,6 +164,18 @@ fun Pool3DGameScreen(
         }
     }
 
+    fun ruleModeFor(m: PoolMode): Pool3DRules.GameMode = when (m) {
+        PoolMode.FREE, PoolMode.EIGHT -> Pool3DRules.GameMode.EIGHT_BALL
+        PoolMode.CUT -> Pool3DRules.GameMode.CUTTHROAT
+        PoolMode.NINE -> Pool3DRules.GameMode.NINE_BALL
+        PoolMode.SNOOKER -> Pool3DRules.GameMode.SNOOKER
+        PoolMode.ROTATION -> Pool3DRules.GameMode.ROTATION
+        PoolMode.KILLER -> Pool3DRules.GameMode.KILLER
+    }
+
+    val activeBallR = Pool3DRules.ballRadiusFor(activeOnline?.match?.mode ?: ruleModeFor(mode))
+    val activePocketR = Pool3DRules.pocketRadiusFor(activeOnline?.match?.mode ?: ruleModeFor(mode))
+
     fun startLocalReset(newMode: PoolMode, newPreset: Pool3D.Preset = Pool3D.Preset.RACK, playersCut: Int = cutCount) {
         activeOnlineId = null
         shooting = false
@@ -172,26 +188,20 @@ fun Pool3DGameScreen(
         draggingBall = false
         mode = newMode
         preset = newPreset
-        val list = when (newMode) {
-            PoolMode.FREE -> Pool3D.presetBalls(newPreset)
-            PoolMode.EIGHT -> Pool3D.buildEightBallRack()
-            PoolMode.CUT -> Pool3D.buildCutthroatRack()
-        }
-        balls = list
-        val pList = if (newMode == PoolMode.CUT) {
-            (listOf(who) + ORDER.filter { it != who }).take(playersCut.coerceIn(2, 5))
+        val rm = ruleModeFor(newMode)
+        val pList = if (newMode == PoolMode.CUT || newMode == PoolMode.KILLER) {
+            (listOf(who) + EXTENDED_PLAYERS.filter { it != who }).take(playersCut.coerceIn(2, 5))
         } else {
             listOf(who, ORDER.firstOrNull { it != who } ?: "ARYK")
         }
-        match = Pool3DRules.startMatch(
-            mode = if (newMode == PoolMode.CUT) Pool3DRules.GameMode.CUTTHROAT else Pool3DRules.GameMode.EIGHT_BALL,
-            players = pList,
-        )
+        val nextMatch = Pool3DRules.startMatch(mode = rm, players = pList)
+        match = nextMatch
+        balls = if (newMode == PoolMode.FREE) Pool3D.presetBalls(newPreset) else Pool3DRules.startingBallsFor(nextMatch)
         camYawOffset = 0f
         haptic.performHapticFeedback(Hx.tick)
     }
 
-    val cueConstraint = remember(balls, aimYaw) { Pool3D.cueConstraint(balls, aimYaw) }
+    val cueConstraint = remember(balls, aimYaw, activeBallR) { Pool3D.cueConstraint(balls, aimYaw, activeBallR) }
     val effectiveElevDeg = elevDeg.coerceIn(cueConstraint.minElevationDeg, 75.0)
     val effectiveTipY = tipY.coerceIn(cueConstraint.minTipY, 0.75)
 
@@ -201,7 +211,7 @@ fun Pool3DGameScreen(
         val og = activeOnline
         if (og != null) {
             if (og.match.currentPlayer != who || og.match.winner != null) return
-        } else if (mode != PoolMode.FREE && match.winner != null) {
+        } else if (mode != PoolMode.FREE && (match.winner != null || match.pendingGroupPicker != null)) {
             return
         }
         val shot = Pool3D.ShotInput(
@@ -215,7 +225,7 @@ fun Pool3DGameScreen(
         lastShotPreBalls = pre
         lastShot = shot
         shotBaseYaw = (aimYaw + PI).toFloat()
-        simResult = Pool3D.simulate(pre, shot)
+        simResult = Pool3D.simulate(pre, shot, ballR = activeBallR, pocketR = activePocketR)
         simFloatFrame = 0f
         isReplay = false
         striking = true
@@ -528,9 +538,9 @@ fun Pool3DGameScreen(
     val scene = Pool3DSceneState(
         halfW = Pool3D.HALF_W.toFloat(),
         halfH = Pool3D.HALF_H.toFloat(),
-        ballR = Pool3D.BALL_R.toFloat(),
+        ballR = activeBallR.toFloat(),
         railTopZ = Pool3D.RAIL_TOP_Z.toFloat(),
-        pocketR = Pool3D.POCKET_R.toFloat(),
+        pocketR = activePocketR.toFloat(),
         balls = renderBalls,
         camera = activeCam,
         aimYaw = aimYaw.toFloat(),
@@ -581,13 +591,13 @@ fun Pool3DGameScreen(
             },
             onDragCueBall = { x, y ->
                 if (!ballInHandActive) return@Pool3DGLView
-                val minX = -Pool3D.HALF_W + Pool3D.BALL_R
-                val maxX = if (kitchenOnly) -Pool3D.HALF_W * 0.5 - Pool3D.BALL_R else Pool3D.HALF_W - Pool3D.BALL_R
-                val minY = -Pool3D.HALF_H + Pool3D.BALL_R
-                val maxY = Pool3D.HALF_H - Pool3D.BALL_R
+                val minX = -Pool3D.HALF_W + activeBallR
+                val maxX = if (kitchenOnly) -Pool3D.HALF_W * 0.5 - activeBallR else Pool3D.HALF_W - activeBallR
+                val minY = -Pool3D.HALF_H + activeBallR
+                val maxY = Pool3D.HALF_H - activeBallR
                 var cx = x.coerceIn(minX, maxX)
                 var cy = y.coerceIn(minY, maxY)
-                val minSep = Pool3D.BALL_R * 2.04
+                val minSep = activeBallR * 2.04
                 val others = balls.filter { it.id != 0 && it.status == Pool3D.BallStatus.ON_TABLE }
                 // Slide smoothly around nearby object balls instead of freezing the cue ball in place
                 for (pass in 0 until 2) {
@@ -603,9 +613,9 @@ fun Pool3DGameScreen(
                         }
                     }
                 }
-                val blocked = others.any { hypot(it.x - cx, it.y - cy) < Pool3D.BALL_R * 2.01 }
+                val blocked = others.any { hypot(it.x - cx, it.y - cy) < activeBallR * 2.01 }
                 if (!blocked) {
-                    balls = balls.map { if (it.id == 0) it.copy(x = cx, y = cy, z = Pool3D.BALL_R) else it }
+                    balls = balls.map { if (it.id == 0) it.copy(x = cx, y = cy, z = activeBallR) else it }
                 }
             },
             onDraggingCueChanged = { draggingBall = it },
@@ -664,14 +674,14 @@ fun Pool3DGameScreen(
                         BasicText(m.label, style = sans(800, 10.sp, if (on) Black else Paper, tracking = 0.8.sp))
                     }
                 }
-                if (activeOnline == null && mode == PoolMode.CUT) {
+                if (activeOnline == null && (mode == PoolMode.CUT || mode == PoolMode.KILLER)) {
                     (2..5).forEach { n ->
                         val on = cutCount == n
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(if (on) Paper else Black.copy(alpha = 0.72f))
-                                .pointerInput(n) { detectTapGestures { cutCount = n; startLocalReset(PoolMode.CUT, playersCut = n) } }
+                                .pointerInput(n, mode) { detectTapGestures { cutCount = n; startLocalReset(mode, playersCut = n) } }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         ) { BasicText("${n}P", style = sans(800, 10.sp, if (on) Black else Paper)) }
                     }
@@ -863,6 +873,33 @@ fun Pool3DGameScreen(
 
             if (!shooting && !striking && !isSpectator && myTurn) {
                 Pill("SHOOT", Orange, Black) { fireShot(powerFrac) }
+            }
+        }
+
+        // Cutthroat open-table group picker: choose which group of balls you want to DEFEND
+        val picker = activeMatch.pendingGroupPicker
+        if (picker != null && activeMatch.unassignedGroups.isNotEmpty() && !shooting && !striking) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Black.copy(alpha = 0.92f))
+                    .border(1.5.dp, Orange, RoundedCornerShape(16.dp))
+                    .padding(18.dp),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BasicText("$picker · CHOOSE GROUP TO DEFEND", style = sans(800, 12.sp, Orange, tracking = 1.sp))
+                    BasicText("Keep your group on the table. Hit other groups first.", style = sans(500, 11.sp, Paper.copy(alpha = 0.72f)))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        activeMatch.unassignedGroups.forEachIndexed { idx, grp ->
+                            val label = if (grp.size == 1) "#${grp.first()}" else "${grp.first()}–${grp.last()}"
+                            Pill(label, Paper, Black) {
+                                match = Pool3DRules.pickCutthroatGroup(match, picker, idx)
+                            }
+                        }
+                    }
+                }
             }
         }
 
