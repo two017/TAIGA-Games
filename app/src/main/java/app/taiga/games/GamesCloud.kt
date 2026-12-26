@@ -18,13 +18,10 @@ object GamesCloud {
         }.getOrNull()
 
     fun available(ctx: Context): Boolean = runCatching {
-        if (FirebaseApp.getApps(ctx).isEmpty()) return false
-        FirebaseAuth.getInstance().currentUser != null
-    }.getOrDefault(false)
-
-    fun hasFirebase(ctx: Context): Boolean = runCatching {
         FirebaseApp.getApps(ctx).isNotEmpty()
     }.getOrDefault(false)
+
+    fun hasFirebase(ctx: Context): Boolean = available(ctx)
 
     fun listenCollection(
         collection: String,
