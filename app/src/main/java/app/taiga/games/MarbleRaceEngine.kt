@@ -338,14 +338,14 @@ object MarbleRaceEngine {
             for (i in marbles.indices) {
                 val m = marbles[i]
                 if (m.finishTime != null) continue
-                val slopeAccel = 2.9f + max(0f, -cos(m.s * 0.36f)) * 1.9f
+                val slopeAccel = 3.8f + max(0f, -cos(m.s * 0.36f)) * 2.1f
                 val cornerForce = sin(m.s * 0.30f) * 0.85f
                 val microNoise = (rng.nextFloat() - 0.5f) * 0.9f
 
-                var vS = (m.vS + slopeAccel * subDt).coerceIn(-4.2f, 8.6f)
-                var vLat = (m.vLat + (cornerForce + microNoise) * subDt).coerceIn(-5.2f, 5.2f)
+                var vS = (m.vS + slopeAccel * subDt).coerceIn(-2.8f, 9.2f)
+                var vLat = (m.vLat + (cornerForce + microNoise) * subDt).coerceIn(-5.6f, 5.6f)
                 // Slight aerodynamic / rolling drag
-                vS *= (1f - 0.24f * subDt)
+                vS *= (1f - 0.22f * subDt)
                 vLat *= (1f - 0.55f * subDt)
 
                 var s = (m.s + vS * subDt).coerceIn(0.05f, TRACK_LEN)
@@ -367,17 +367,16 @@ object MarbleRaceEngine {
                                 // Push completely outside bumper cylinder
                                 s = (ob.s + ns * (minD + 0.008f)).coerceIn(0.05f, TRACK_LEN)
                                 lat = ob.lat + nl * (minD + 0.008f)
-                                // Reflect velocity and add real pinball bumper kickback!
+                                // Elastic reflection throws fast marbles visibly backward + sideways
                                 val vn = vS * ns + vLat * nl
                                 if (vn < 0f) {
-                                    vS -= 1.88f * vn * ns
-                                    vLat -= 1.88f * vn * nl
+                                    vS -= 1.48f * vn * ns
+                                    vLat -= 1.68f * vn * nl
                                 }
-                                vS += ns * 2.4f
-                                val sideBias = if (abs(nl) < 0.25f) {
+                                val sideBias = if (abs(nl) < 0.35f) {
                                     if (lat >= ob.lat) 1.0f else -1.0f
                                 } else nl
-                                vLat += sideBias * 2.6f
+                                vLat += sideBias * 3.0f
                                 obs[oi] = ob.copy(hitFlash = 1.0f)
                                 bumperHit = true
                             }
@@ -417,15 +416,15 @@ object MarbleRaceEngine {
                                 lat += nl * pen
                                 val vn = vS * ns + vLat * nl
                                 if (vn < 0f) {
-                                    val e = 0.76f
-                                    vS -= (1f + e) * vn * ns
-                                    vLat -= (1f + e) * vn * nl
-                                    // Guide cleanly toward the open lane after flat upstream hits
-                                    if (abs(ns) > 0.6f) {
-                                        vLat += when (ob.kind) {
-                                            ObstacleKind.CHICANE_L -> 2.1f
-                                            ObstacleKind.CHICANE_R -> -2.1f
-                                            else -> if (lat >= ob.lat) 1.75f else -1.75f
+                                    // Angled chicane bank: convert upstream hit cleanly into lateral sweep toward the open lane
+                                    if ((ob.kind == ObstacleKind.CHICANE_L || ob.kind == ObstacleKind.CHICANE_R) && ns < -0.5f) {
+                                        vS = max(-1.2f, vS * 0.15f)
+                                        vLat = if (ob.kind == ObstacleKind.CHICANE_L) 3.6f else -3.6f
+                                    } else {
+                                        vS -= 1.60f * vn * ns
+                                        vLat -= 1.68f * vn * nl
+                                        if (abs(ns) > 0.6f) {
+                                            vLat += if (lat >= ob.lat) 2.4f else -2.4f
                                         }
                                     }
                                 }
