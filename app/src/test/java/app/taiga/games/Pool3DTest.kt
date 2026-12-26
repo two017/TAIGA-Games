@@ -7,12 +7,12 @@ import kotlin.math.PI
 
 class Pool3DTest {
     @Test
-    fun railFrozenCueForcesElevatedPitchAndUpperHit() {
+    fun railFrozenCueAllowsLevelPitchAndForcesUpperHit() {
         val balls = Pool3D.presetBalls(Pool3D.Preset.RAIL)
         // Aiming directly across the table (+X) while frozen against the left rail (-HALF_W)
         val c = Pool3D.cueConstraint(balls, aimYaw = 0.0)
         assertEquals("RAIL", c.reason)
-        assertTrue("Expected forced elevation > 20°, got ${c.minElevationDeg}", c.minElevationDeg > 20.0)
+        assertEquals("Rail allows straight-on level cue pitch", 0.0, c.minElevationDeg, 0.001)
         assertTrue("Expected lower hemisphere blocked (minTipY > 0), got ${c.minTipY}", c.minTipY > 0.0)
     }
 
