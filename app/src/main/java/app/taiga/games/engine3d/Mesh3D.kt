@@ -209,22 +209,6 @@ object Mesh3D {
         return MeshData(verts.toFloatArray(), idx.toShortArray())
     }
 
-    /** Flat filled disc on Z=0 facing +Z (used for dark recessed pocket hole apertures). */
-    fun discXY(radius: Float, segs: Int = 24): MeshData {
-        val verts = ArrayList<Float>((segs + 2) * FLOATS_PER_VERTEX)
-        val idx = ArrayList<Short>(segs * 3)
-        verts.addAll(listOf(0f, 0f, 0f, 0f, 0f, 1f, 0.5f, 0.5f))
-        for (i in 0..segs) {
-            val a = (2.0 * PI * (i.toDouble() / segs)).toFloat()
-            val x = cos(a); val y = sin(a)
-            verts.addAll(listOf(x * radius, y * radius, 0f, 0f, 0f, 1f, 0.5f + x * 0.5f, 0.5f + y * 0.5f))
-        }
-        for (i in 1..segs) {
-            idx.addAll(listOf(0, i.toShort(), (i + 1).toShort()))
-        }
-        return MeshData(verts.toFloatArray(), idx.toShortArray())
-    }
-
     /** Thin semicircular arc ribbon on Z=0 facing -X (for Snooker "D" outline). */
     fun semiArcNegX(radius: Float, width: Float, segs: Int = 32): MeshData {
         val rIn = (radius - width * 0.5f).coerceAtLeast(0.001f)
