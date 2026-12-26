@@ -186,14 +186,14 @@ object MarbleRaceEngine {
                 while (s < TRACK_LEN - 4.5f) {
                     when (toggle % 3) {
                         0 -> {
-                            val side = if (rng.nextBoolean()) -0.34f else 0.34f
-                            out.add(Obstacle(s, side, halfLen = 0.20f, halfW = 0.20f, kind = ObstacleKind.BUMPER))
+                            val side = if (rng.nextBoolean()) -0.36f else 0.36f
+                            out.add(Obstacle(s, side, halfLen = 0.18f, halfW = 0.18f, kind = ObstacleKind.BUMPER))
                             out.add(Obstacle(s + 1.5f, -side, halfLen = 0.65f, halfW = 0.28f, kind = ObstacleKind.BOOST))
                         }
                         1 -> {
-                            // Real chicane gate blocking 62% of the left lane
+                            // Real chicane gate blocking ~56% of one lane (open gap ~0.84m)
                             val left = rng.nextBoolean()
-                            val wallW = preset.halfW * 0.60f
+                            val wallW = preset.halfW * 0.56f
                             out.add(
                                 Obstacle(
                                     s,
@@ -205,57 +205,58 @@ object MarbleRaceEngine {
                             )
                         }
                         else -> {
-                            out.add(Obstacle(s, -0.40f, 0.21f, 0.21f, ObstacleKind.BUMPER))
-                            out.add(Obstacle(s, 0.40f, 0.21f, 0.21f, ObstacleKind.BUMPER))
+                            out.add(Obstacle(s, -0.42f, 0.18f, 0.18f, ObstacleKind.BUMPER))
+                            out.add(Obstacle(s, 0.42f, 0.18f, 0.18f, ObstacleKind.BUMPER))
                         }
                     }
                     toggle++
-                    s += 3.9f + rng.nextFloat() * 0.9f
+                    s += 4.0f + rng.nextFloat() * 0.9f
                 }
             }
             TrackPreset.SPLIT_CANYON -> {
                 // Three dramatic long dual-lane islands separating the pack physically!
                 var s = 6.2f
                 while (s < TRACK_LEN - 7.5f) {
-                    out.add(Obstacle(s, 0f, halfLen = 2.15f, halfW = 0.18f, kind = ObstacleKind.DIVIDER))
+                    out.add(Obstacle(s, 0f, halfLen = 2.15f, halfW = 0.16f, kind = ObstacleKind.DIVIDER))
                     val fastLeft = rng.nextBoolean()
-                    // Fast boost lane vs bumper risk lane
-                    out.add(Obstacle(s, if (fastLeft) -0.68f else 0.68f, halfLen = 0.78f, halfW = 0.30f, kind = ObstacleKind.BOOST))
-                    out.add(Obstacle(s - 0.8f, if (fastLeft) 0.68f else -0.68f, halfLen = 0.22f, halfW = 0.22f, kind = ObstacleKind.BUMPER))
-                    out.add(Obstacle(s + 0.9f, if (fastLeft) 0.56f else -0.56f, halfLen = 0.22f, halfW = 0.22f, kind = ObstacleKind.BUMPER))
+                    // Fast boost lane vs bumper risk lane (guaranteed > 0.38m gaps on both sides of bumpers)
+                    out.add(Obstacle(s, if (fastLeft) -0.70f else 0.70f, halfLen = 0.78f, halfW = 0.30f, kind = ObstacleKind.BOOST))
+                    out.add(Obstacle(s - 0.9f, if (fastLeft) 0.72f else -0.72f, halfLen = 0.18f, halfW = 0.18f, kind = ObstacleKind.BUMPER))
+                    out.add(Obstacle(s + 1.0f, if (fastLeft) 0.72f else -0.72f, halfLen = 0.18f, halfW = 0.18f, kind = ObstacleKind.BUMPER))
                     s += 8.6f
                 }
             }
             TrackPreset.PINBALL -> {
-                var s = 4.2f
+                var s = 4.4f
                 var row = 0
                 while (s < TRACK_LEN - 4.5f) {
                     if (row % 2 == 0) {
-                        out.add(Obstacle(s, -0.58f, 0.22f, 0.22f, ObstacleKind.BUMPER))
-                        out.add(Obstacle(s, 0.0f, 0.22f, 0.22f, ObstacleKind.BUMPER))
-                        out.add(Obstacle(s, 0.58f, 0.22f, 0.22f, ObstacleKind.BUMPER))
+                        // 0.34m clear gap between every bumper and to both outer walls (> 0.23m marble diameter)
+                        out.add(Obstacle(s, -0.68f, 0.17f, 0.17f, ObstacleKind.BUMPER))
+                        out.add(Obstacle(s, 0.0f, 0.17f, 0.17f, ObstacleKind.BUMPER))
+                        out.add(Obstacle(s, 0.68f, 0.17f, 0.17f, ObstacleKind.BUMPER))
                     } else {
-                        out.add(Obstacle(s, -0.32f, 0.22f, 0.22f, ObstacleKind.BUMPER))
-                        out.add(Obstacle(s, 0.32f, 0.22f, 0.22f, ObstacleKind.BUMPER))
-                        if (rng.nextFloat() < 0.55f) {
-                            out.add(Obstacle(s + 1.3f, (rng.nextFloat() - 0.5f) * 1.1f, 0.68f, 0.28f, ObstacleKind.BOOST))
+                        out.add(Obstacle(s, -0.44f, 0.18f, 0.18f, ObstacleKind.BUMPER))
+                        out.add(Obstacle(s, 0.44f, 0.18f, 0.18f, ObstacleKind.BUMPER))
+                        if (rng.nextFloat() < 0.60f) {
+                            out.add(Obstacle(s + 1.3f, (rng.nextFloat() - 0.5f) * 1.0f, 0.68f, 0.28f, ObstacleKind.BOOST))
                         }
                     }
                     row++
-                    s += 3.1f
+                    s += 3.2f
                 }
             }
             TrackPreset.SPIRAL -> {
-                // Tight alternating chicane slalom walls with boosts on the apexes
+                // Tight alternating chicane slalom walls (~54% width) with boosts on the apexes
                 var s = 4.5f
                 var left = true
                 while (s < TRACK_LEN - 4.5f) {
-                    val wallW = preset.halfW * 0.58f
+                    val wallW = preset.halfW * 0.54f
                     out.add(
                         Obstacle(
                             s,
                             if (left) -preset.halfW + wallW else preset.halfW - wallW,
-                            halfLen = 0.19f,
+                            halfLen = 0.18f,
                             halfW = wallW,
                             kind = if (left) ObstacleKind.CHICANE_L else ObstacleKind.CHICANE_R,
                         ),
@@ -263,14 +264,14 @@ object MarbleRaceEngine {
                     out.add(
                         Obstacle(
                             s + 1.6f,
-                            if (left) preset.halfW * 0.42f else -preset.halfW * 0.42f,
+                            if (left) preset.halfW * 0.44f else -preset.halfW * 0.44f,
                             halfLen = 0.66f,
                             halfW = 0.28f,
                             kind = ObstacleKind.BOOST,
                         ),
                     )
                     left = !left
-                    s += 4.0f
+                    s += 4.1f
                 }
             }
         }
@@ -373,7 +374,10 @@ object MarbleRaceEngine {
                                     vLat -= 1.88f * vn * nl
                                 }
                                 vS += ns * 2.4f
-                                vLat += nl * 2.6f
+                                val sideBias = if (abs(nl) < 0.25f) {
+                                    if (lat >= ob.lat) 1.0f else -1.0f
+                                } else nl
+                                vLat += sideBias * 2.6f
                                 obs[oi] = ob.copy(hitFlash = 1.0f)
                                 bumperHit = true
                             }
@@ -413,12 +417,16 @@ object MarbleRaceEngine {
                                 lat += nl * pen
                                 val vn = vS * ns + vLat * nl
                                 if (vn < 0f) {
-                                    val e = 0.78f
+                                    val e = 0.76f
                                     vS -= (1f + e) * vn * ns
                                     vLat -= (1f + e) * vn * nl
-                                    // Prevent dead stalls right against flat upstream divider faces
-                                    if (abs(ns) > 0.7f && abs(vLat) < 0.8f) {
-                                        vLat += if (lat >= ob.lat) 1.35f else -1.35f
+                                    // Guide cleanly toward the open lane after flat upstream hits
+                                    if (abs(ns) > 0.6f) {
+                                        vLat += when (ob.kind) {
+                                            ObstacleKind.CHICANE_L -> 2.1f
+                                            ObstacleKind.CHICANE_R -> -2.1f
+                                            else -> if (lat >= ob.lat) 1.75f else -1.75f
+                                        }
                                     }
                                 }
                                 obs[oi] = ob.copy(hitFlash = 0.85f)
