@@ -242,6 +242,25 @@ class CameraRig(
             return cam((hi * userZoom).coerceIn(0.95f, 6f))
         }
 
+        /** Whole table upright (long side up the screen), clear of the HUD. */
+        fun fitTable(aspect: Float): OrbitCamera {
+            fun cam(d: Float) = OrbitCamera(yawRad = Math.PI.toFloat(), pitchRad = 1.53f, distance = d, target = Vec3(0f, 0f, 0.02f))
+            var lo = 1.2f
+            var hi = 9f
+            repeat(16) {
+                val mid = (lo + hi) / 2f
+                val c = cam(mid)
+                val fits = listOf(-1f, 1f).all { sx ->
+                    listOf(-1f, 1f).all { sy ->
+                        val p = c.projectToScreen(Vec3(sx * 0.98f, sy * 0.54f, 0.06f), 1000f * aspect, 1000f)
+                        p != null && p.first / (1000f * aspect) in 0.03f..0.97f && p.second / 1000f in 0.19f..0.83f
+                    }
+                }
+                if (fits) hi = mid else lo = mid
+            }
+            return cam(hi)
+        }
+
         // ───────── Trajectory-aware cinematic shot director ─────────
 
         /**

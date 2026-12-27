@@ -50,6 +50,8 @@ data class Pool3DSceneState(
     val aimEndX: Float = 0f,
     val aimEndY: Float = 0f,
     val showGhost: Boolean = false,
+    val wrongAim: Boolean = false,
+    val glow: List<Pair<Float, Float>> = emptyList(),
     val landX: Float = Float.NaN,
     val landY: Float = Float.NaN,
     val hasAimEnd: Boolean = false,
@@ -300,10 +302,11 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         callDecalMesh = GpuMesh(Mesh3D.quadXY(0.46f, 0.138f, 1f, 1f))
 
         // Crisp solid walnut rail segments meeting the flush pocket housings with ZERO gaps!
-        val railBox = Mesh3D.box(halfLongLen, railW, railH)
+        val woodW = railW - Pool3D.CUSHION_D.toFloat() // wood starts behind the cushion
+        val railBox = Mesh3D.box(halfLongLen, woodW, railH)
         railHalfLongLMesh = GpuMesh(railBox)
         railHalfLongRMesh = GpuMesh(railBox)
-        railShortMesh = GpuMesh(Mesh3D.box(shortLen, railW, railH))
+        railShortMesh = GpuMesh(Mesh3D.box(shortLen, woodW, railH))
 
         trimHalfLongMesh = GpuMesh(Mesh3D.box(halfLongLen, trimW, railH + 0.001f))
         trimShortMesh = GpuMesh(Mesh3D.box(trimW, shortLen, railH + 0.001f))
@@ -341,7 +344,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                     limit(c, if (side) sideGap else railW - offX, if (side) sideGap else cornerGap + offX),
                     limit(n, railW - offY, if (side) 0.012f else cornerGap + offY),
                 )
-                val t = radius?.coerceAtMost(bound) ?: bound
+                val t = radius?.coerceAtMost(bound) ?: bound.coerceAtMost(r + 0.055f) // rounded cap
                 return px.toFloat() + sx * c * t to py.toFloat() + sy * n * t
             }
             val steps = 24
@@ -509,8 +512,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         val cornerGap = 0.056f
         val sideGap = 0.050f
         val segCenterX = (s.halfW - cornerGap + sideGap) * 0.5f
-        val longRailY = s.halfH + railW * 0.5f
-        val shortRailX = s.halfW + railW * 0.5f
+        val longRailY = s.halfH + (railW + Pool3D.CUSHION_D.toFloat()) * 0.5f
+        val shortRailX = s.halfW + (railW + Pool3D.CUSHION_D.toFloat()) * 0.5f
         val trimLongY = s.halfH + railW + 0.003f
         val trimShortX = s.halfW + railW + 0.003f
 
@@ -530,7 +533,6 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         for ((i, p) in Pool3D.POCKETS.withIndex()) {
             val px = p.first.toFloat()
             val py = p.second.toFloat()
-            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0009f), 0, 0.010f, 0.010f, 0.011f, 0.02f, 6f, 0f)
             drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
             val (cast, liner) = pocketHardware[i]
             val tMat = Mat4.translate(0f, 0f, railZ)
@@ -546,7 +548,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         for (i in 1..7) {
             if (i == 4) continue
             val dx = -s.halfW + s.halfW * 2f * (i / 8f)
-            drawMesh(diamondMesh, Mat4.translate(dx, s.halfH + railW * 0.5f, dTopZ), 0, 0.80f, 0.68f, 0.42f, 0.62f, 52f, 0.24f, metallic = 0.65f)
+            drawMesh(diamondMesh, Mat4.translate(dx, s.halfH + (railW + Pool3D.CUSHION_D.toFloat()) * 0.5f, dTopZ), 0, 0.80f, 0.68f, 0.42f, 0.62f, 52f, 0.24f, metallic = 0.65f)
             drawMesh(diamondMesh, Mat4.translate(dx, -s.halfH - railW * 0.5f, dTopZ), 0, 0.80f, 0.68f, 0.42f, 0.62f, 52f, 0.24f, metallic = 0.65f)
         }
         drawMesh(
@@ -627,7 +629,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                     drawMesh(
                         ringMesh,
                         Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)),
-                        0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, if (s.showGhost) 0.34f else 0f,
+                        0, if (s.wrongAim) 1f else 0.98f, if (s.wrongAim) 0.12f else 0.96f, if (s.wrongAim) 0.08f else 0.92f, 0f, 4f, 0f, 0f, if (s.wrongAim) 0.7f else if (s.showGhost) 0.34f else 0f,
                     )
                 } else {
                     val dx = s.aimEndX - cue.x
@@ -645,9 +647,12 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                         drawMesh(
                             ringMesh,
                             Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)),
-                            0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, if (s.showGhost) 0.34f else 0f,
+                            0, if (s.wrongAim) 1f else 0.98f, if (s.wrongAim) 0.12f else 0.96f, if (s.wrongAim) 0.08f else 0.92f, 0f, 4f, 0f, 0f, if (s.wrongAim) 0.7f else if (s.showGhost) 0.34f else 0f,
                         )
                     }
+                }
+                s.glow.forEach { (gx, gy) ->
+                    drawMesh(ringMesh, Mat4.multiply(Mat4.translate(gx, gy, 0.0021f), Mat4.scale(s.ballR * 1.55f, s.ballR * 1.55f, 1f)), 0, 1f, 0.82f, 0.2f, 0f, 4f, 0f, 0f, 0.5f)
                 }
                 if (!s.landX.isNaN()) {
                     drawMesh(ringMesh, Mat4.multiply(Mat4.translate(s.landX, s.landY, 0.0026f), Mat4.scale(s.ballR, s.ballR, 1f)), 0, 1f, 0.45f, 0.1f, 0f, 4f, 0f, 0f, 0.55f)

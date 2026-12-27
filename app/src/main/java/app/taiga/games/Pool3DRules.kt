@@ -14,6 +14,30 @@ import kotlin.math.hypot
  * - ROTATION (2P): 15-ball lowest-ball-first, ball-number points, first to 61 wins
  * - KILLER (2–5P): 3 lives each, pot any ball to stay safe, miss/foul loses a life, last alive wins
  */
+/** Balls that may legally be struck first this turn. Empty means anything goes. */
+fun legalTargets(state: Pool3DRules.MatchState, balls: List<Pool3D.Ball>): Set<Int> {
+    val on = balls.filter { it.id != 0 && it.status == Pool3D.BallStatus.ON_TABLE }.map { it.id }.toSet()
+    val me = state.currentPlayer
+    return when (state.mode) {
+        Pool3DRules.GameMode.EIGHT_BALL, Pool3DRules.GameMode.EIGHT_BALL_2V2 -> {
+            val mine = when (state.groups[me]) {
+                Pool3DRules.Group.SOLIDS -> on.filter { it in 1..7 }
+                Pool3DRules.Group.STRIPES -> on.filter { it in 9..15 }
+                else -> return on - 8
+            }.toSet()
+            mine.ifEmpty { on intersect setOf(8) }
+        }
+        Pool3DRules.GameMode.CUTTHROAT -> on - state.assignedBalls[me].orEmpty().toSet()
+        Pool3DRules.GameMode.NINE_BALL, Pool3DRules.GameMode.ROTATION -> setOfNotNull(on.minOrNull())
+        Pool3DRules.GameMode.SNOOKER -> {
+            val colours = on.filter { it in 202..207 }.toSet()
+            val reds = on.filter { it in 101..115 }.toSet()
+            if (state.snookerNeedColor) colours else reds.ifEmpty { setOfNotNull(colours.minOrNull()) }
+        }
+        Pool3DRules.GameMode.KILLER -> emptySet()
+    }
+}
+
 object Pool3DRules {
     enum class GameMode(val label: String, val playerCount: Int, val minPlayers: Int = playerCount, val maxPlayers: Int = playerCount) {
         EIGHT_BALL("8-BALL", 2, 2, 2),
