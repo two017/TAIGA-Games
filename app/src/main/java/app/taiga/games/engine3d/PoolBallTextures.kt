@@ -214,7 +214,7 @@ object PoolBallTextures {
         var x = -h
         while (x < w + h) {
             c.drawLine(x.toFloat(), 0f, (x - h).toFloat(), h.toFloat(), p)
-            x += 30
+            x += 32
         }
         return bmp
     }

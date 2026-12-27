@@ -59,14 +59,42 @@ object Pool3D {
     fun isInSnookerD(x: Double, y: Double): Boolean =
         x <= SNOOKER_HEAD_X + 1e-6 && hypot(x - SNOOKER_HEAD_X, y) <= D_RADIUS + 1e-6
 
+    // Pocket centres sit back in the rail. Physics and rendering both read this spec.
     val POCKETS = listOf(
-        -HALF_W to -HALF_H,
-        0.0 to -HALF_H - 0.008,
-        HALF_W to -HALF_H,
-        -HALF_W to HALF_H,
-        0.0 to HALF_H + 0.008,
-        HALF_W to HALF_H,
+        -HALF_W - 0.012 to -HALF_H - 0.012,
+        0.0 to -HALF_H - 0.030,
+        HALF_W + 0.012 to -HALF_H - 0.012,
+        -HALF_W - 0.012 to HALF_H + 0.012,
+        0.0 to HALF_H + 0.030,
+        HALF_W + 0.012 to HALF_H + 0.012,
     )
+    const val CUSHION_D = 0.024
+
+    private fun pocketScale(ballR: Double) = if (ballR < 0.025) 0.75 else 1.0
+
+    fun captureRadius(pocket: Int, ballR: Double): Double =
+        (if (pocket == 1 || pocket == 4) 0.050 else 0.064) * pocketScale(ballR)
+
+    /** Cushion footprints as [nose A, nose B, back B, back A]; the slanted ends are the pocket jaws. */
+    fun cushions(ballR: Double): List<List<Pair<Double, Double>>> {
+        val corner = 0.072 * pocketScale(ballR)
+        val side = 0.056 * pocketScale(ballR)
+        val out = mutableListOf<List<Pair<Double, Double>>>()
+        for (s in listOf(-1.0, 1.0)) {
+            for (t in listOf(-1.0, 1.0)) {
+                out.add(listOf(
+                    s * side to t * HALF_H, s * (HALF_W - corner) to t * HALF_H,
+                    s * (HALF_W - corner + 0.018) to t * (HALF_H + CUSHION_D), s * (side - 0.006) to t * (HALF_H + CUSHION_D),
+                ))
+            }
+            val end = HALF_H - corner
+            out.add(listOf(
+                s * HALF_W to -end, s * HALF_W to end,
+                s * (HALF_W + CUSHION_D) to end + 0.018, s * (HALF_W + CUSHION_D) to -end - 0.018,
+            ))
+        }
+        return out
+    }
 
     enum class BallStatus { ON_TABLE, POCKETED, OFF_TABLE }
 
@@ -146,6 +174,7 @@ object Pool3D {
         val objPoints: List<Pair<Float, Float>>,
         val deflectPoints: List<Pair<Float, Float>>,
         val pocketPos: Pair<Float, Float>?,
+        val landing: Pair<Float, Float>? = null,
     )
 
     // ───────── Setup presets ─────────
@@ -316,15 +345,6 @@ object Pool3D {
 
     // ───────── Cue obstruction solver (rail & blocking balls) ─────────
 
-    private fun isPocketGapOnRail(x: Double, y: Double): Boolean {
-        val cornerGap = 0.068
-        val sideGap = 0.056
-        val nearCorner = (abs(abs(x) - HALF_W) < 0.025 && abs(abs(y) - HALF_H) < cornerGap) ||
-            (abs(abs(y) - HALF_H) < 0.025 && abs(abs(x) - HALF_W) < cornerGap)
-        val nearSide = abs(abs(y) - HALF_H) < 0.025 && abs(x) < sideGap
-        return nearCorner || nearSide
-    }
-
     /**
      * Ray-casts the cue shaft backwards from the cue ball along aimYaw:
      * - Near a solid rail (not over a pocket mouth): forces enough pitch so the shaft physically clears
@@ -359,9 +379,7 @@ object Pool3D {
             else -> Double.POSITIVE_INFINITY
         }
         val dRail = min(tx, ty)
-        val hx = cue.x + bx * dRail
-        val hy = cue.y + by * dRail
-        if (dRail in 0.001..0.85 && !isPocketGapOnRail(hx, hy)) {
+        if (dRail in 0.001..0.85) {
             val shaftR = 0.007
             val clampedTip = tipYHint.coerceIn(-0.75, 0.72)
             // Compute clearance height from the actual strike point on the cue ball up to rail lip
@@ -473,6 +491,7 @@ object Pool3D {
         val cueIdx = state.indexOfFirst { it.id == 0 }
         state[cueIdx] = cue.copy(vx = vx0, vy = vy0, vz = vz0, wx = wx0, wy = wy0, wz = wz0)
 
+        val cushionEdges = cushions(ballR).flatMap { f -> listOf(f[3] to f[0], f[0] to f[1], f[1] to f[2]) }
         val frames = mutableListOf<List<BallSnap>>()
         val events = mutableListOf<ShotEvent>()
         val clearedIds = mutableSetOf<Int>()
@@ -561,19 +580,11 @@ object Pool3D {
                 val railH = railHeightFor(ballR)
                 var status = b.status
                 val isSnookerBall = ballR < 0.025
-                val cornerCapR = if (isSnookerBall) 0.044 else 0.056
-                val sideCapHalfW = if (isSnookerBall) 0.036 else 0.044
-                val sideDepthY = HALF_H - ballR * 0.56
                 if (z < railH * 0.96 + ballR * 0.28) {
-                    val pIdx = POCKETS.indexOfFirst { (px0, py0) ->
-                        val isSide = abs(px0) < 0.01
-                        if (isSide) {
-                            abs(x - px0) < sideCapHalfW && abs(y) > sideDepthY && y * py0 > 0.0
-                        } else {
-                            hypot(x - px0, y - py0) < cornerCapR
-                        }
+                    val pIdx = POCKETS.indices.firstOrNull {
+                        hypot(x - POCKETS[it].first, y - POCKETS[it].second) < captureRadius(it, ballR)
                     }
-                    if (pIdx >= 0) {
+                    if (pIdx != null) {
                         status = BallStatus.POCKETED
                         pocketDrops[b.id] = floatArrayOf(pIdx.toFloat(), x.toFloat(), y.toFloat(), 0.02f)
                         events.add(ShotEvent.Pocketed(b.id, pIdx))
@@ -581,73 +592,51 @@ object Pool3D {
                     }
                 }
 
-                // 3. Cushion bounce, wooden rail-top rebound, OR fly cleanly off the outer table edge!
-                if (status == BallStatus.ON_TABLE) {
-                    val xLimit = HALF_W - ballR
-                    val yLimit = HALF_H - ballR
-                    val offX = HALF_W + RAIL_W + ballR * 0.55
-                    val offY = HALF_H + RAIL_W + ballR * 0.55
-                    val clearsRail = z > railH + ballR * 0.35
-                    val overWoodRail = (abs(x) > HALF_W && abs(x) <= HALF_W + RAIL_W) ||
-                        (abs(y) > HALF_H && abs(y) <= HALF_H + RAIL_W)
-                    val overPocketMouth = POCKETS.any { (px0, py0) ->
-                        if (abs(px0) < 0.01) abs(x - px0) < sideCapHalfW * 1.15 && abs(y - py0) < ballR * 2.2
-                        else hypot(x - px0, y - py0) < cornerCapR * 1.18
-                    }
-
-                    if (abs(x) > offX || abs(y) > offY) {
-                        status = BallStatus.OFF_TABLE
-                        events.add(ShotEvent.OffTable(b.id))
-                        events.add(ShotEvent.Foul(if (b.id == 0) "CUE OFF TABLE" else "BALL #${b.id} OFF TABLE"))
-                    } else if (overWoodRail && !overPocketMouth && z <= RAIL_TOP_Z + ballR && z >= RAIL_TOP_Z - ballR * 0.35 && vz < 0.0) {
-                        // Landing on top of the walnut rail: bounce off the wood instead of clipping through!
-                        z = RAIL_TOP_Z + ballR
-                        vz = -vz * 0.56
-                        vx *= 0.96
-                        vy *= 0.96
-                        // Gently nudge inward if near the inner bevel lip so rail skims can drop back onto felt
-                        if (abs(x) in HALF_W..(HALF_W + 0.032)) vx -= (if (x > 0) 0.45 else -0.45)
-                        if (abs(y) in HALF_H..(HALF_H + 0.032)) vy -= (if (y > 0) 0.45 else -0.45)
+                // 3. Cushion noses and jaws
+                if (status == BallStatus.ON_TABLE && z <= railH + ballR * 0.35) {
+                    for ((p, q) in cushionEdges) {
+                        val ex = q.first - p.first
+                        val ey = q.second - p.second
+                        val t = (((x - p.first) * ex + (y - p.second) * ey) / (ex * ex + ey * ey)).coerceIn(0.0, 1.0)
+                        val cx = p.first + ex * t
+                        val cy = p.second + ey * t
+                        val d = hypot(x - cx, y - cy)
+                        if (d >= ballR || d < 1e-9) continue
+                        val nx = (x - cx) / d
+                        val ny = (y - cy) / d
+                        x = cx + nx * ballR
+                        y = cy + ny * ballR
+                        val vn = vx * nx + vy * ny
+                        if (vn >= 0.0) continue
+                        val tx = -ny
+                        val ty = nx
+                        val vt = (vx * tx + vy * ty) * RAIL_TANGENT_KEEP + wz * ballR * 0.28
+                        val oldVx = vx
+                        val oldVy = vy
+                        vx = -vn * E_RAIL * nx + vt * tx
+                        vy = -vn * E_RAIL * ny + vt * ty
+                        val lever = (railH - ballR).coerceAtLeast(0.0) / (0.4 * ballR * ballR)
+                        wx -= lever * (vy - oldVy)
+                        wy += lever * (vx - oldVx)
+                        val fix = ((-vy / ballR) * tx + (vx / ballR) * ty - (wx * tx + wy * ty)) * 0.55
+                        wx += fix * tx
+                        wy += fix * ty
+                        wz *= 0.58
                         events.add(ShotEvent.RailHit(b.id))
                         if (b.id != 0) breakRailIds.add(b.id)
                         if (firstHitId != null) railAfterContactIds.add(b.id)
-                    } else {
-                        if (x < -xLimit || x > xLimit) {
-                            if (!clearsRail && !overPocketMouth) {
-                                val oldVx = vx
-                                x = x.coerceIn(-xLimit, xLimit)
-                                vx = -oldVx * E_RAIL
-                                val dvx = vx - oldVx
-                                val noseZ = (railH - ballR).coerceAtLeast(0.0)
-                                wy += (noseZ * dvx) / (0.4 * ballR * ballR)
-                                val targetWy = vx / ballR
-                                wy = wy * 0.45 + targetWy * 0.55
-                                val railSign = if (x > 0) 1.0 else -1.0
-                                vy = vy * RAIL_TANGENT_KEEP - wz * ballR * 0.28 * railSign
-                                wz *= 0.58
-                                events.add(ShotEvent.RailHit(b.id))
-                                if (b.id != 0) breakRailIds.add(b.id)
-                                if (firstHitId != null) railAfterContactIds.add(b.id)
-                            }
-                        }
-                        if (y < -yLimit || y > yLimit) {
-                            if (!clearsRail && !overPocketMouth) {
-                                val oldVy = vy
-                                y = y.coerceIn(-yLimit, yLimit)
-                                vy = -oldVy * E_RAIL
-                                val dvy = vy - oldVy
-                                val noseZ = (railH - ballR).coerceAtLeast(0.0)
-                                wx += -(noseZ * dvy) / (0.4 * ballR * ballR)
-                                val targetWx = -vy / ballR
-                                wx = wx * 0.45 + targetWx * 0.55
-                                val railSign = if (y > 0) 1.0 else -1.0
-                                vx = vx * RAIL_TANGENT_KEEP + wz * ballR * 0.28 * railSign
-                                wz *= 0.58
-                                events.add(ShotEvent.RailHit(b.id))
-                                if (b.id != 0) breakRailIds.add(b.id)
-                                if (firstHitId != null) railAfterContactIds.add(b.id)
-                            }
-                        }
+                    }
+                }
+
+                // 4. Coming down anywhere on or past the rail is off the table
+                if (status == BallStatus.ON_TABLE) {
+                    val past = abs(x) > HALF_W + ballR * 0.3 || abs(y) > HALF_H + ballR * 0.3
+                    val atPocket = POCKETS.any { hypot(x - it.first, y - it.second) < 0.09 }
+                    val farOut = abs(x) > HALF_W + RAIL_W || abs(y) > HALF_H + RAIL_W
+                    if (farOut || (past && !atPocket && vz <= 0.0 && z <= RAIL_TOP_Z + ballR)) {
+                        status = BallStatus.OFF_TABLE
+                        events.add(ShotEvent.OffTable(b.id))
+                        events.add(ShotEvent.Foul(if (b.id == 0) "CUE OFF TABLE" else "BALL #${b.id} OFF TABLE"))
                     }
                 }
 
@@ -675,7 +664,7 @@ object Pool3D {
                     }
                 }
 
-                if (status == BallStatus.ON_TABLE && (hypot(vx, vy) > 0.015 || abs(vz) > 0.02 || z > ballR + 0.002 || abs(wz) > 0.25)) {
+                if (status == BallStatus.ON_TABLE && (hypot(vx, vy) > 0.015 || abs(vz) > 0.02 || z > ballR + 0.002 || abs(wz) > 0.25 || hypot(vx - wy * ballR, vy + wx * ballR) > 0.03)) {
                     anyMoving = true
                 }
                 state[i] = b.copy(
@@ -796,7 +785,8 @@ object Pool3D {
             events.add(ShotEvent.Foul("NO BALL HIT"))
         }
 
-        return ShotResult(frames, state, events, maxCueZ, clearedIds, firstHitId, breakRailIds, railAfterContactIds)
+        val rest = state.map { it.copy(vx = 0.0, vy = 0.0, vz = 0.0, wx = 0.0, wy = 0.0, wz = 0.0) }
+        return ShotResult(frames, rest, events, maxCueZ, clearedIds, firstHitId, breakRailIds, railAfterContactIds)
     }
 
     /**
@@ -865,20 +855,17 @@ object Pool3D {
             }
         }
 
-        fun simplify(pts: List<Pair<Float, Float>>, minSeg: Float = 0.025f, maxPts: Int = 24): List<Pair<Float, Float>> {
+        fun simplify(pts: List<Pair<Float, Float>>): List<Pair<Float, Float>> {
             if (pts.size <= 2) return pts
-            val out = mutableListOf(pts.first())
-            var last = pts.first()
-            for (i in 1 until pts.lastIndex) {
-                val p = pts[i]
-                if (hypot(p.first - last.first, p.second - last.second) >= minSeg) {
-                    out.add(p)
-                    last = p
-                    if (out.size >= maxPts - 1) break
-                }
-            }
-            out.add(pts.last())
-            return out
+            val a = pts.first()
+            val z = pts.last()
+            val dx = z.first - a.first
+            val dy = z.second - a.second
+            val len = hypot(dx, dy).coerceAtLeast(1e-5f)
+            fun off(p: Pair<Float, Float>) = kotlin.math.abs((p.first - a.first) * dy - (p.second - a.second) * dx) / len
+            val far = (1 until pts.lastIndex).maxByOrNull { off(pts[it]) }!!
+            if (off(pts[far]) < 0.008f) return listOf(a, z)
+            return simplify(pts.subList(0, far + 1)) + simplify(pts.subList(far, pts.size)).drop(1)
         }
 
         // White cue approach path up to contactIdx (using pre-impact cue center!)
@@ -888,7 +875,7 @@ object Pool3D {
             val c = frames[i].firstOrNull { it.id == 0 } ?: break
             cueRaw.add(c.x to c.y)
         }
-        val cuePts = simplify(cueRaw, minSeg = 0.03f, maxPts = 20)
+        val cuePts = simplify(cueRaw)
         val hitX = hitPreCue?.x ?: cuePts.last().first
         val hitY = hitPreCue?.y ?: cuePts.last().second
         val hitIsBall = hitId != null && contactIdx <= frames.lastIndex
@@ -921,7 +908,7 @@ object Pool3D {
                     raw.add(ex to ey)
                 }
             }
-            simplify(raw, minSeg = 0.024f, maxPts = 16)
+            simplify(raw)
         } else emptyList()
 
         val deflectPts = run {
@@ -936,7 +923,7 @@ object Pool3D {
                 prev = pt
                 if (dist > 0.28f || c.status != BallStatus.ON_TABLE) break
             }
-            simplify(raw, minSeg = 0.022f, maxPts = 14)
+            simplify(raw)
         }
 
         val pocketPos = if (objPts.size >= 2) {
@@ -960,6 +947,11 @@ object Pool3D {
                 ?.let { it.first to it.second }
         } else null
 
+        val landing = (1 until frames.size).firstNotNullOfOrNull { i ->
+            val a = frames[i - 1].firstOrNull { it.id == 0 }
+            val c = frames[i].firstOrNull { it.id == 0 }
+            if (a != null && c != null && a.z > ballR + 0.006 && c.z <= ballR + 0.002) c.x to c.y else null
+        }
         return AimPreview(
             cuePoints = cuePts,
             hitX = hitX,
@@ -968,8 +960,7 @@ object Pool3D {
             hitBallId = if (hitIsBall) hitId else null,
             objPoints = objPts,
             deflectPoints = deflectPts,
-            pocketPos = pocketPos,
-        )
+            pocketPos = pocketPos, landing = landing)
     }
 
     private fun snap(

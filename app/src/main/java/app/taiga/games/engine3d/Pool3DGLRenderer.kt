@@ -1,5 +1,6 @@
 package app.taiga.games.engine3d
 
+import app.taiga.games.Pool3D
 import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
@@ -48,6 +49,9 @@ data class Pool3DSceneState(
     val accentRgb: FloatArray = floatArrayOf(1f, 0.24f, 0f),
     val aimEndX: Float = 0f,
     val aimEndY: Float = 0f,
+    val showGhost: Boolean = false,
+    val landX: Float = Float.NaN,
+    val landY: Float = Float.NaN,
     val hasAimEnd: Boolean = false,
     val objEndX: Float = 0f,
     val objEndY: Float = 0f,
@@ -159,23 +163,19 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
     private lateinit var railShortMesh: GpuMesh
     private lateinit var trimHalfLongMesh: GpuMesh
     private lateinit var trimShortMesh: GpuMesh
-    private lateinit var cushionHalfLongLMesh: GpuMesh
-    private lateinit var cushionHalfLongRMesh: GpuMesh
-    private lateinit var cushionShortMesh: GpuMesh
     private lateinit var apronMesh: GpuMesh
     private lateinit var apronEndSlotMesh: GpuMesh
     private lateinit var legMesh: GpuMesh
     private lateinit var footMesh: GpuMesh
     private lateinit var pocketWellMesh: GpuMesh
     private lateinit var pocketHoleMesh: GpuMesh
-    private lateinit var cornerCastMesh: GpuMesh
-    private lateinit var sideCastMesh: GpuMesh
-    private lateinit var cornerLeatherMesh: GpuMesh
-    private lateinit var sideLeatherMesh: GpuMesh
     private lateinit var chalkMesh: GpuMesh
     private lateinit var diamondMesh: GpuMesh
     private lateinit var shadowMesh: GpuMesh
     private lateinit var cueShadowMesh: GpuMesh
+    private lateinit var cushionMeshes: List<GpuMesh>
+    private lateinit var snookerCushionMeshes: List<GpuMesh>
+    private lateinit var pocketHardware: List<Pair<List<GpuMesh>, List<GpuMesh>>>
     private lateinit var cueShaftMesh: GpuMesh
     private lateinit var cueButtMesh: GpuMesh
     private lateinit var cueFerruleMesh: GpuMesh
@@ -310,63 +310,49 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
 
         // Cushion rubber noses cleanly aligned inside the rail segments
         val cushH = railTopZ * 0.72f
-        // Jaws: the nose is cut back further than the rubber's rear, opening the pocket mouth
-        val jaw = 0.018f
-        val face = hh - 0.002f
-        val back = hh + 0.018f
-        fun longCushion(sx: Float) = Mesh3D.prism(
-            listOf(sx * (sideGap + 0.010f) to face, sx * (hw - cornerGap - jaw) to face,
-                sx * (hw - cornerGap) to back, sx * sideGap to back),
-            cushH,
-        )
-        cushionHalfLongLMesh = GpuMesh(longCushion(-1f))
-        cushionHalfLongRMesh = GpuMesh(longCushion(1f))
-        val end = hh - cornerGap
-        cushionShortMesh = GpuMesh(
-            Mesh3D.prism(listOf(-(end - jaw) to -0.010f, (end - jaw) to -0.010f, end to 0.010f, -end to 0.010f), cushH),
-        )
         apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 1.98f, hh * 2f + railW * 1.98f, 0.17f))
-        pocketWellMesh = GpuMesh(Mesh3D.pocketWell(0.048f, 0.11f, 24))
-        pocketHoleMesh = GpuMesh(Mesh3D.discXY(0.047f, 24))
+        pocketWellMesh = GpuMesh(Mesh3D.pocketWell(0.049f, 0.11f, 24))
+        pocketHoleMesh = GpuMesh(Mesh3D.discXY(0.050f, 32))
 
-        // Flush satin-brass corner housings matching the exact rail rectangle perimeter (ZERO overhang!)
-        cornerCastMesh = GpuMesh(
-            Mesh3D.flushCornerPocketCap(
-                innerR = 0.062f,
-                outerR = railW + 0.008f,
-                cutBack = cornerGap,
-                height = railH + 0.001f,
-                segs = 24,
-            ),
-        )
-        cornerLeatherMesh = GpuMesh(
-            Mesh3D.flushCornerPocketCap(
-                innerR = 0.045f,
-                outerR = 0.064f,
-                cutBack = 0.050f,
-                height = railH + 0.0005f,
-                segs = 24,
-            ),
-        )
-        // Flush side pocket housing sitting completely inside the straight long rail width!
-        sideCastMesh = GpuMesh(
-            Mesh3D.flushSidePocketCap(
-                innerR = 0.0495f,
-                halfGapX = sideGap,
-                depthY = railW + 0.006f,
-                height = railH + 0.001f,
-                segs = 20,
-            ),
-        )
-        sideLeatherMesh = GpuMesh(
-            Mesh3D.flushSidePocketCap(
-                innerR = 0.040f,
-                halfGapX = 0.046f,
-                depthY = 0.056f,
-                height = railH + 0.0005f,
-                segs = 20,
-            ),
-        )
+        fun cushionSet(ballR: Double) = Pool3D.cushions(ballR).map { f ->
+            GpuMesh(Mesh3D.prism(f.map { it.first.toFloat() to it.second.toFloat() }, cushH))
+        }
+        cushionMeshes = cushionSet(Pool3D.BALL_R)
+        snookerCushionMeshes = cushionSet(Pool3D.SNOOKER_BALL_R)
+
+        // Pocket hardware: arcs around the same centres the physics uses
+        val capH = railH + 0.001f
+        fun hardware(i: Int): Pair<List<GpuMesh>, List<GpuMesh>> {
+            val (px, py) = Pool3D.POCKETS[i]
+            val side = i == 1 || i == 4
+            val sx = if (px < 0) -1f else 1f
+            val sy = if (py < 0) -1f else 1f
+            val r = if (side) 0.046f else 0.050f
+            val offY = kotlin.math.abs(py.toFloat()) - hh
+            val offX = if (side) 0f else kotlin.math.abs(px.toFloat()) - hw
+            val from = if (side) -20.0 else -50.0
+            val to = if (side) 200.0 else 140.0
+            fun limit(c: Float, plus: Float, minus: Float) =
+                if (c > 1e-4f) plus / c else if (c < -1e-4f) minus / -c else 9f
+            fun at(deg: Double, radius: Float?): Pair<Float, Float> {
+                val c = kotlin.math.cos(Math.toRadians(deg)).toFloat()
+                val n = kotlin.math.sin(Math.toRadians(deg)).toFloat()
+                val bound = minOf(
+                    limit(c, if (side) sideGap else railW - offX, if (side) sideGap else cornerGap + offX),
+                    limit(n, railW - offY, if (side) 0.012f else cornerGap + offY),
+                )
+                val t = radius?.coerceAtMost(bound) ?: bound
+                return px.toFloat() + sx * c * t to py.toFloat() + sy * n * t
+            }
+            val steps = 24
+            fun ring(inner: Float, outer: Float?, h: Float) = (0 until steps).map { k ->
+                val a0 = from + (to - from) * k / steps
+                val a1 = from + (to - from) * (k + 1) / steps
+                GpuMesh(Mesh3D.prism(listOf(at(a0, inner), at(a0, outer), at(a1, outer), at(a1, inner)), h))
+            }
+            return ring(r + 0.009f, null, capH) to ring(r, r + 0.009f, capH + 0.0006f)
+        }
+        pocketHardware = Pool3D.POCKETS.indices.map { hardware(it) }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -532,40 +518,27 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             for (sx in listOf(-1f, 1f)) {
                 drawMesh(railHalfLongLMesh, Mat4.translate(sx * segCenterX, sy * longRailY, railZ), walnutTex, 1f, 1f, 1f, 0.30f, 38f, 0.12f)
                 drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.62f, 0.55f, 0.40f, 0.78f, 60f, 0.40f, metallic = 0.88f)
-                drawMesh(if (sx * sy < 0f) cushionHalfLongLMesh else cushionHalfLongRMesh, Mat4.multiply(Mat4.translate(0f, 0f, cushZ), Mat4.rotateZ(if (sy > 0f) 0f else PI.toFloat())), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
             }
         }
         for (sx in listOf(-1f, 1f)) {
             val rot = if (sx < 0f) (PI / 2.0).toFloat() else (-PI / 2.0).toFloat()
             drawMesh(railShortMesh, Mat4.multiply(Mat4.translate(sx * shortRailX, 0f, railZ), Mat4.rotateZ(rot)), walnutTex, 1f, 1f, 1f, 0.30f, 38f, 0.12f)
             drawMesh(trimShortMesh, Mat4.translate(sx * trimShortX, 0f, railZ), 0, 0.62f, 0.55f, 0.40f, 0.78f, 60f, 0.40f, metallic = 0.88f)
-            drawMesh(cushionShortMesh, Mat4.multiply(Mat4.translate(sx * (s.halfW + 0.008f), 0f, cushZ), Mat4.rotateZ(rot)), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
         }
 
-        // 7. Embedded flush pockets: exact square-edge satin-brass corner caps + flush dark leather collars + deep wells
-        val corners = listOf(
-            Triple(s.halfW, s.halfH, 0f),
-            Triple(-s.halfW, s.halfH, (PI * 0.5).toFloat()),
-            Triple(-s.halfW, -s.halfH, PI.toFloat()),
-            Triple(s.halfW, -s.halfH, (-PI * 0.5).toFloat()),
-        )
-        corners.forEach { (px, py, rotZ) ->
-            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ), Mat4.rotateZ(rotZ))
+        // 7. Pockets
+        for ((i, p) in Pool3D.POCKETS.withIndex()) {
+            val px = p.first.toFloat()
+            val py = p.second.toFloat()
             drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0009f), 0, 0.010f, 0.010f, 0.011f, 0.02f, 6f, 0f)
             drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
-            drawMesh(cornerLeatherMesh, tMat, 0, 0.012f, 0.012f, 0.012f, 0.20f, 20f, 0.06f)
-            drawMesh(cornerCastMesh, tMat, 0, 0.74f, 0.76f, 0.78f, 0.88f, 72f, 0.46f, metallic = 0.92f)
+            val (cast, liner) = pocketHardware[i]
+            val tMat = Mat4.translate(0f, 0f, railZ)
+            cast.forEach { drawMesh(it, tMat, 0, 0.74f, 0.76f, 0.78f, 0.88f, 72f, 0.46f, metallic = 0.92f) }
+            liner.forEach { drawMesh(it, tMat, 0, 0.012f, 0.012f, 0.012f, 0.20f, 20f, 0.06f) }
         }
-        val sides = listOf(
-            Triple(0f, s.halfH + 0.002f, 0f),
-            Triple(0f, -s.halfH - 0.002f, PI.toFloat()),
-        )
-        sides.forEach { (px, py, rotZ) ->
-            val tMat = Mat4.multiply(Mat4.translate(px, py, railZ), Mat4.rotateZ(rotZ))
-            drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0009f), 0, 0.010f, 0.010f, 0.011f, 0.02f, 6f, 0f)
-            drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
-            drawMesh(sideLeatherMesh, tMat, 0, 0.012f, 0.012f, 0.012f, 0.18f, 18f, 0.05f)
-            drawMesh(sideCastMesh, tMat, 0, 0.74f, 0.76f, 0.78f, 0.88f, 72f, 0.46f, metallic = 0.92f)
+        (if (s.isSnooker) snookerCushionMeshes else cushionMeshes).forEach {
+            drawMesh(it, Mat4.translate(0f, 0f, cushZ), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
         }
 
         // 8. Warm champagne-gold inlaid diamond sights + chalk cube on foot rail
@@ -654,7 +627,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                     drawMesh(
                         ringMesh,
                         Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)),
-                        0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, 0.34f,
+                        0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, if (s.showGhost) 0.34f else 0f,
                     )
                 } else {
                     val dx = s.aimEndX - cue.x
@@ -672,9 +645,12 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                         drawMesh(
                             ringMesh,
                             Mat4.multiply(Mat4.translate(s.aimEndX, s.aimEndY, 0.0025f), Mat4.scale(gR, gR, 1f)),
-                            0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, 0.34f,
+                            0, 0.98f, 0.96f, 0.92f, 0f, 4f, 0f, 0f, if (s.showGhost) 0.34f else 0f,
                         )
                     }
+                }
+                if (!s.landX.isNaN()) {
+                    drawMesh(ringMesh, Mat4.multiply(Mat4.translate(s.landX, s.landY, 0.0026f), Mat4.scale(s.ballR, s.ballR, 1f)), 0, 1f, 0.45f, 0.1f, 0f, 4f, 0f, 0f, 0.55f)
                 }
                 if (s.objPath.size >= 2) {
                     drawPoly(s.objPath, 0.0029f, 1.15f, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0.74f)

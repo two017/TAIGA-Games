@@ -499,10 +499,43 @@ fun Pool3DGameScreen(
     val curSpectator by rememberUpdatedState(isSpectator)
     var camPan by remember { mutableStateOf(Offset.Zero) } // world metres
     var joy by remember { mutableStateOf(Offset.Zero) }    // stick deflection, -1..1
-    LaunchedEffect(aimYaw, activeMatch.shotCount, activeOnlineId) {
+    LaunchedEffect(activeMatch.shotCount, activeOnlineId) {
         camPan = Offset.Zero
         camDist = 1.88f
     }
+
+    // Frame the shot once aiming settles, not on every change
+    var framed by remember { mutableStateOf<OrbitCamera?>(null) }
+    LaunchedEffect(aimYaw, aimPreview?.hitBallId, balls, shooting, viewportAspect) {
+        if (shooting) return@LaunchedEffect
+        if (framed != null) kotlinx.coroutines.delay(300)
+        val preview = curAimPreview ?: return@LaunchedEffect
+        val cb = balls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE } ?: return@LaunchedEffect
+        val hit = balls.firstOrNull { it.id == preview.hitBallId && it.status == Pool3D.BallStatus.ON_TABLE }
+        val points = buildList {
+            add(Vec3(cb.x.toFloat(), cb.y.toFloat(), cb.z.toFloat()))
+            if (hit != null) add(Vec3(hit.x.toFloat(), hit.y.toFloat(), hit.z.toFloat()))
+            (preview.pocketPos ?: preview.objPoints.lastOrNull() ?: preview.cuePoints.lastOrNull())
+                ?.let { add(Vec3(it.first, it.second, 0.02f)) }
+        }
+        framed = CameraRig.frameShot(points, aimYaw.toFloat() + PI.toFloat() + camYawOffset, camPitch.coerceAtLeast(0.62f), 1f, viewportAspect)
+    }
+    // Playback holds one steady view of every ball that moves
+    val actionCam = remember(simResult, viewportAspect) {
+        val frames = simResult?.frames.orEmpty()
+        val start = frames.firstOrNull().orEmpty().associateBy { it.id }
+        val moved = frames.flatMap { f ->
+            f.filter { b -> start[b.id]?.let { hypot(it.x - b.x, it.y - b.y) > 0.03f } == true }
+        }
+        if (moved.isEmpty()) null else {
+            val pts = (moved + moved.mapNotNull { start[it.id] }).map {
+                Vec3(it.x.coerceIn(-0.9f, 0.9f), it.y.coerceIn(-0.46f, 0.46f), 0.032f)
+            }
+            CameraRig.frameShot(pts, (-PI / 2.0).toFloat(), 0.95f, 1f, viewportAspect)
+        }
+    }
+
+    val curActionCam by rememberUpdatedState(actionCam)
 
     // Continuous smooth camera director driven by CameraRig.directActionShot (60fps damping)
     LaunchedEffect(Unit) {
@@ -549,32 +582,18 @@ fun Pool3DGameScreen(
                             tableHalfH = Pool3D.HALF_H.toFloat(),
                         )
                         autoTimeScale = directed.timeScale
-                        directed.camera
+                        curActionCam?.let { it.copy(yawRad = it.yawRad + camYawOffset) } ?: directed.camera
                     }
                     else -> {
                         autoTimeScale = 1f
                         val cb = balls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }
                         val preview = curAimPreview
-                        if (cb != null && preview != null && !curSpectator && !shooting) {
-                            val hit = preview.hitBallId?.let { id ->
-                                balls.firstOrNull { it.id == id && it.status == Pool3D.BallStatus.ON_TABLE }
-                            }
-                            val mustSee = buildList {
-                                add(Vec3(cb.x.toFloat(), cb.y.toFloat(), cb.z.toFloat()))
-                                if (hit != null) {
-                                    add(Vec3(hit.x.toFloat(), hit.y.toFloat(), hit.z.toFloat()))
-                                    (preview.pocketPos ?: preview.objPoints.lastOrNull())
-                                        ?.let { add(Vec3(it.first, it.second, 0.02f)) }
-                                } else {
-                                    preview.cuePoints.lastOrNull()?.let { add(Vec3(it.first, it.second, 0.02f)) }
-                                }
-                            }
-                            CameraRig.frameShot(
-                                points = mustSee,
+                        val fit = framed
+                        if (cb != null && preview != null && fit != null && !curSpectator && !shooting) {
+                            fit.copy(
                                 yawRad = aimYaw.toFloat() + PI.toFloat() + camYawOffset,
-                                pitchRad = camPitch,
-                                userZoom = camDist / 1.88f,
-                                aspect = viewportAspect,
+                                pitchRad = camPitch.coerceAtLeast(0.62f),
+                                distance = (fit.distance * camDist / 1.88f).coerceIn(0.95f, 6f),
                             )
                         } else {
                             OrbitCamera(
@@ -628,6 +647,9 @@ fun Pool3DGameScreen(
         kitchenOnly = kitchenOnly,
         aimEndX = aimPreview?.hitX ?: 0f,
         aimEndY = aimPreview?.hitY ?: 0f,
+        showGhost = aimPreview?.hitBallId != null,
+        landX = aimPreview?.landing?.first ?: Float.NaN,
+        landY = aimPreview?.landing?.second ?: Float.NaN,
         hasAimEnd = aimPreview != null && !shooting && !striking && myTurn && !isSpectator,
         objEndX = aimPreview?.objPoints?.lastOrNull()?.first ?: 0f,
         objEndY = aimPreview?.objPoints?.lastOrNull()?.second ?: 0f,
@@ -717,7 +739,10 @@ fun Pool3DGameScreen(
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Pill("BACK", Paper, Black, onTap = onBack)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.weight(1f).padding(start = 6.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                ) {
                     if (lastShot != null && !shooting && !striking) {
                         Pill("REPLAY", Paper, Black) {
                             val pre = lastShotPreBalls.ifEmpty { balls }
@@ -847,8 +872,9 @@ fun Pool3DGameScreen(
         if (!shooting && !striking) {
             Box(
                 Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 12.dp)
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, bottom = 104.dp)
                     .size(84.dp)
                     .clip(CircleShape)
                     .background(Black.copy(alpha = 0.55f))

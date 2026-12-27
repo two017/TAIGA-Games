@@ -297,6 +297,10 @@ object Pool3DRules {
                 return false
             }
         }
+        if (Pool3D.POCKETS.indices.any {
+                hypot(x - Pool3D.POCKETS[it].first, y - Pool3D.POCKETS[it].second) < Pool3D.captureRadius(it, ballR) + 0.006
+            }
+        ) return false
         return balls.none {
             it.id != 0 && it.status == Pool3D.BallStatus.ON_TABLE && hypot(it.x - x, it.y - y) < ballR * 2.08
         }
@@ -599,6 +603,11 @@ object Pool3DRules {
         }
 
         val keptTurn = foulReason == null && objPotted.isNotEmpty() && objPotted.any { it !in myOwnIds }
+        if (alive.isEmpty()) {
+            val w = if (foulReason == null) shooter else state.players[(state.turnIdx + 1) % state.players.size]
+            return state.copy(winner = w, lastCall = "TABLE CLEARED · $w WINS", isBreak = false, ballInHand = false, kitchenOnly = false, pendingGroupPicker = null, shotCount = state.shotCount + 1) to respotCueIfGone(finalBalls, false)
+        }
+
         var nextTurn = state.turnIdx
         if (!keptTurn || state.players[nextTurn] !in alive) {
             for (step in 1..state.players.size) {
@@ -876,7 +885,7 @@ object Pool3DRules {
         if (foulReason == null) foulReason = checkCommonBreakAndRail(state, result, objPotted)
 
         // Respot any object ball knocked off the table
-        for (oid in offTable.filter { it in 1..15 }) {
+        for (oid in (offTable + if (foulReason != null) pocketed else emptyList()).filter { it in 1..15 }.distinct()) {
             val (sx, sy) = findFreeSpot(ballsOut, Pool3D.HALF_W * 0.44, 0.0, Pool3D.BALL_R, oid)
             ballsOut = ballsOut.map { if (it.id == oid) Pool3D.Ball(oid, sx, sy) else it }
         }
