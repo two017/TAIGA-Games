@@ -193,6 +193,7 @@ private fun elsewhere(g: TGame, m: Map<String, Any?>): String {
     val head = "ELSEWHERE · ${g.a} v ${g.b} · "
     return head + when (m["status"]) {
         "lobby" -> "about to start"
+        "toss" -> "at the toss"
         "break" -> "${if (n(m["f_team"]) == 0) g.a else g.b} ${n(m["f_runs"])}/${n(m["f_wkts"])}, innings break"
         "done" -> "finished"
         else -> {
@@ -264,7 +265,7 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
     LaunchedEffect(toOpen?.key) {
         if (toOpen != null) {
             val rid = System.currentTimeMillis()
-            val roomDoc = Rooms.fresh(who, listOf(toOpen.a), listOf(toOpen.b), cfg.overs, Random.nextInt(2), rid) +
+            val roomDoc = Rooms.fresh(who, listOf(toOpen.a), listOf(toOpen.b), cfg.overs * 6, Random.nextInt(2), rid) +
                 ("tour" to true) +
                 ("wickets" to cfg.wickets.toLong())
             Cloud.createRoom(rid.toString(), roomDoc)
