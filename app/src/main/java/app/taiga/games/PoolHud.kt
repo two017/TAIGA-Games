@@ -23,7 +23,7 @@ import kotlin.math.hypot
 
 @Composable
 fun PoolScoreboard(match: Pool3DRules.MatchState, balls: List<Pool3D.Ball>, note: String) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(14.dp)
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         match.players.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

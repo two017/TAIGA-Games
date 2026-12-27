@@ -535,7 +535,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             val py = p.second.toFloat()
             drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
             val (cast, liner) = pocketHardware[i]
-            val tMat = Mat4.translate(0f, 0f, railZ + (railH - 0.007f) * 0.5f)
+            val tMat = Mat4.translate(0f, 0f, s.railTopZ - 0.0035f)
             cast.forEach { drawMesh(it, tMat, 0, 0.74f, 0.76f, 0.78f, 0.88f, 72f, 0.46f, metallic = 0.92f) }
             liner.forEach { drawMesh(it, tMat, 0, 0.012f, 0.012f, 0.012f, 0.20f, 20f, 0.06f) }
         }
