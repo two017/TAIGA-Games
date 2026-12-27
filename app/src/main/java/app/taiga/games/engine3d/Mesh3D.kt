@@ -285,6 +285,37 @@ object Mesh3D {
     }
 
     /** Recessed dark pocket liner wall + bottom well extending downward below Z=0. */
+    /** Vertical prism over a convex footprint, centred on z = 0. */
+    fun prism(foot: List<Pair<Float, Float>>, height: Float): MeshData {
+        val hz = height * 0.5f
+        val verts = ArrayList<Float>()
+        val idx = ArrayList<Short>()
+        fun face(pts: List<FloatArray>, nx: Float, ny: Float, nz: Float) {
+            val base = verts.size / FLOATS_PER_VERTEX
+            pts.forEach { verts.addAll(listOf(it[0], it[1], it[2], nx, ny, nz, 0f, 0f)) }
+            for (i in 1 until pts.size - 1) idx.addAll(listOf(base.toShort(), (base + i).toShort(), (base + i + 1).toShort()))
+        }
+        // Force counter-clockwise order so mirrored footprints still face outward
+        var area = 0f
+        foot.indices.forEach { i ->
+            val (x0, y0) = foot[i]
+            val (x1, y1) = foot[(i + 1) % foot.size]
+            area += x0 * y1 - x1 * y0
+        }
+        val f = if (area < 0f) foot.reversed() else foot
+        face(f.map { floatArrayOf(it.first, it.second, hz) }, 0f, 0f, 1f)
+        f.indices.forEach { i ->
+            val (x0, y0) = f[i]
+            val (x1, y1) = f[(i + 1) % f.size]
+            val len = kotlin.math.hypot(x1 - x0, y1 - y0).coerceAtLeast(1e-5f)
+            face(
+                listOf(floatArrayOf(x0, y0, -hz), floatArrayOf(x1, y1, -hz), floatArrayOf(x1, y1, hz), floatArrayOf(x0, y0, hz)),
+                (y1 - y0) / len, -(x1 - x0) / len, 0f,
+            )
+        }
+        return MeshData(verts.toFloatArray(), idx.toShortArray())
+    }
+
     fun pocketWell(radius: Float, depth: Float, segs: Int = 24): MeshData {
         val verts = ArrayList<Float>((segs + 1) * 3 * FLOATS_PER_VERTEX)
         val idx = ArrayList<Short>(segs * 9)
@@ -346,8 +377,16 @@ object Mesh3D {
             val ty = if (dy > 1e-4f) outerR / dy else Float.POSITIVE_INFINITY
             val t = minOf(tx, ty)
             // Soft outer corner rounding matches real cast brass caps without sticking out
-            val x = (dx * t).coerceIn(-cutBack, outerR)
-            val y = (dy * t).coerceIn(-cutBack, outerR)
+            var x = (dx * t).coerceIn(-cutBack, outerR)
+            var y = (dy * t).coerceIn(-cutBack, outerR)
+            val r = outerR * 0.45f
+            val c = outerR - r
+            if (x > c && y > c) {
+                val dc = (dx + dy) * c
+                val tr = dc + kotlin.math.sqrt((dc * dc - 2f * c * c + r * r).coerceAtLeast(0f))
+                x = dx * tr
+                y = dy * tr
+            }
             return x to y
         }
         for (i in 0 until segs) {

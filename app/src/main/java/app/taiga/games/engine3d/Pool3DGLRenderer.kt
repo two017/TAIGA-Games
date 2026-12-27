@@ -310,11 +310,21 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
 
         // Cushion rubber noses cleanly aligned inside the rail segments
         val cushH = railTopZ * 0.72f
-        val cushLong = Mesh3D.box(halfLongLen - 0.002f, cushW, cushH)
-        cushionHalfLongLMesh = GpuMesh(cushLong)
-        cushionHalfLongRMesh = GpuMesh(cushLong)
-        cushionShortMesh = GpuMesh(Mesh3D.box(shortLen - 0.002f, cushW, cushH))
-
+        // Jaws: the nose is cut back further than the rubber's rear, opening the pocket mouth
+        val jaw = 0.018f
+        val face = hh - 0.002f
+        val back = hh + 0.018f
+        fun longCushion(sx: Float) = Mesh3D.prism(
+            listOf(sx * (sideGap + 0.010f) to face, sx * (hw - cornerGap - jaw) to face,
+                sx * (hw - cornerGap) to back, sx * sideGap to back),
+            cushH,
+        )
+        cushionHalfLongLMesh = GpuMesh(longCushion(-1f))
+        cushionHalfLongRMesh = GpuMesh(longCushion(1f))
+        val end = hh - cornerGap
+        cushionShortMesh = GpuMesh(
+            Mesh3D.prism(listOf(-(end - jaw) to -0.010f, (end - jaw) to -0.010f, end to 0.010f, -end to 0.010f), cushH),
+        )
         apronMesh = GpuMesh(Mesh3D.box(hw * 2f + railW * 1.98f, hh * 2f + railW * 1.98f, 0.17f))
         pocketWellMesh = GpuMesh(Mesh3D.pocketWell(0.048f, 0.11f, 24))
         pocketHoleMesh = GpuMesh(Mesh3D.discXY(0.047f, 24))
@@ -322,7 +332,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         // Flush satin-brass corner housings matching the exact rail rectangle perimeter (ZERO overhang!)
         cornerCastMesh = GpuMesh(
             Mesh3D.flushCornerPocketCap(
-                innerR = 0.052f,
+                innerR = 0.062f,
                 outerR = railW + 0.008f,
                 cutBack = cornerGap,
                 height = railH + 0.001f,
@@ -332,7 +342,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         cornerLeatherMesh = GpuMesh(
             Mesh3D.flushCornerPocketCap(
                 innerR = 0.045f,
-                outerR = 0.056f,
+                outerR = 0.064f,
                 cutBack = 0.050f,
                 height = railH + 0.0005f,
                 segs = 24,
@@ -341,7 +351,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         // Flush side pocket housing sitting completely inside the straight long rail width!
         sideCastMesh = GpuMesh(
             Mesh3D.flushSidePocketCap(
-                innerR = 0.049f,
+                innerR = 0.0495f,
                 halfGapX = sideGap,
                 depthY = railW + 0.006f,
                 height = railH + 0.001f,
@@ -350,7 +360,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         )
         sideLeatherMesh = GpuMesh(
             Mesh3D.flushSidePocketCap(
-                innerR = 0.042f,
+                innerR = 0.040f,
                 halfGapX = 0.046f,
                 depthY = 0.056f,
                 height = railH + 0.0005f,
@@ -385,8 +395,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform3f(uEyePos, eye.x, eye.y, eye.z)
         // Visible warm atmospheric haze for real spatial depth
         GLES30.glUniform3f(uFogColor, 0.082f, 0.074f, 0.068f)
-        GLES30.glUniform1f(uFogStart, 1.95f)
-        GLES30.glUniform1f(uFogEnd, 5.40f)
+        GLES30.glUniform1f(uFogStart, s.camera.distance + 0.8f)
+        GLES30.glUniform1f(uFogEnd, s.camera.distance + 4.5f)
 
         fun drawMesh(
             mesh: GpuMesh,
@@ -522,7 +532,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             for (sx in listOf(-1f, 1f)) {
                 drawMesh(railHalfLongLMesh, Mat4.translate(sx * segCenterX, sy * longRailY, railZ), walnutTex, 1f, 1f, 1f, 0.30f, 38f, 0.12f)
                 drawMesh(trimHalfLongMesh, Mat4.translate(sx * segCenterX, sy * trimLongY, railZ), 0, 0.62f, 0.55f, 0.40f, 0.78f, 60f, 0.40f, metallic = 0.88f)
-                drawMesh(cushionHalfLongLMesh, Mat4.translate(sx * segCenterX, sy * (s.halfH + 0.008f), cushZ), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
+                drawMesh(if (sx * sy < 0f) cushionHalfLongLMesh else cushionHalfLongRMesh, Mat4.multiply(Mat4.translate(0f, 0f, cushZ), Mat4.rotateZ(if (sy > 0f) 0f else PI.toFloat())), 0, 0.025f, 0.25f, 0.17f, 0.08f, 12f, 0.04f)
             }
         }
         for (sx in listOf(-1f, 1f)) {
@@ -543,8 +553,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             val tMat = Mat4.multiply(Mat4.translate(px, py, railZ), Mat4.rotateZ(rotZ))
             drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0009f), 0, 0.010f, 0.010f, 0.011f, 0.02f, 6f, 0f)
             drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
-            drawMesh(cornerLeatherMesh, tMat, 0, 0.045f, 0.042f, 0.045f, 0.20f, 20f, 0.06f)
-            drawMesh(cornerCastMesh, tMat, 0, 0.72f, 0.60f, 0.36f, 0.88f, 72f, 0.46f, metallic = 0.92f)
+            drawMesh(cornerLeatherMesh, tMat, 0, 0.012f, 0.012f, 0.012f, 0.20f, 20f, 0.06f)
+            drawMesh(cornerCastMesh, tMat, 0, 0.74f, 0.76f, 0.78f, 0.88f, 72f, 0.46f, metallic = 0.92f)
         }
         val sides = listOf(
             Triple(0f, s.halfH + 0.002f, 0f),
@@ -554,8 +564,8 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             val tMat = Mat4.multiply(Mat4.translate(px, py, railZ), Mat4.rotateZ(rotZ))
             drawMesh(pocketWellMesh, Mat4.translate(px, py, 0.0009f), 0, 0.010f, 0.010f, 0.011f, 0.02f, 6f, 0f)
             drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
-            drawMesh(sideLeatherMesh, tMat, 0, 0.045f, 0.042f, 0.045f, 0.18f, 18f, 0.05f)
-            drawMesh(sideCastMesh, tMat, 0, 0.18f, 0.16f, 0.15f, 0.42f, 38f, 0.18f, metallic = 0.55f)
+            drawMesh(sideLeatherMesh, tMat, 0, 0.012f, 0.012f, 0.012f, 0.18f, 18f, 0.05f)
+            drawMesh(sideCastMesh, tMat, 0, 0.74f, 0.76f, 0.78f, 0.88f, 72f, 0.46f, metallic = 0.92f)
         }
 
         // 8. Warm champagne-gold inlaid diamond sights + chalk cube on foot rail

@@ -1,5 +1,7 @@
 package app.taiga.games
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -235,6 +237,15 @@ fun Pool3DGameScreen(
         }
     }
 
+    // The saved table is authoritative: re-apply it after every update, replay or shot.
+    LaunchedEffect(activeOnlineId, activeOnline?.updatedAt, shooting, striking) {
+        val og = activeOnline ?: return@LaunchedEffect
+        if (!shooting && !striking) {
+            balls = og.balls
+            match = og.match
+        }
+    }
+
     fun ruleModeFor(m: PoolMode): Pool3DRules.GameMode = when (m) {
         PoolMode.FREE, PoolMode.EIGHT -> Pool3DRules.GameMode.EIGHT_BALL
         PoolMode.EIGHT_2V2 -> Pool3DRules.GameMode.EIGHT_BALL_2V2
@@ -333,6 +344,10 @@ fun Pool3DGameScreen(
         }
     }
 
+    // Gesture blocks outlive recompositions, so they must call the newest fireShot.
+    val latestFire = remember { arrayOfNulls<(Float) -> Unit>(1) }
+    latestFire[0] = { p: Float -> fireShot(p) }
+
     // Crisp cue strike pullback -> forward snap follow-through before ball playback
     LaunchedEffect(striking) {
         if (!striking) return@LaunchedEffect
@@ -393,8 +408,8 @@ fun Pool3DGameScreen(
             }
             if (activeOnline == null) {
                 match = nextPair.first
+                balls = nextPair.second
             }
-            balls = nextPair.second
         }
         shooting = false
         isReplay = false
@@ -480,6 +495,15 @@ fun Pool3DGameScreen(
         }
     }
 
+    val curAimPreview by rememberUpdatedState(aimPreview)
+    val curSpectator by rememberUpdatedState(isSpectator)
+    var camPan by remember { mutableStateOf(Offset.Zero) } // world metres
+    var joy by remember { mutableStateOf(Offset.Zero) }    // stick deflection, -1..1
+    LaunchedEffect(aimYaw, activeMatch.shotCount, activeOnlineId) {
+        camPan = Offset.Zero
+        camDist = 1.88f
+    }
+
     // Continuous smooth camera director driven by CameraRig.directActionShot (60fps damping)
     LaunchedEffect(Unit) {
         var prev = 0L
@@ -530,33 +554,28 @@ fun Pool3DGameScreen(
                     else -> {
                         autoTimeScale = 1f
                         val cb = balls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }
-                        if (cb != null && !isSpectator && !shooting) {
-                            val hitBall = aimPreview?.hitBallId?.let { id ->
+                        val preview = curAimPreview
+                        if (cb != null && preview != null && !curSpectator && !shooting) {
+                            val hit = preview.hitBallId?.let { id ->
                                 balls.firstOrNull { it.id == id && it.status == Pool3D.BallStatus.ON_TABLE }
                             }
-                            val targetPos = hitBall?.let { Vec3(it.x.toFloat(), it.y.toFloat(), it.z.toFloat()) }
-                            val pocketPos = aimPreview?.pocketPos?.let { Vec3(it.first, it.second, 0.02f) }
-                            // Calm zoom: only re-solve auto-zoom when switching from one target ball to a DIFFERENT target ball!
-                            val hitId = hitBall?.id
-                            val shouldReZoom = hitId != null && hitId != lockedAimTargetId
-                            val cam = CameraRig.computeAimShot(
-                                cuePos = Vec3(cb.x.toFloat(), cb.y.toFloat(), cb.z.toFloat()),
-                                aimYawRad = aimYaw.toFloat(),
-                                targetPos = targetPos,
-                                pocketPos = pocketPos,
-                                yawOffsetRad = camYawOffset,
-                                pitchRad = camPitch,
-                                userDistScale = camDist / 1.88f,
-                                tableHalfW = Pool3D.HALF_W.toFloat(),
-                                tableHalfH = Pool3D.HALF_H.toFloat(),
-                                viewportAspect = viewportAspect,
-                                lockedDistOverride = if (shouldReZoom) null else lockedAimDist,
-                            )
-                            if (shouldReZoom) {
-                                lockedAimTargetId = hitId
-                                lockedAimDist = cam.distance
+                            val mustSee = buildList {
+                                add(Vec3(cb.x.toFloat(), cb.y.toFloat(), cb.z.toFloat()))
+                                if (hit != null) {
+                                    add(Vec3(hit.x.toFloat(), hit.y.toFloat(), hit.z.toFloat()))
+                                    (preview.pocketPos ?: preview.objPoints.lastOrNull())
+                                        ?.let { add(Vec3(it.first, it.second, 0.02f)) }
+                                } else {
+                                    preview.cuePoints.lastOrNull()?.let { add(Vec3(it.first, it.second, 0.02f)) }
+                                }
                             }
-                            cam
+                            CameraRig.frameShot(
+                                points = mustSee,
+                                yawRad = aimYaw.toFloat() + PI.toFloat() + camYawOffset,
+                                pitchRad = camPitch,
+                                userZoom = camDist / 1.88f,
+                                aspect = viewportAspect,
+                            )
                         } else {
                             OrbitCamera(
                                 yawRad = (-PI / 2.0).toFloat() + camYawOffset,
@@ -572,7 +591,19 @@ fun Pool3DGameScreen(
                     shooting -> 4.6f
                     else -> 4.4f
                 }
-                activeCam = rig.update(desired, dt, resp)
+                if (joy != Offset.Zero && !shooting) {
+                    val yaw = activeCam.yawRad
+                    val step = 0.7f * dt * activeCam.distance / 2f
+                    // Screen right = (-sin, cos), screen up = (-cos, -sin)
+                    camPan = Offset(
+                        (camPan.x + (-sin(yaw) * joy.x + cos(yaw) * joy.y) * step).coerceIn(-1.2f, 1.2f),
+                        (camPan.y + (cos(yaw) * joy.x + sin(yaw) * joy.y) * step).coerceIn(-0.8f, 0.8f),
+                    )
+                }
+                val panned = if (shooting) desired else desired.copy(
+                    target = Vec3(desired.target.x + camPan.x, desired.target.y + camPan.y, desired.target.z),
+                )
+                activeCam = rig.update(panned, dt, resp)
             }
         }
     }
@@ -812,6 +843,40 @@ fun Pool3DGameScreen(
             }
         }
 
+        // View joystick: pans the camera only, never the cue
+        if (!shooting && !striking) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 12.dp)
+                    .size(84.dp)
+                    .clip(CircleShape)
+                    .background(Black.copy(alpha = 0.55f))
+                    .pointerInput(Unit) {
+                        fun deflect(p: Offset) {
+                            val r = size.width / 2f
+                            val v = (p - Offset(r, r)) / r
+                            val m = v.getDistance()
+                            joy = if (m > 1f) v / m else v
+                        }
+                        detectDragGestures(
+                            onDragStart = { deflect(it) },
+                            onDragEnd = { joy = Offset.Zero },
+                            onDragCancel = { joy = Offset.Zero },
+                        ) { change, _ -> change.consume(); deflect(change.position) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .offset(x = (joy.x * 24f).dp, y = (joy.y * 24f).dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Paper.copy(alpha = 0.85f)),
+                )
+            }
+        }
+
         // Right-edge vertical pull-down power lever
         if (!shooting && !striking && !isSpectator && myTurn) {
             var leverH by remember { mutableFloatStateOf(1f) }
@@ -840,7 +905,7 @@ fun Pool3DGameScreen(
                                 onDragEnd = {
                                     if (cuePull > 0.08f) {
                                         powerFrac = cuePull.coerceIn(0.08f, 1f)
-                                        fireShot(powerFrac)
+                                        latestFire[0]?.invoke(powerFrac)
                                     } else {
                                         cuePull = 0f
                                     }
@@ -961,7 +1026,7 @@ fun Pool3DGameScreen(
             }
 
             if (!shooting && !striking && !isSpectator && myTurn && activeMatch.pendingBreakChoiceFor == null) {
-                Pill("SHOOT ${(powerFrac * 100).roundToInt()}%", Orange, Black) { fireShot(powerFrac) }
+                Pill("SHOOT ${(powerFrac * 100).roundToInt()}%", Orange, Black) { latestFire[0]?.invoke(powerFrac) }
             }
         }
 

@@ -219,6 +219,29 @@ class CameraRig(
             )
         }
 
+        /** Centres on [points] and pulls back just far enough that every one is inside the clear part of the screen. */
+        fun frameShot(points: List<Vec3>, yawRad: Float, pitchRad: Float, userZoom: Float, aspect: Float): OrbitCamera {
+            val target = Vec3(
+                (points.minOf { it.x } + points.maxOf { it.x }) / 2f,
+                (points.minOf { it.y } + points.maxOf { it.y }) / 2f,
+                0.032f,
+            )
+            fun cam(d: Float) = OrbitCamera(yawRad = yawRad, pitchRad = pitchRad.coerceIn(0.24f, 1.44f), distance = d, target = target)
+            val w = 1000f * aspect
+            var lo = 1.18f
+            var hi = 6f
+            repeat(14) {
+                val mid = (lo + hi) / 2f
+                val c = cam(mid)
+                val fits = points.all { p ->
+                    val s = c.projectToScreen(p, w, 1000f)
+                    s != null && s.first / w in 0.18f..0.80f && s.second / 1000f in 0.18f..0.74f
+                }
+                if (fits) hi = mid else lo = mid
+            }
+            return cam((hi * userZoom).coerceIn(0.95f, 6f))
+        }
+
         // ───────── Trajectory-aware cinematic shot director ─────────
 
         /**
