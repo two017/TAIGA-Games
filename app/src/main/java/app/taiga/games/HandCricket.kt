@@ -25,6 +25,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -175,13 +176,30 @@ private fun LocalLive(who: String?, repo: MatchRepo?, onBack: () -> Unit) {
     var teams by remember { mutableStateOf<List<List<String>>>(emptyList()) }
     var limit by remember { mutableIntStateOf(6) }
     var logged by remember { mutableStateOf(false) }
+    var tossing by remember { mutableStateOf(false) }
+    var caller by remember { mutableIntStateOf(0) }
+    var call by remember { mutableStateOf("") }
+    var throwA by remember { mutableIntStateOf(0) }
+    var throwB by remember { mutableIntStateOf(0) }
+    fun startToss(first: Int) { caller = first; call = ""; throwA = 0; throwB = 0; game = null; logged = false; tossing = true }
     val g = game
 
     Box(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }) {
-        if (g == null) {
+        if (tossing) {
+            val win = if (throwA == 0 || throwB == 0) null else tossWinner(caller, call, throwA, throwB)
+            TossView(
+                teams, caller, call, throwA, throwB, win, null,
+                onCall = { call = if (it) "ODD" else "EVEN" },
+                onThrow = { team, n -> if (team == caller) throwA = n else throwB = n },
+                onChoose = { bat ->
+                    if (win != null) { game = Game(teams, limit, if (bat) win else 1 - win); tossing = false }
+                },
+            )
+            BackPill({ tossing = false }, Modifier.align(Alignment.BottomStart))
+        } else if (g == null) {
             Setup(who, limit, { limit = it }, onStart = { t, first ->
-                teams = t; logged = false
-                game = Game(t, limit, first)
+                teams = t
+                startToss(first)
                 haptic.performHapticFeedback(Hx.open)
             }, onBack)
         } else {
@@ -214,7 +232,7 @@ private fun LocalLive(who: String?, repo: MatchRepo?, onBack: () -> Unit) {
                             (if (logged) "LOGGED" else "LOG IT") to {
                                 if (!logged) { repo?.add(g.asMatch(who ?: "")); logged = true; haptic.performHapticFeedback(Hx.open) }
                             },
-                            "REMATCH" to { game = Game(teams, limit, 1 - g.firstBat); logged = false },
+                            "REMATCH" to { startToss(1 - caller) },
                             "BACK" to onBack,
                         ),
                     )
@@ -309,6 +327,50 @@ private fun Setup(who: String?, limit: Int, onLimit: (Int) -> Unit, onStart: (Li
         }
     }
 }
+
+/** Odd or even: the caller calls, both captains throw, the winner picks bat or bowl. `me` is null on one shared phone. */
+@Composable
+private fun TossView(
+    teams: List<List<String>>, callerTeam: Int, call: String, a: Int, b: Int, winTeam: Int?, me: String?,
+    onCall: (Boolean) -> Unit, onThrow: (Int, Int) -> Unit, onChoose: (Boolean) -> Unit,
+) {
+    val caller = teams[callerTeam][0]
+    val other = teams[1 - callerTeam][0]
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        BasicText("THE TOSS", style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
+        key(call, a == 0, b == 0, winTeam) {
+            if (call.isEmpty()) {
+                BasicText("$caller, call it.", style = sans(800, 30.sp, Paper, tracking = (-1).sp))
+                if (me == null || me == caller) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("ODD", false) { onCall(true) }
+                    Chip("EVEN", false) { onCall(false) }
+                }
+            } else if (winTeam == null) {
+                BasicText("$caller called $call.", style = sans(800, 26.sp, Paper, tracking = (-1).sp))
+                listOf(Triple(callerTeam, caller, a), Triple(1 - callerTeam, other, b)).forEach { (team, name, pick) ->
+                    val mine = if (me == null) team == callerTeam || a != 0 else me == name
+                    BasicText(if (pick != 0) "$name has thrown." else "$name to throw.", style = sans(500, 14.sp, Paper))
+                    if (pick == 0 && mine) listOf(1..3, 4..6).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { n -> Chip("$n", false) { onThrow(team, n) } } }
+                    }
+                }
+            } else {
+                val cap = teams[winTeam][0]
+                BasicText("$a + $b = ${a + b}. $cap wins the toss.", style = sans(800, 26.sp, Paper, tracking = (-1).sp))
+                if (me == null || me == cap) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("BAT", false) { onChoose(true) }
+                    Chip("BOWL", false) { onChoose(false) }
+                } else BasicText("Waiting for $cap to choose.", style = sans(500, 14.sp, Paper))
+            }
+        }
+    }
+}
+
+private fun tossWinner(callerTeam: Int, call: String, a: Int, b: Int): Int =
+    if (((a + b) % 2 == 1) == (call == "ODD")) callerTeam else 1 - callerTeam
 
 /** A full-screen card between phases: a small label, a headline, a big figure and a line, with its buttons. */
 @Composable
@@ -496,8 +558,28 @@ internal object Rooms {
         if (name !in all || name in joined) return null
         val now = joined + name
         val up = mutableMapOf<String, Any>("joined" to now)
-        if (now.size == all.size) up["status"] = "play"
+        if (now.size == all.size) up["status"] = "toss"
         return up
+    }
+
+    /** One step of the toss. v is 1/0 for odd/even, a throw of 1..6, then 1/0 for bat/bowl. */
+    fun toss(m: Map<String, Any?>, name: String, v: Int): Map<String, Any>? {
+        if (m.rStr("status") != "toss") return null
+        val t = m.rTeams()
+        val c = m.rInt("firstBat") // until the toss is decided, this is the calling side
+        val call = m.rStr("tossCall")
+        var a = m.rInt("tossA")
+        var b = m.rInt("tossB")
+        if (call.isEmpty()) return if (name == t[c][0]) mapOf("tossCall" to if (v == 1) "ODD" else "EVEN") else null
+        if (a == 0 || b == 0) {
+            if (v !in 1..6) return null
+            if (name == t[c][0] && a == 0) a = v else if (name == t[1 - c][0] && b == 0) b = v else return null
+            return mapOf("tossA" to a, "tossB" to b)
+        }
+        val win = tossWinner(c, call, a, b)
+        if (name != t[win][0]) return null
+        val bat = if (v == 1) win else 1 - win
+        return mapOf("status" to "play", "firstBat" to bat, "batTeam" to bat)
     }
 
     fun pick(m: Map<String, Any?>, name: String, v: Int): Map<String, Any>? {
@@ -649,6 +731,7 @@ private fun Chooser(who: String?, canOnline: Boolean, onLocal: () -> Unit, onNew
                     val t = m.rTeams()
                     val st = when (m.rStr("status")) {
                         "lobby" -> "WAITING ${m.rNames("joined").size}/${t[0].size + t[1].size}"
+                        "toss" -> "TOSS"
                         "break" -> "INNINGS BREAK"
                         else -> "PLAYING"
                     }
@@ -790,8 +873,8 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
     LaunchedEffect(status) {
         val was = prev
         prev = status
-        if (status == "play" && (was == "lobby" || was == "break")) {
-            cdLabel = if (was == "lobby") "FIRST INNINGS" else "THE CHASE"
+        if (status == "play" && (was == "lobby" || was == "toss" || was == "break")) {
+            cdLabel = if (was != "break") "FIRST INNINGS" else "THE CHASE"
             for (n in 3 downTo 1) { count = n; haptic.performHapticFeedback(Hx.tick); delay(850) }
             haptic.performHapticFeedback(Hx.open)
             count = 0
@@ -827,6 +910,20 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
                         },
                         foot = RULES_TEXT,
                     )
+                }
+                "toss" -> {
+                    val c = m.rInt("firstBat")
+                    val a = m.rInt("tossA")
+                    val b = m.rInt("tossB")
+                    val send = { v: Int -> Cloud.roomUpdate(id, { Rooms.toss(it, who, v) }) }
+                    TossView(
+                        t, c, m.rStr("tossCall"), a, b,
+                        if (a == 0 || b == 0) null else tossWinner(c, m.rStr("tossCall"), a, b), who,
+                        onCall = { send(if (it) 1 else 0) },
+                        onThrow = { _, n -> send(n) },
+                        onChoose = { send(if (it) 1 else 0) },
+                    )
+                    BackPill(onBack, Modifier.align(Alignment.BottomStart))
                 }
                 "break" -> {
                     val f = Rooms.innings(m, "f")
