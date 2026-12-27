@@ -17,7 +17,7 @@ android {
         targetSdk = 36
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = System.getenv("GITHUB_REF_NAME")?.takeIf { System.getenv("GITHUB_REF_TYPE") == "tag" }?.removePrefix("v")
-            ?: "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "local"}"
+            ?: "1.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "local"}"
     }
 
     signingConfigs {
