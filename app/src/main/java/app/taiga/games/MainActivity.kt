@@ -188,7 +188,7 @@ fun TaigaGamesApp() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText("TAIGA GAMES", style = sans(800, 12.sp, Orange, tracking = 1.4.sp))
+                    BasicText("ISSUE 01 · $who", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.4.sp))
                     val statusText = when {
                         !hasFirebase -> "OFFLINE"
                         authLoading -> "CHECKING…"
@@ -226,10 +226,7 @@ fun TaigaGamesApp() {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-                    BasicText("Pick a\ntable.", style = sans(900, 56.sp, Paper, tracking = (-2.4).sp, line = 52.sp))
-                    HandSticker("victory", 54.dp, ink = Paper, accent = Orange)
-                }
+                Wordmark()
                 Spacer(Modifier.height(18.dp))
 
                 // Player identity strip (locked to verified Firestore seat once claimed; tap opens code claim!)
@@ -238,9 +235,9 @@ fun TaigaGamesApp() {
                         val on = who == p
                         val accent = inkOf(p)
                         Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                            Modifier.weight(1f).clip(RoundedCornerShape(2.dp))
                                 .background(if (on) accent else Paper.copy(alpha = 0.08f))
-                                .border(1.dp, if (on) accent else Paper.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                                .border(1.dp, if (on) accent else Paper.copy(alpha = 0.16f), RoundedCornerShape(2.dp))
                                 .press(p) {
                                     if (hasFirebase) {
                                         showClaim = true
@@ -258,31 +255,8 @@ fun TaigaGamesApp() {
                 }
                 Spacer(Modifier.height(22.dp))
 
-                GAME_TILES.forEach { tile ->
-                    val bg = if (tile.highlight) Orange else Paper.copy(alpha = 0.07f)
-                    val fg = if (tile.highlight) Black else Paper
-                    val subFg = if (tile.highlight) Black.copy(alpha = 0.78f) else Paper.copy(alpha = 0.68f)
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(bg)
-                            .border(1.dp, if (tile.highlight) Orange else Paper.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-                            .press(tile.route) { route = tile.route }
-                            .padding(18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            BasicText(tile.tag, style = geo(700, 9.sp, if (tile.highlight) Black.copy(alpha = 0.72f) else Orange, tracking = 1.2.sp))
-                            Spacer(Modifier.height(4.dp))
-                            BasicText(tile.title, style = sans(900, 30.sp, fg, tracking = (-1).sp))
-                            Spacer(Modifier.height(6.dp))
-                            BasicText(tile.subtitle, style = sans(500, 13.sp, subFg, line = 18.sp))
-                        }
-                        Box(Modifier.padding(top = 6.dp).size(34.dp)) {
-                            Glyph(tile.glyphKey, 34.dp, if (tile.highlight) Black else Orange)
-                        }
-                    }
+                GAME_TILES.forEachIndexed { i, tile ->
+                    PosterTile(i, tile.tag, tile.title, tile.subtitle, tile.highlight) { route = tile.route }
                 }
                 Spacer(Modifier.height(12.dp))
             }

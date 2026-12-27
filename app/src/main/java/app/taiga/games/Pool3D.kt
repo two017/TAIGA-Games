@@ -593,7 +593,7 @@ object Pool3D {
                 }
 
                 // 3. Cushion noses and jaws
-                if (status == BallStatus.ON_TABLE && z <= railH + ballR * 0.35) {
+                if (status == BallStatus.ON_TABLE && z < railH + ballR * 0.9) {
                     for ((p, q) in cushionEdges) {
                         val ex = q.first - p.first
                         val ey = q.second - p.second
@@ -630,7 +630,7 @@ object Pool3D {
 
                 // 4. Coming down anywhere on or past the rail is off the table
                 if (status == BallStatus.ON_TABLE) {
-                    val past = abs(x) > HALF_W + ballR * 0.3 || abs(y) > HALF_H + ballR * 0.3
+                    val past = abs(x) > HALF_W + CUSHION_D + ballR * 0.3 || abs(y) > HALF_H + CUSHION_D + ballR * 0.3
                     val atPocket = POCKETS.any { hypot(x - it.first, y - it.second) < 0.09 }
                     val farOut = abs(x) > HALF_W + RAIL_W || abs(y) > HALF_H + RAIL_W
                     if (farOut || (past && !atPocket && vz <= 0.0 && z <= RAIL_TOP_Z + ballR)) {

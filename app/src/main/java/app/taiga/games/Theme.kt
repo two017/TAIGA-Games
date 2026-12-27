@@ -54,7 +54,7 @@ val PLAYER_NAMES = mapOf(
 
 val BrandBlack = Color(0xFF000000)
 val BrandPaper = Color(0xFFF3F3EF)
-val BrandOrange = Color(0xFFFF3D00)
+val BrandOrange = Color(0xFFF03222)
 val BrandStone = Color(0xFF9C9A93)
 val FeltGreen = Color(0xFF0E5A3E)
 
@@ -163,9 +163,9 @@ fun Pill(
     Box(
         modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(4.dp))
             .background(bg)
-            .border(1.dp, edge, RoundedCornerShape(50))
+            .border(1.dp, edge, RoundedCornerShape(4.dp))
             .pointerInput(onTap) {
                 detectTapGestures {
                     haptic.performHapticFeedback(Hx.tick)

@@ -815,9 +815,9 @@ fun Pool3DGameScreen(
                     val on = activeOnline == null && mode == m
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(4.dp))
                             .background(if (on) Orange else Black.copy(alpha = 0.72f))
-                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.25f), RoundedCornerShape(50))
+                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
                             .pointerInput(m) { detectTapGestures { startLocalReset(m) } }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
@@ -829,7 +829,7 @@ fun Pool3DGameScreen(
                         val on = cutCount == n
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(if (on) Paper else Black.copy(alpha = 0.72f))
                                 .pointerInput(n, mode) { detectTapGestures { cutCount = n; startLocalReset(mode, playersCut = n) } }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -841,7 +841,7 @@ fun Pool3DGameScreen(
                         val on = preset == pr
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(if (on) Paper else Black.copy(alpha = 0.72f))
                                 .pointerInput(pr) { detectTapGestures { startLocalReset(PoolMode.FREE, pr) } }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),

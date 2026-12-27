@@ -253,7 +253,7 @@ class CameraRig(
                 val fits = listOf(-1f, 1f).all { sx ->
                     listOf(-1f, 1f).all { sy ->
                         val p = c.projectToScreen(Vec3(sx * 0.98f, sy * 0.54f, 0.06f), 1000f * aspect, 1000f)
-                        p != null && p.first / (1000f * aspect) in 0.03f..0.97f && p.second / 1000f in 0.19f..0.83f
+                        p != null && p.first / (1000f * aspect) in 0.03f..0.85f && p.second / 1000f in 0.19f..0.83f
                     }
                 }
                 if (fits) hi = mid else lo = mid

@@ -353,7 +353,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                 val a1 = from + (to - from) * (k + 1) / steps
                 GpuMesh(Mesh3D.prism(listOf(at(a0, inner), at(a0, outer), at(a1, outer), at(a1, inner)), h))
             }
-            return ring(r + 0.009f, null, capH) to ring(r, r + 0.009f, capH + 0.0006f)
+            return ring(r + 0.0095f, null, 0.008f) to ring(r, r + 0.009f, 0.009f) // thin plate and lip, no drum
         }
         pocketHardware = Pool3D.POCKETS.indices.map { hardware(it) }
     }
@@ -535,7 +535,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
             val py = p.second.toFloat()
             drawMesh(pocketHoleMesh, Mat4.translate(px, py, 0.0011f), 0, 0.014f, 0.012f, 0.012f, 0.0f, 4f, 0f, unlit = true)
             val (cast, liner) = pocketHardware[i]
-            val tMat = Mat4.translate(0f, 0f, railZ)
+            val tMat = Mat4.translate(0f, 0f, railZ + (railH - 0.007f) * 0.5f)
             cast.forEach { drawMesh(it, tMat, 0, 0.74f, 0.76f, 0.78f, 0.88f, 72f, 0.46f, metallic = 0.92f) }
             liner.forEach { drawMesh(it, tMat, 0, 0.012f, 0.012f, 0.012f, 0.20f, 20f, 0.06f) }
         }

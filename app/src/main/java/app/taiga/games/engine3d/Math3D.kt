@@ -180,7 +180,7 @@ data class OrbitCamera(
     }
 
     fun viewMatrix(): FloatArray {
-        val up = if (pitchRad > 1.48f) Vec3(0f, 1f, 0f) else Vec3(0f, 0f, 1f)
+        val up = if (pitchRad > 1.48f) Vec3(-cos(yawRad), -sin(yawRad), 0f) else Vec3(0f, 0f, 1f)
         return Mat4.lookAt(eye(), target, up)
     }
 
