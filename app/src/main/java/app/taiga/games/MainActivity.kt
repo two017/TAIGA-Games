@@ -178,89 +178,34 @@ fun TaigaGamesApp() {
     }
 
     when (route) {
-        GameRoute.HOME -> {
-            Column(
-                Modifier.fillMaxSize().background(Black).statusBarsPadding().navigationBarsPadding()
-                    .verticalScroll(rememberScrollState()).padding(18.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicText("ISSUE 01 · $who", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.4.sp))
-                    val statusText = when {
-                        !hasFirebase -> "OFFLINE"
-                        authLoading -> "CHECKING…"
-                        seatTakenElsewhere -> "SEAT TAKEN · CLAIM"
-                        verified -> "ONLINE · $who"
-                        else -> "SIGN IN"
-                    }
-                    BasicText(
-                        statusText,
-                        Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (onlineReady) Paper.copy(alpha = 0.08f) else Orange.copy(alpha = 0.16f))
-                            .press("auth") { if (hasFirebase) showClaim = true }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        style = geo(700, 10.sp, if (onlineReady || seatTakenElsewhere || !verified) Orange else Paper.copy(alpha = 0.6f), tracking = 0.8.sp),
-                    )
+        GameRoute.HOME -> HomeScreen(
+            who = who,
+            items = GAME_TILES.map { HomeItem(it.title, it.tag, it.subtitle) },
+            status = when {
+                !hasFirebase -> "OFFLINE"
+                authLoading -> "CHECKING…"
+                seatTakenElsewhere -> "SEAT TAKEN · CLAIM"
+                verified -> "ONLINE"
+                else -> "SIGN IN"
+            },
+            notice = when {
+                !hasFirebase -> null
+                seatTakenElsewhere -> "$who was claimed on another phone. Tap to re-verify your code."
+                authError != null -> "Auth issue: $authError"
+                !authLoading && !verified -> "Claim your TAIGA seat with your invite code to play online."
+                else -> null
+            },
+            onAuth = { if (hasFirebase) showClaim = true },
+            onPick = { p ->
+                if (hasFirebase) {
+                    showClaim = true
+                } else {
+                    who = p
+                    prefs.edit().putString("who", p).apply()
                 }
-                if (hasFirebase && (seatTakenElsewhere || authError != null || (!authLoading && !verified))) {
-                    Spacer(Modifier.height(10.dp))
-                    val msg = when {
-                        seatTakenElsewhere -> "$who was claimed on another phone. Tap to re-verify your code."
-                        authError != null -> "Auth issue: $authError"
-                        else -> "Claim your TAIGA seat with your invite code to play online."
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Orange.copy(alpha = 0.14f))
-                            .border(1.dp, Orange.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                            .press("claim_banner") { showClaim = true }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(msg, style = sans(600, 12.sp, Orange, line = 16.sp))
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Wordmark()
-                Spacer(Modifier.height(18.dp))
-
-                // Player identity strip (locked to verified Firestore seat once claimed; tap opens code claim!)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ORDER.forEach { p ->
-                        val on = who == p
-                        val accent = inkOf(p)
-                        Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(2.dp))
-                                .background(if (on) accent else Paper.copy(alpha = 0.08f))
-                                .border(1.dp, if (on) accent else Paper.copy(alpha = 0.16f), RoundedCornerShape(2.dp))
-                                .press(p) {
-                                    if (hasFirebase) {
-                                        showClaim = true
-                                    } else {
-                                        who = p
-                                        prefs.edit().putString("who", p).apply()
-                                    }
-                                }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BasicText(p, style = sans(800, 12.sp, if (on) Black else Paper))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(22.dp))
-
-                GAME_TILES.forEachIndexed { i, tile ->
-                    PosterTile(i, tile.tag, tile.title, tile.subtitle, tile.highlight) { route = tile.route }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-        }
+            },
+            onOpen = { route = GAME_TILES[it].route },
+        )
         GameRoute.POOL3D -> Pool3DGameScreen(
             who = who,
             onlineReady = onlineReady,

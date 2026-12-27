@@ -163,9 +163,9 @@ fun Pill(
     Box(
         modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(50))
             .background(bg)
-            .border(1.dp, edge, RoundedCornerShape(4.dp))
+            .border(1.dp, edge, RoundedCornerShape(50))
             .pointerInput(onTap) {
                 detectTapGestures {
                     haptic.performHapticFeedback(Hx.tick)
