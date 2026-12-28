@@ -71,7 +71,7 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
     val order = LudoRules.STANDARD.turnOrder
     // online, the board is turned so that your own side is at the bottom right
     val turns = if (online == null || online.me !in order) 0 else (2 - order.indexOf(online.me) + 4) % 4
-    var state by remember(store) { mutableStateOf(if (online != null) LudoEngine.newGame() else store.load() ?: LudoEngine.newGame()) }
+    var state by remember(store) { mutableStateOf(if (online != null) LudoEngine.newGame() else store.load() ?: LudoEngine.newGame(starter = LudoRules.STANDARD.turnOrder.random())) }
     var announcement by remember(store) {
         mutableStateOf(
             if (online != null) "Opening the game."
@@ -240,7 +240,7 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
 
     fun newGame() {
         store.clear()
-        state = LudoEngine.newGame()
+        state = LudoEngine.newGame(starter = LudoRules.STANDARD.turnOrder.random())
         face = null
         log.clear(); logged = false
         announcement = "Four players. One phone. Pass it after every turn."

@@ -227,7 +227,7 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                     val id = if (canOnline) "db_${System.currentTimeMillis()}" else "local_${System.currentTimeMillis()}"
                     val ps = (listOf(who) + ORDER.filter { it in pickedOpps }).distinct()
                     val g = DbGame(
-                        id = id, players = ps, turn = 0,
+                        id = id, players = ps, turn = ps.indices.random(),
                         h = List(dbHCount(pickedSize)) { "" },
                         v = List(dbVCount(pickedSize)) { "" },
                         boxes = List(dbBCount(pickedSize)) { "" },

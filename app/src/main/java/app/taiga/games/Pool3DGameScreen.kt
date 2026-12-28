@@ -97,6 +97,7 @@ fun Pool3DGameScreen(
             Pool3DRules.startMatch(
                 mode = Pool3DRules.GameMode.EIGHT_BALL,
                 players = listOf(who, ORDER.firstOrNull { it != who } ?: "ARYK"),
+                starter = (0..7).random(),
             ),
         )
     }
@@ -287,7 +288,7 @@ fun Pool3DGameScreen(
                 (listOf(who) + EXTENDED_PLAYERS.filter { it != who }).take(playersCut.coerceIn(2, 5))
             else -> listOf(who, ORDER.firstOrNull { it != who } ?: "ARYK")
         }
-        val nextMatch = Pool3DRules.startMatch(mode = rm, players = pList)
+        val nextMatch = Pool3DRules.startMatch(mode = rm, players = pList, starter = (0..7).random())
         match = nextMatch
         balls = if (newMode == PoolMode.FREE) Pool3D.presetBalls(newPreset) else Pool3DRules.startingBallsFor(nextMatch)
         camYawOffset = 0f

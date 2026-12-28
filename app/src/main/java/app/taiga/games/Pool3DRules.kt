@@ -106,7 +106,7 @@ object Pool3DRules {
     fun pocketRadiusFor(mode: GameMode): Double =
         if (mode == GameMode.SNOOKER) Pool3D.SNOOKER_POCKET_R else Pool3D.POCKET_R
 
-    fun startMatch(mode: GameMode, players: List<String>): MatchState {
+    fun startMatch(mode: GameMode, players: List<String>, starter: Int = 0): MatchState {
         val clean = players.take(mode.maxPlayers).let {
             if (it.size >= mode.minPlayers) it
             else if (mode == GameMode.EIGHT_BALL_2V2) listOf("ARYR", "ARYK", "NIKK", "AYUR")
@@ -144,7 +144,7 @@ object Pool3DRules {
         return MatchState(
             mode = mode,
             players = clean,
-            turnIdx = 0,
+            turnIdx = starter.mod(clean.size),
             groups = initGroups,
             assignedBalls = assigned,
             unassignedGroups = unassigned,
@@ -154,7 +154,7 @@ object Pool3DRules {
             isBreak = true,
             ballInHand = true,
             kitchenOnly = true,
-            lastCall = "${clean.first()} TO BREAK$discardNote",
+            lastCall = "${clean[starter.mod(clean.size)]} TO BREAK$discardNote",
         )
     }
 

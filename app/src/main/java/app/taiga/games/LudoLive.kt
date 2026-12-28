@@ -78,7 +78,7 @@ object LudoLive {
             val up = mutableMapOf<String, Any>("joined" to now)
             if (now.size == LUDO_SEATS.size) {
                 up["status"] = "play"
-                up["state"] = LudoStateCodec.encode(LudoEngine.newGame())
+                up["state"] = LudoStateCodec.encode(LudoEngine.newGame(starter = LUDO_SEATS.random()))
             }
             tx.update(ref, up)
             true
@@ -94,7 +94,7 @@ object LudoLive {
             val joined = names(cur["joined"])
             if (cur["status"] != "lobby" || me !in joined || joined.size !in 2 until LUDO_SEATS.size) return@runTransaction false
             val rules = LudoRules.forPlayers(joined)
-            tx.update(ref, mapOf("status" to "play", "state" to LudoStateCodec.encode(LudoEngine.newGame(rules)), "players" to rules.turnOrder))
+            tx.update(ref, mapOf("status" to "play", "state" to LudoStateCodec.encode(LudoEngine.newGame(rules, rules.turnOrder.random())), "players" to rules.turnOrder))
             true
         }
     }

@@ -38,7 +38,7 @@ fun newOnlinePool3DGame(
     players: List<String>,
     nowMs: Long = System.currentTimeMillis(),
 ): Pool3DOnlineGame {
-    val m = Pool3DRules.startMatch(mode, players)
+    val m = Pool3DRules.startMatch(mode, players, starter = (0..7).random())
     return Pool3DOnlineGame(
         id = "p3d_$nowMs",
         match = m,

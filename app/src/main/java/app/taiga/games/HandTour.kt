@@ -94,7 +94,7 @@ object HandTourLive {
             if (now.size == ORDER.size) {
                 up["status"] = "league"
                 up["players"] = ORDER
-                up["games"] = Tourney.league(ORDER, TCfg.parse(cur["cfg"] as? Map<String, Any?>).meet)
+                up["games"] = Tourney.league(ORDER.shuffled(), TCfg.parse(cur["cfg"] as? Map<String, Any?>).meet)
             }
             tx.update(r, up)
             true
@@ -111,7 +111,7 @@ object HandTourLive {
             if (cur["status"] != "lobby" || me !in joined || joined.size < 3) return@runTransaction false
             val ordered = ORDER.filter { it in joined }
             val cfg = TCfg.parse(cur["cfg"] as? Map<String, Any?>)
-            tx.update(r, mapOf("status" to "league", "players" to ordered, "games" to Tourney.league(ordered, cfg.meet)))
+            tx.update(r, mapOf("status" to "league", "players" to ordered, "games" to Tourney.league(ordered.shuffled(), cfg.meet)))
             true
         }
     }

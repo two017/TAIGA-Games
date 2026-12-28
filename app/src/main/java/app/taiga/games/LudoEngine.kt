@@ -124,10 +124,10 @@ sealed interface LudoTransition {
 }
 
 object LudoEngine {
-    fun newGame(rules: LudoRules = LudoRules.STANDARD): LudoState = LudoState(
+    fun newGame(rules: LudoRules = LudoRules.STANDARD, starter: String = rules.turnOrder.first()): LudoState = LudoState(
         rulesetId = rules.id,
         players = rules.turnOrder.map { id -> LudoPlayer(id, (1..rules.tokenCount).map { LudoToken("$id-$it") }) },
-        currentPlayerId = rules.turnOrder.first(),
+        currentPlayerId = starter,
     )
 
     fun legalMoves(state: LudoState, rules: LudoRules = LudoRules.byId(state.rulesetId)): Set<String> {
