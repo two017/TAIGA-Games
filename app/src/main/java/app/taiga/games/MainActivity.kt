@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             TaigaGamesApp()
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Live.foreground(true)
+    }
+
+    override fun onStop() {
+        Live.foreground(false)
+        super.onStop()
     }
 }
 
@@ -156,6 +167,13 @@ fun TaigaGamesApp() {
     }
 
     val onlineReady = hasFirebase && verified && !seatTakenElsewhere
+
+    var online by remember { mutableStateOf(emptyMap<String, String>()) }
+    DisposableEffect(who, onlineReady) {
+        if (onlineReady) Live.start(who) { online = it }
+        onDispose { Live.stop(); online = emptyMap() }
+    }
+    LaunchedEffect(route) { Live.setGame(GAME_TILES.firstOrNull { it.route == route }?.title ?: "") }
     val matchRepo = remember {
         MatchRepo { match ->
             if (onlineReady) {
@@ -205,6 +223,7 @@ fun TaigaGamesApp() {
                 }
             },
             onOpen = { route = GAME_TILES[it].route },
+            online = online,
         )
         GameRoute.POOL3D -> Pool3DGameScreen(
             who = who,

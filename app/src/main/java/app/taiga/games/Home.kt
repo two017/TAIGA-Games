@@ -131,6 +131,7 @@ fun HomeScreen(
     onAuth: () -> Unit,
     onPick: (String) -> Unit,
     onOpen: (Int) -> Unit,
+    online: Map<String, String> = emptyMap(),
 ) {
     Column(
         Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()
@@ -150,7 +151,22 @@ fun HomeScreen(
                 Box(
                     Modifier.weight(1f).height(36.dp).clip(CircleShape).background(if (on) Chalk else Panel).press(p) { onPick(p) },
                     contentAlignment = Alignment.Center,
-                ) { BasicText(p, style = sans(800, 12.sp, if (on) Ink else Chalk)) }
+                ) {
+                    BasicText(p, style = sans(800, 12.sp, if (on) Ink else Chalk))
+                    if (p in online) Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(7.dp).clip(CircleShape).background(Color(0xFF4FA38F)))
+                }
+            }
+        }
+        // Who else is here; tap a row to open the game they are in
+        online.forEach { (name, game) ->
+            val index = items.indexOfFirst { it.title == game }
+            Row(
+                Modifier.fillMaxWidth().clip(CircleShape).background(Panel)
+                    .press("$name$game") { if (index >= 0) onOpen(index) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                BasicText(if (index >= 0) "$name is in $game" else "$name is online", style = sans(700, 12.sp, Chalk))
+                if (index >= 0) BasicText("OPEN", style = geo(700, 10.sp, Color(0xFF4FA38F), tracking = 1.sp))
             }
         }
         if (notice != null) {

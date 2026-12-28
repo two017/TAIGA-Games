@@ -1,0 +1,25 @@
+{
+  "rules": {
+    "codes": { ".read": false, ".write": false },
+    "members": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['name', 'code']) && newData.child('code').val() === root.child('codes/' + newData.child('name').val()).val()",
+        "name": { ".validate": "newData.isString()" },
+        "code": { ".validate": "newData.isString()" },
+        "$other": { ".validate": false }
+      }
+    },
+    "presence": {
+      ".read": "auth != null && root.child('members/' + auth.uid).exists()",
+      "$name": {
+        ".write": "auth != null && root.child('members/' + auth.uid + '/name').val() === $name",
+        ".validate": "newData.hasChildren(['game', 'at'])",
+        "game": { ".validate": "newData.isString() && newData.val().length < 40" },
+        "at": { ".validate": "newData.isNumber()" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
