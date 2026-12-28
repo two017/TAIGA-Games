@@ -102,7 +102,7 @@ private fun GameCard(index: Int, title: String, modifier: Modifier, onOpen: () -
     val bg = Grounds.getOrElse(index) { Panel }
     val ink = if (bg == Chalk || bg == Red) Ink else Chalk
     val big = index == 0
-    Box(modifier.height(if (big) 180.dp else 128.dp).clip(RoundedCornerShape(22.dp)).background(bg).press(title, onOpen)) {
+    Box(modifier.height(if (big) 170.dp else 120.dp).clip(RoundedCornerShape(22.dp)).background(bg).press(title, onOpen)) {
         Canvas(Modifier.matchParentSize()) { art(index, bg) }
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
             BasicText(title, style = sans(900, if (big) 34.sp else 20.sp, ink, tracking = (-0.5).sp), maxLines = 1, softWrap = false)
@@ -116,7 +116,9 @@ private fun Wordmark() {
     val style = sans(900, 40.sp, Chalk, tracking = (-1.5).sp, line = 36.sp)
     val measurer = rememberTextMeasurer()
     val indent = with(LocalDensity.current) { measurer.measure("TAI", style).size.width.toDp() }
-    Column {
+    // A single line keeps its natural height whatever lineHeight says, so pull the lines together
+    val overlap = with(LocalDensity.current) { 12.sp.toDp() }
+    Column(verticalArrangement = Arrangement.spacedBy(-overlap)) {
         BasicText("TAIGA", style = style)
         BasicText("GAMES", Modifier.padding(start = indent), style = style.copy(color = Red))
     }
@@ -157,17 +159,14 @@ fun HomeScreen(
                 }
             }
         }
-        // Who else is here; tap a row to open the game they are in
+        // The dots show who is online; only someone inside a game earns a line
         online.forEach { (name, game) ->
             val index = items.indexOfFirst { it.title == game }
-            Row(
-                Modifier.fillMaxWidth().clip(CircleShape).background(Panel)
-                    .press("$name$game") { if (index >= 0) onOpen(index) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                BasicText(if (index >= 0) "$name is in $game" else "$name is online", style = sans(700, 12.sp, Chalk))
-                if (index >= 0) BasicText("OPEN", style = geo(700, 10.sp, Color(0xFF4FA38F), tracking = 1.sp))
-            }
+            if (index >= 0) BasicText(
+                "$name is in $game  →",
+                Modifier.press("$name$game") { onOpen(index) }.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = sans(700, 11.sp, Color(0xFF4FA38F)),
+            )
         }
         if (notice != null) {
             BasicText(
