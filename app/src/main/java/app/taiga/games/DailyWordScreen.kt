@@ -16,9 +16,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,15 +77,33 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
     }
     var guesses by remember { mutableStateOf<List<String>>(emptyList()) }
     var current by remember { mutableStateOf("") }
+    var friendProgress by remember { mutableStateOf<Map<String, Live.WordProgress>>(emptyMap()) }
     val won = guesses.any { it == answer }
     val lost = !won && guesses.size >= 6
+
+    // Live guess counts only — never sends or receives letters.
+    DisposableEffect(dayKey, onlineReady) {
+        val stop = if (onlineReady) {
+            Live.listenDailyWordCounts(dayKey) { friendProgress = it }
+        } else ({})
+        onDispose { stop() }
+    }
+    LaunchedEffect(guesses.size, won, lost, onlineReady, dayKey) {
+        if (onlineReady && guesses.isNotEmpty()) {
+            Live.publishDailyWordCount(dayKey, guesses.size, won || lost, won)
+        }
+    }
 
     fun submit() {
         if (current.length != 5 || won || lost) return
         val next = guesses + current
         guesses = next
         current = ""
-        if (next.last() == answer && onlineReady && GamesCloud.available(ctx)) {
+        val solved = next.last() == answer
+        if (onlineReady) {
+            Live.publishDailyWordCount(dayKey, next.size, solved || next.size >= 6, solved)
+        }
+        if (solved && onlineReady && GamesCloud.available(ctx)) {
             GamesCloud.updateDocument(
                 GamesCloud.COL_DAILY_WORD,
                 dayKey,
@@ -96,12 +119,42 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    BasicText("DAILY WORD", style = sans(800, 13.sp, Orange, tracking = 1.sp))
-                    BasicText(dayKey, style = geo(600, 10.sp, Paper.copy(alpha = 0.55f)))
+                    BasicText("DAILY WORD", style = sans(800, 12.sp, Orange, tracking = 1.2.sp))
+                    BasicText(dayKey, style = geo(600, 10.sp, Mute))
                 }
                 Pill("BACK", Paper, Black, onTap = onBack)
             }
-            Spacer(Modifier.height(18.dp))
+            val others = friendProgress.entries.filter { it.key != who }.sortedBy { it.key }
+            if (others.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    others.forEach { (name, wp) ->
+                        val label = when {
+                            wp.won -> "$name ✓${wp.count}"
+                            wp.done -> "$name ×6"
+                            else -> "$name ${wp.count}/6"
+                        }
+                        val accent = when {
+                            wp.won -> Mint
+                            wp.done -> Orange
+                            else -> Mute
+                        }
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Panel)
+                                .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            BasicText(label, style = geo(700, 9.sp, accent, tracking = 0.5.sp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
 
             // 6x5 grid
             Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(0.86f)) {
@@ -116,19 +169,28 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                         for (c in 0 until 5) {
                             val ch = word.getOrNull(c)?.toString() ?: ""
                             val bg = when (states[c]) {
-                                TileState.CORRECT -> Color(0xFF2E9E6B)
-                                TileState.PRESENT -> Color(0xFFD4A017)
-                                TileState.ABSENT -> Color(0xFF2C2C2A)
-                                TileState.EMPTY -> Color.Transparent
+                                TileState.CORRECT -> Mint
+                                TileState.PRESENT -> Peach
+                                TileState.ABSENT -> Color(0xFF282826)
+                                TileState.EMPTY -> Panel
+                            }
+                            val fg = when (states[c]) {
+                                TileState.CORRECT, TileState.PRESENT -> Black
+                                else -> Paper
                             }
                             Box(
                                 Modifier.weight(1f).aspectRatio(1f)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(bg)
-                                    .border(1.dp, if (ch.isNotEmpty() && states[c] == TileState.EMPTY) Paper.copy(alpha = 0.6f) else Paper.copy(alpha = 0.2f), RoundedCornerShape(6.dp)),
+                                    .border(
+                                        1.dp,
+                                        if (ch.isNotEmpty() && states[c] == TileState.EMPTY) Paper.copy(alpha = 0.55f)
+                                        else Paper.copy(alpha = 0.12f),
+                                        RoundedCornerShape(10.dp),
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                BasicText(ch, style = sans(900, 24.sp, Paper))
+                                BasicText(ch, style = sans(900, 24.sp, fg))
                             }
                         }
                     }
@@ -137,10 +199,18 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
 
             Spacer(Modifier.height(14.dp))
             if (won || lost) {
-                BasicText(
-                    if (won) "Solved in ${guesses.size}." else "Answer: $answer",
-                    style = sans(800, 16.sp, Orange),
-                )
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Panel)
+                        .border(1.dp, if (won) Mint else Orange, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                ) {
+                    BasicText(
+                        if (won) "Solved in ${guesses.size}." else "Answer: $answer",
+                        style = sans(800, 15.sp, if (won) Mint else Orange),
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
 
@@ -153,14 +223,15 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                 ) {
                     if (rIdx == 2) {
                         Box(
-                            Modifier.weight(1.4f).height(46.dp).clip(RoundedCornerShape(6.dp)).background(Orange)
+                            Modifier.weight(1.4f).height(46.dp).clip(RoundedCornerShape(10.dp)).background(Orange)
                                 .pointerInput(Unit) { detectTapGestures { submit() } },
                             contentAlignment = Alignment.Center,
                         ) { BasicText("GO", style = sans(800, 11.sp, Black)) }
                     }
                     row.forEach { ch ->
                         Box(
-                            Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(6.dp)).background(Paper.copy(alpha = 0.14f))
+                            Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(10.dp)).background(Panel)
+                                .border(1.dp, Paper.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
                                 .pointerInput(ch) {
                                     detectTapGestures {
                                         if (!won && !lost && current.length < 5) current += ch
@@ -171,7 +242,7 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                     }
                     if (rIdx == 2) {
                         Box(
-                            Modifier.weight(1.4f).height(46.dp).clip(RoundedCornerShape(6.dp)).background(Paper.copy(alpha = 0.25f))
+                            Modifier.weight(1.4f).height(46.dp).clip(RoundedCornerShape(10.dp)).background(Paper.copy(alpha = 0.2f))
                                 .pointerInput(Unit) { detectTapGestures { if (current.isNotEmpty()) current = current.dropLast(1) } },
                             contentAlignment = Alignment.Center,
                         ) { BasicText("DEL", style = sans(800, 11.sp, Paper)) }

@@ -44,6 +44,7 @@ data class Pool3DSceneState(
     val cuePullback: Float,
     val cueAlpha: Float = 1f,
     val showCue: Boolean,
+    val showAimGuide: Boolean = true,
     val ballInHand: Boolean,
     val kitchenOnly: Boolean,
     val accentRgb: FloatArray = floatArrayOf(1f, 0.24f, 0f),
@@ -605,7 +606,7 @@ class Pool3DGLRenderer : GLSurfaceView.Renderer {
                     0, s.accentRgb[0], s.accentRgb[1], s.accentRgb[2], 0f, 4f, 0f, 0f, 0.62f,
                 )
             }
-            if (s.hasAimEnd) {
+            if (s.hasAimEnd && s.showAimGuide) {
                 fun drawPoly(pts: List<Pair<Float, Float>>, z: Float, widthScale: Float, r: Float, g: Float, b: Float, a: Float) {
                     for (i in 0 until pts.lastIndex) {
                         val p0 = pts[i]

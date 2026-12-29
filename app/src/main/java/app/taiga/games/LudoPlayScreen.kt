@@ -93,6 +93,7 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
     var sending by remember { mutableStateOf(false) }
     var doc by remember { mutableStateOf<Map<String, Any?>?>(null) }
     var ready by remember { mutableStateOf(online == null) }
+    var liveSig by remember { mutableStateOf<Live.LudoSignal?>(null) }
     val pops = remember { mutableStateMapOf<String, String>() }
     val chat = remember { mutableStateListOf<Pair<String, String>>() }
     // starting over mid-game asks twice, so a stray tap does not throw the game away
@@ -153,15 +154,21 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
         val o = online ?: return
         val me = o.me
         sending = true
+        Live.publishLudo(o.id, "moving", state.die ?: 0, tokenId)
         LudoLive.act(o.id, me, { st -> LudoCommand.MoveToken(me, tokenId, commandId(st, "move"), st.revision) }) { ok ->
+            Live.clearLudo(o.id)
             if (!ok) { sending = false; announcement = "That did not go through. Try again." }
         }
     }
 
     // online: the room is the game. Every change is played back here, in order, then shown.
     val inbox = remember { Channel<Map<String, Any?>>(Channel.UNLIMITED) }
+    LaunchedEffect(online?.id) {
+        Live.setRoom(online?.id ?: "")
+    }
     DisposableEffect(online?.id) {
         val off: () -> Unit = if (online != null) LudoLive.listen(online.id) { inbox.trySend(it) } else ({})
+        val offLive: () -> Unit = if (online != null) Live.listenLudo(online.id) { liveSig = it } else ({})
         val since = System.currentTimeMillis()
         val offTalk: () -> Unit = if (online != null) LudoLive.listenTalk(online.id, since) { t ->
             val from = t["from"] as? String ?: return@listenTalk
@@ -176,7 +183,12 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                 if (chat.size > 3) chat.removeAt(0)
             }
         } else ({})
-        onDispose { off(); offTalk() }
+        onDispose {
+            off()
+            offLive()
+            offTalk()
+            if (online != null) Live.clearLudo(online.id)
+        }
     }
     var shownRev by remember { mutableLongStateOf(-1L) }
     LaunchedEffect(online?.id) {
@@ -336,22 +348,31 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Die(face ?: state.die, current?.id?.let(::inkOf) ?: Orange, tumbling, spin)
+                val oppLive = liveSig?.takeIf { online != null && it.by != online.me && it.by == current?.id }
                 Column(Modifier.weight(1f)) {
-                    BasicText(current?.id ?: "", style = sans(800, 13.sp, current?.id?.let(::inkOf) ?: Paper))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BasicText(current?.id ?: "", style = sans(800, 13.sp, current?.id?.let(::inkOf) ?: Paper))
+                        if (oppLive != null) {
+                            LiveBadge(if (oppLive.phase == "rolling") "ROLLING" else "MOVING")
+                        }
+                    }
                     BasicText(
                         when {
                             !ready -> "Opening the game."
+                            oppLive != null && oppLive.phase == "rolling" -> "${oppLive.by} is rolling the die."
+                            oppLive != null && oppLive.value > 0 -> "${oppLive.by} rolled ${oppLive.value}, picking a token."
                             !mine -> "Waiting for ${current?.id}."
                             state.phase == LudoPhase.AWAIT_ROLL -> "Roll the die."
                             state.phase == LudoPhase.AWAIT_MOVE -> "Tap a highlighted token."
                             else -> "Finished."
-                        }, style = sans(500, 11.sp, Paper.copy(alpha = 0.7f)),
+                        }, style = sans(500, 11.sp, if (oppLive != null) Mint else Mute),
                     )
                 }
                 ActionBox("ROLL", ready && mine && state.phase == LudoPhase.AWAIT_ROLL && !busy && !sending) {
                     scope.launch {
                         busy = true
                         tumbling = true
+                        if (online != null) Live.publishLudo(online.id, "rolling")
                         repeat(10) {
                             face = Random.nextInt(1, 7)
                             spin += 80f + Random.nextInt(0, 70)
@@ -363,10 +384,12 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                         spin = Math.ceil(spin / 360.0).toFloat() * 360f   // settle square
                         tumbling = false
                         haptic.performHapticFeedback(Hx.land)
+                        if (online != null) Live.publishLudo(online.id, "moving", value)
                         delay(260)
                         if (online != null) {
                             sending = true
                             LudoLive.act(online.id, online.me, { st -> LudoCommand.Roll(online.me, value, commandId(st, "roll"), st.revision) }) { ok ->
+                                Live.clearLudo(online.id)
                                 if (!ok) { sending = false; announcement = "That did not go through. Try again." }
                             }
                         } else {

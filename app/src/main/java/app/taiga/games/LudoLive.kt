@@ -2,6 +2,7 @@ package app.taiga.games
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,12 +25,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -241,6 +245,14 @@ fun LudoHub(who: String?, repo: MatchRepo?, verified: Boolean, onBack: () -> Uni
     val canOnline = who != null && who in LUDO_SEATS && verified && Cloud.available(ctx)
     var mode by remember { mutableStateOf("") }
     var openId by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val nav = LiveNav.ludoRoomId
+        if (!nav.isNullOrBlank()) {
+            openId = nav
+            mode = "room"
+            LiveNav.ludoRoomId = null
+        }
+    }
     when (mode) {
         "local" -> LudoPlayScreen(who, repo, null) { mode = "" }
         "room" -> LudoRoom(openId, who ?: "", repo) { mode = "" }
@@ -261,42 +273,48 @@ fun LudoHub(who: String?, repo: MatchRepo?, verified: Boolean, onBack: () -> Uni
                     BasicText("Play", style = sans(800, 54.sp, Paper, tracking = (-2.4).sp, line = 54.sp))
                     Spacer(Modifier.height(24.dp))
                     Column(
-                        Modifier.fillMaxWidth().press(canOnline) {
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).press(canOnline) {
                             if (canOnline) {
                                 val id = System.currentTimeMillis()
                                 LudoLive.create(id.toString(), LudoLive.fresh(who ?: "", id))
                                 openId = id.toString(); mode = "room"
                             }
-                        }.background(if (canOnline) Orange else Paper.copy(alpha = 0.15f)).padding(18.dp),
+                        }.background(if (canOnline) Orange else Panel).padding(20.dp),
                     ) {
-                        BasicText("ONLINE", style = sans(900, 30.sp, if (canOnline) Black else Paper.copy(alpha = 0.5f), tracking = (-1.2).sp))
+                        BasicText("ONLINE", style = sans(900, 30.sp, if (canOnline) Black else Mute, tracking = (-1.2).sp))
                         Spacer(Modifier.height(6.dp))
                         BasicText(
                             if (canOnline) "All four, each on their own phone. You open a room, the others join it from here. Your side of the board is always at the bottom right."
                             else "Needs a signed-in account that has been verified with an invite code.",
-                            style = sans(500, 13.sp, if (canOnline) Black else Paper.copy(alpha = 0.5f), line = 18.sp),
+                            style = sans(500, 13.sp, if (canOnline) Black else Mute, line = 18.sp),
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    Column(Modifier.fillMaxWidth().press("local") { mode = "local" }.background(Paper).padding(18.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).press("local") { mode = "local" }.background(Paper).padding(20.dp)) {
                         BasicText("ONE PHONE", style = sans(900, 30.sp, Black, tracking = (-1.2).sp))
                         Spacer(Modifier.height(6.dp))
                         BasicText("Pass it round. Results are logged only if you say so.", style = sans(500, 13.sp, Black, line = 18.sp))
                     }
                     if (mine.isNotEmpty()) {
                         Spacer(Modifier.height(26.dp))
-                        BasicText("OPEN ROOMS", style = sans(800, 11.sp, Paper.copy(alpha = 0.6f), tracking = 1.2.sp))
+                        BasicText("OPEN ROOMS", style = sans(800, 11.sp, Mute, tracking = 1.2.sp))
+                        Spacer(Modifier.height(8.dp))
                         mine.forEach { (id, m) ->
                             val joined = LudoLive.names(m["joined"])
                             Row(
-                                Modifier.fillMaxWidth().press(id) { openId = id; mode = "room" }.padding(vertical = 14.dp),
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Panel)
+                                    .border(1.dp, Paper.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                                    .press(id) { openId = id; mode = "room" }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     BasicText("${m["host"]}'s room", style = sans(800, 18.sp, Paper))
                                     BasicText(
                                         if (m["status"] == "lobby") "Waiting, ${joined.size}/4 in" else "Playing",
-                                        style = sans(500, 12.sp, Paper.copy(alpha = 0.6f)),
+                                        style = sans(500, 12.sp, Mute),
                                     )
                                 }
                                 BasicText(if (who in joined) "OPEN" else if (m["status"] == "play") "WATCH" else "JOIN", style = sans(800, 11.sp, Orange, tracking = 1.sp))

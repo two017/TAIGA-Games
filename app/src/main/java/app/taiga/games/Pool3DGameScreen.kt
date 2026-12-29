@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -149,6 +150,33 @@ fun Pool3DGameScreen(
     var lastPlayedSeq by remember(activeOnlineId) { mutableIntStateOf(0) }
     var directorEvents by remember { mutableStateOf<List<CameraRig.DirectorEvent>>(emptyList()) }
     var autoTimeScale by remember { mutableFloatStateOf(1f) }
+    var remoteCue by remember { mutableStateOf<Live.PoolCue?>(null) }
+
+    // Open room directly when tapped from Home presence or an accepted challenge
+    LaunchedEffect(Unit) {
+        val nav = LiveNav.poolRoomId
+        if (!nav.isNullOrBlank()) {
+            activeOnlineId = nav
+            showOnline = false
+            LiveNav.poolRoomId = null
+        }
+    }
+    LaunchedEffect(activeOnlineId) {
+        Live.setRoom(activeOnlineId ?: "")
+    }
+    DisposableEffect(activeOnlineId, canOnline) {
+        val rid = activeOnlineId
+        val stopCue = if (rid != null && canOnline) {
+            Live.listenPoolCue(rid) { rc -> remoteCue = rc }
+        } else {
+            remoteCue = null
+            ({})
+        }
+        onDispose {
+            stopCue()
+            if (rid != null && canOnline) Live.clearPoolCue(rid)
+        }
+    }
 
     fun buildDirectorEvents(res: Pool3D.ShotResult): List<CameraRig.DirectorEvent> {
         val out = mutableListOf<CameraRig.DirectorEvent>()
@@ -333,6 +361,7 @@ fun Pool3DGameScreen(
         PoolAudio.playStrike(power)
 
         if (og != null && canOnline) {
+            Live.clearPoolCue(og.id)
             val (nextMatch, nextBalls) = Pool3DRules.evaluateShot(og.match, res)
             val updated = applyOnlineShot(og, who, pre, shot, res, nextMatch, nextBalls)
             lastPlayedSeq = updated.lastShot?.shotNumber ?: (lastPlayedSeq + 1)
@@ -377,6 +406,10 @@ fun Pool3DGameScreen(
 
     // Smooth playback of 300 Hz simulation frames (stride=5 => 60fps real-time; variable speed during replay)
     val jump = remember(simResult) { findJump(simResult) }
+    val smartReplay = remember(simResult, activeOnline?.match?.winner, match.winner) {
+        val win = activeOnline?.match?.winner ?: match.winner
+        findSmartReplay(simResult, win)
+    }
     var smart by remember(simResult) { mutableStateOf(false) }
     var smartShown by remember(simResult) { mutableStateOf(false) }
     LaunchedEffect(isReplay) { if (!isReplay) smart = false }
@@ -393,7 +426,7 @@ fun Pool3DGameScreen(
                 val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.05f)
                 prev = ns
                 if (!isReplay || !replayPaused) {
-                    val speedScale = (if (isReplay) replaySpeed else 1.0f) * (if (smart) 0.2f else autoTimeScale)
+                    val speedScale = (if (isReplay) replaySpeed else 1.0f) * (if (smart) 0.24f else autoTimeScale)
                     simFloatFrame = (simFloatFrame + dt * 60f * speedScale).coerceAtMost((res.frames.size - 1).toFloat())
                 }
                 val idx = simFloatFrame.roundToInt().coerceIn(0, res.frames.size - 1)
@@ -409,12 +442,14 @@ fun Pool3DGameScreen(
             }
         }
         val activeState = activeOnline?.match ?: match
+        var postWinner: String? = activeState.winner
         if (!isReplay) {
             val nextPair = if (mode != PoolMode.FREE || activeOnline != null) {
                 Pool3DRules.evaluateShot(activeState, res)
             } else {
                 activeState to res.finalBalls
             }
+            postWinner = nextPair.first.winner
             if (activeOnline == null) {
                 match = nextPair.first
                 balls = nextPair.second
@@ -422,10 +457,11 @@ fun Pool3DGameScreen(
         }
         shooting = false
         isReplay = false
-        if (jump != null && !smartShown) {
+        val highlight = findSmartReplay(res, postWinner)
+        if (highlight != null && !smartShown) {
             smartShown = true
             smart = true
-            simFloatFrame = (jump.from - 12).coerceAtLeast(0).toFloat()
+            simFloatFrame = (highlight.from - 12).coerceAtLeast(0).toFloat()
             replayPaused = false
             isReplay = true
             shooting = true
@@ -440,7 +476,15 @@ fun Pool3DGameScreen(
         simFloatFrame.roundToInt().coerceIn(0, simResult!!.frames.size - 1)
     } else 0
 
-    val renderBalls: List<BallRenderState> = remember(shooting, simResult, curFrameIdx, balls) {
+    val activeMatch = activeOnline?.match ?: match
+    val isSpectator = activeOnline != null && who !in activeOnline.match.players
+    val myTurn = activeOnline == null || (!isSpectator && activeOnline.match.currentPlayer == who)
+    val ballInHandActive = !shooting && !striking && !isSpectator && myTurn && mode != PoolMode.FREE && activeMatch.ballInHand
+    val kitchenOnly = activeMatch.kitchenOnly
+    val showingRemoteCue = !shooting && !striking && !myTurn && activeOnline != null &&
+        remoteCue != null && remoteCue?.by == activeMatch.currentPlayer && activeMatch.winner == null
+
+    val renderBalls: List<BallRenderState> = remember(shooting, simResult, curFrameIdx, balls, showingRemoteCue, remoteCue?.bx, remoteCue?.byBall, remoteCue?.ballInHand) {
         val res = simResult
         if (shooting && res != null && res.frames.isNotEmpty()) {
             res.frames[curFrameIdx]
@@ -455,22 +499,19 @@ fun Pool3DGameScreen(
                     )
                 }
         } else {
+            val rc = if (showingRemoteCue) remoteCue else null
             balls.filter { it.status == Pool3D.BallStatus.ON_TABLE }
                 .map {
+                    val rx = if (it.id == 0 && rc != null && rc.ballInHand) rc.bx else it.x.toFloat()
+                    val ry = if (it.id == 0 && rc != null && rc.ballInHand) rc.byBall else it.y.toFloat()
                     BallRenderState(
                         it.id,
-                        it.x.toFloat(), it.y.toFloat(), it.z.toFloat(),
+                        rx, ry, it.z.toFloat(),
                         it.qx.toFloat(), it.qy.toFloat(), it.qz.toFloat(), it.qw.toFloat(),
                     )
                 }
         }
     }
-
-    val activeMatch = activeOnline?.match ?: match
-    val isSpectator = activeOnline != null && who !in activeOnline.match.players
-    val myTurn = activeOnline == null || (!isSpectator && activeOnline.match.currentPlayer == who)
-    val ballInHandActive = !shooting && !striking && !isSpectator && myTurn && mode != PoolMode.FREE && activeMatch.ballInHand
-    val kitchenOnly = activeMatch.kitchenOnly
     val cueRender = renderBalls.firstOrNull { it.id == 0 }
 
     LaunchedEffect(ballInHandActive) {
@@ -485,6 +526,36 @@ fun Pool3DGameScreen(
         camYawOffset = 0f
         lockedAimTargetId = null
         if (activeMatch.isBreak) powerFrac = 1.0f
+    }
+
+    // Throttled live Pool cue broadcast (~4 updates/sec, ONLY while changing)
+    val latestCueSnap by rememberUpdatedState(
+        Triple(aimYaw.toFloat(), effectiveElevDeg.toFloat(), Triple(tipX.toFloat(), effectiveTipY.toFloat(), powerFrac)) to
+            Triple(cuePull, cueRender?.x ?: 0f, cueRender?.y ?: 0f),
+    )
+    LaunchedEffect(activeOnlineId, myTurn, shooting, striking, canOnline, ballInHandActive, activeMatch.winner) {
+        val rid = activeOnlineId
+        if (rid == null || !canOnline || !myTurn || shooting || striking || activeMatch.winner != null) {
+            return@LaunchedEffect
+        }
+        var lastSent = ""
+        while (true) {
+            val (a, b) = latestCueSnap
+            val yaw = a.first
+            val elev = a.second
+            val tx = a.third.first
+            val ty = a.third.second
+            val pwr = a.third.third
+            val pull = b.first
+            val bx = b.second
+            val by = b.third
+            val sig = "${(yaw * 100).roundToInt()}|${elev.roundToInt()}|${(tx * 50).roundToInt()}|${(ty * 50).roundToInt()}|${(pwr * 50).roundToInt()}|${(pull * 50).roundToInt()}|${(bx * 200).roundToInt()}|${(by * 200).roundToInt()}|$ballInHandActive"
+            if (sig != lastSent) {
+                lastSent = sig
+                Live.publishPoolCue(rid, yaw, elev, tx, ty, pwr, pull, bx, by, ballInHandActive)
+            }
+            kotlinx.coroutines.delay(250)
+        }
     }
 
     // Exact physics-backed trajectory preview reusing Pool3D.simulate
@@ -555,7 +626,7 @@ fun Pool3DGameScreen(
     val curActionCam by rememberUpdatedState(actionCam)
 
     val curSmart by rememberUpdatedState(smart)
-    val curJump by rememberUpdatedState(jump)
+    val curSmartReplay by rememberUpdatedState(smartReplay)
 
     // Continuous smooth camera director driven by CameraRig.directActionShot (60fps damping)
     LaunchedEffect(Unit) {
@@ -634,7 +705,7 @@ fun Pool3DGameScreen(
                         (camPan.y + (cos(yaw) * joy.x + sin(yaw) * joy.y) * step).coerceIn(-0.8f, 0.8f),
                     )
                 }
-                val view = curJump?.takeIf { curSmart }?.camera ?: desired
+                val view = curSmartReplay?.takeIf { curSmart }?.camera ?: desired
                 val panned = if (shooting || camMode == CameraRig.Mode.TOP || curSmart) view else desired.copy(
                     target = Vec3(desired.target.x + camPan.x, desired.target.y + camPan.y, desired.target.z),
                 )
@@ -645,6 +716,7 @@ fun Pool3DGameScreen(
 
     val targets = if (mode == PoolMode.FREE && activeOnline == null) emptySet() else legalTargets(activeMatch, balls)
     val glowOn = targets.size == 1 || activeMatch.snookerNeedColor
+    val rcActive = if (showingRemoteCue) remoteCue else null
     val scene = Pool3DSceneState(
         halfW = Pool3D.HALF_W.toFloat(),
         halfH = Pool3D.HALF_H.toFloat(),
@@ -653,15 +725,16 @@ fun Pool3DGameScreen(
         pocketR = activePocketR.toFloat(),
         balls = renderBalls,
         camera = activeCam,
-        aimYaw = aimYaw.toFloat(),
-        elevRad = Math.toRadians(effectiveElevDeg).toFloat(),
-        tipX = tipX.toFloat(),
-        tipY = effectiveTipY.toFloat(),
-        powerFrac = powerFrac,
-        cuePullback = if (striking) cueStrikeAnim else cuePull,
-        cueAlpha = if (striking) cueAlpha else 1f,
-        showCue = (!shooting && !isSpectator && myTurn && cueRender != null) || striking,
-        ballInHand = ballInHandActive,
+        aimYaw = rcActive?.yaw ?: aimYaw.toFloat(),
+        elevRad = Math.toRadians((rcActive?.elev ?: effectiveElevDeg.toFloat()).toDouble()).toFloat(),
+        tipX = rcActive?.tipX ?: tipX.toFloat(),
+        tipY = rcActive?.tipY ?: effectiveTipY.toFloat(),
+        powerFrac = rcActive?.power ?: powerFrac,
+        cuePullback = if (striking) cueStrikeAnim else (rcActive?.pull ?: cuePull),
+        cueAlpha = if (striking) cueAlpha else if (rcActive != null) 0.78f else 1f,
+        showCue = (!shooting && !isSpectator && myTurn && cueRender != null) || striking || (rcActive != null && cueRender != null),
+        showAimGuide = rcActive == null,
+        ballInHand = ballInHandActive || (rcActive?.ballInHand == true),
         kitchenOnly = kitchenOnly,
         aimEndX = aimPreview?.hitX ?: 0f,
         aimEndY = aimPreview?.hitY ?: 0f,
@@ -680,7 +753,7 @@ fun Pool3DGameScreen(
         deflectPath = aimPreview?.deflectPoints ?: emptyList(),
         tableCallText = if ((mode == PoolMode.FREE && activeOnline == null) || shooting) "" else activeMatch.winner?.let { "$it WINS" } ?: "${activeMatch.currentPlayer} TO SHOOT",
         wrongAim = targets.isNotEmpty() && aimPreview?.hitBallId.let { it != null && it !in targets },
-        glow = if (shooting || !glowOn) emptyList() else balls.filter { it.id in targets && it.status == Pool3D.BallStatus.ON_TABLE }
+        glow = if (shooting || !glowOn || rcActive != null) emptyList() else balls.filter { it.id in targets && it.status == Pool3D.BallStatus.ON_TABLE }
             .map { it.x.toFloat() to it.y.toFloat() },
         tableCallIsFoul = activeMatch.lastFoul,
         isSnooker = isSnookerMode,
@@ -882,6 +955,7 @@ fun Pool3DGameScreen(
                     activeMatch.winner != null -> "${activeMatch.winner} WON"
                     activeMatch.pendingBreakChoiceFor != null -> "SOFT BREAK · ${activeMatch.pendingBreakChoiceFor}'S CHOICE"
                     isSpectator -> "WATCHING"
+                    showingRemoteCue -> "${remoteCue?.by ?: activeMatch.currentPlayer} IS AIMING"
                     activeOnline != null && !myTurn -> "WAITING FOR ${activeMatch.currentPlayer}"
                     ballInHandActive && kitchenOnly -> "PLACE THE CUE BALL BEHIND THE LINE"
                     ballInHandActive -> "BALL IN HAND"
@@ -891,7 +965,19 @@ fun Pool3DGameScreen(
             )
         }
 
-        jump?.takeIf { smart }?.let { JumpOverlay(it, activeCam) }
+        smartReplay?.takeIf { smart }?.let { SmartReplayOverlay(it, activeCam) }
+
+        val reactRoom = activeOnlineId
+        if (reactRoom != null && canOnline && !showOnline) {
+            LiveReactionsHost(
+                roomKey = "pool_$reactRoom",
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 12.dp, bottom = 74.dp)
+                    .widthIn(max = 240.dp),
+            )
+        }
 
         // View joystick: pans the camera only, never the cue
         if (!shooting && !striking && camMode != CameraRig.Mode.TOP) {
@@ -1310,6 +1396,30 @@ fun Pool3DGameScreen(
                                 balls = og.balls
                                 match = og.match
                                 showOnline = false
+                            }
+                        }
+                    }
+
+                    if (canOnline) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BasicText("CHALLENGE", style = geo(700, 9.sp, Mint, tracking = 1.sp))
+                            EXTENDED_PLAYERS.filter { it != who }.forEach { friend ->
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Panel)
+                                        .border(1.dp, Mint.copy(alpha = 0.45f), CircleShape)
+                                        .press("pch_$friend") {
+                                            Live.sendChallenge(friend, "Pool 3D", activeOnlineId ?: "")
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    BasicText(friend, style = geo(700, 9.sp, Paper, tracking = 0.6.sp))
+                                }
                             }
                         }
                     }

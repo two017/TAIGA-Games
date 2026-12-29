@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +19,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -142,6 +148,40 @@ private val PLAYER_COLORS = mapOf(
     "AYUR" to Color(0xFFD4A017),
 )
 
+private fun findNearestDbEdge(
+    pos: Offset,
+    width: Float,
+    g: DbGame,
+): Pair<Boolean, Int>? {
+    val n = g.size
+    val pad = width * 0.09f
+    val cell = (width - pad * 2f) / n
+    var bestDist = cell * 0.44f
+    var bestH = true
+    var bestIdx = -1
+    for (r in 0..n) for (c in 0 until n) {
+        val idx = r * n + c
+        if (g.h[idx].isNotEmpty()) continue
+        val mx = pad + (c + 0.5f) * cell
+        val my = pad + r * cell
+        val d = hypot(pos.x - mx, pos.y - my)
+        if (d < bestDist && abs(pos.y - my) < cell * 0.38f) {
+            bestDist = d; bestH = true; bestIdx = idx
+        }
+    }
+    for (r in 0 until n) for (c in 0..n) {
+        val idx = r * (n + 1) + c
+        if (g.v[idx].isNotEmpty()) continue
+        val mx = pad + c * cell
+        val my = pad + (r + 0.5f) * cell
+        val d = hypot(pos.x - mx, pos.y - my)
+        if (d < bestDist && abs(pos.x - mx) < cell * 0.38f) {
+            bestDist = d; bestH = false; bestIdx = idx
+        }
+    }
+    return if (bestIdx >= 0) bestH to bestIdx else null
+}
+
 @Composable
 fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
@@ -154,6 +194,21 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
     var activeId by remember { mutableStateOf<String?>(null) }
     var pickedSize by remember { mutableIntStateOf(4) }
     var pickedOpps by remember { mutableStateOf(setOf(ORDER.firstOrNull { it != who } ?: "ARYK")) }
+    var localHover by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
+    var remoteHover by remember { mutableStateOf<Live.DotsHover?>(null) }
+
+    LaunchedEffect(Unit) {
+        val nav = LiveNav.dotsRoomId
+        if (!nav.isNullOrBlank()) {
+            activeId = nav
+            LiveNav.dotsRoomId = null
+        }
+    }
+
+    LaunchedEffect(activeId) {
+        val id = activeId
+        Live.setRoom(if (id != null && !id.startsWith("local_")) id else "")
+    }
 
     DisposableEffect(canOnline) {
         val stop = if (canOnline) {
@@ -167,6 +222,21 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
 
     val allGames = (onlineGames + localGames).distinctBy { it.id }.sortedByDescending { it.updatedAt }
     val open = allGames.firstOrNull { it.id == activeId }
+
+    DisposableEffect(open?.id, canOnline) {
+        val rid = open?.id?.takeIf { !it.startsWith("local_") }
+        val stopHover = if (rid != null && canOnline) {
+            Live.listenDotsHover(rid) { h -> remoteHover = h }
+        } else {
+            remoteHover = null
+            ({})
+        }
+        onDispose {
+            stopHover()
+            if (rid != null && canOnline) Live.clearDotsHover(rid)
+            localHover = null
+        }
+    }
 
     fun saveGame(g: DbGame) {
         if (canOnline && !g.id.startsWith("local_")) {
@@ -182,7 +252,7 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState()).padding(18.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                BasicText("DOTS & BOXES", style = sans(800, 13.sp, Orange, tracking = 1.sp))
+                BasicText("DOTS & BOXES", style = sans(800, 12.sp, Orange, tracking = 1.2.sp))
                 Pill(if (open != null) "LOBBY" else "BACK", Paper, Black) {
                     if (open != null) activeId = null else onBack()
                 }
@@ -190,34 +260,36 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
 
             if (open == null) {
-                BasicText("GRID SIZE", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.sp))
+                BasicText("GRID SIZE", style = geo(700, 10.sp, Mute, tracking = 1.sp))
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     (4..7).forEach { sz ->
                         val on = pickedSize == sz
                         Box(
-                            Modifier.clip(RoundedCornerShape(8.dp))
-                                .background(if (on) Orange else Paper.copy(alpha = 0.1f))
+                            Modifier.clip(RoundedCornerShape(14.dp))
+                                .background(if (on) Orange else Panel)
+                                .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                                 .pointerInput(sz) { detectTapGestures { pickedSize = sz } }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 15.dp, vertical = 10.dp),
                         ) { BasicText("${sz}×${sz}", style = geo(700, 12.sp, if (on) Black else Paper)) }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                BasicText("PLAYERS", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.sp))
+                BasicText("PLAYERS", style = geo(700, 10.sp, Mute, tracking = 1.sp))
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ORDER.filter { it != who }.forEach { p ->
                         val on = p in pickedOpps
                         Box(
-                            Modifier.clip(RoundedCornerShape(8.dp))
-                                .background(if (on) Paper else Paper.copy(alpha = 0.1f))
+                            Modifier.clip(RoundedCornerShape(14.dp))
+                                .background(if (on) Paper else Panel)
+                                .border(1.dp, if (on) Paper else Paper.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                                 .pointerInput(p) {
                                     detectTapGestures {
                                         pickedOpps = if (on) pickedOpps - p else pickedOpps + p
                                     }
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 15.dp, vertical = 10.dp),
                         ) { BasicText(p, style = sans(800, 12.sp, if (on) Black else Paper)) }
                     }
                 }
@@ -237,10 +309,10 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                     activeId = id
                 }
                 Spacer(Modifier.height(22.dp))
-                BasicText("MATCHES", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.sp))
+                BasicText("MATCHES", style = geo(700, 10.sp, Mute, tracking = 1.sp))
                 Spacer(Modifier.height(8.dp))
                 if (allGames.isEmpty()) {
-                    BasicText("No matches yet. Start one above.", style = sans(500, 14.sp, Paper.copy(alpha = 0.6f)))
+                    BasicText("No matches yet. Start one above.", style = sans(500, 14.sp, Mute))
                 } else {
                     allGames.forEach { g ->
                         val isPlayer = who in g.players
@@ -253,18 +325,19 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                         val friendly = if (g.players.size < 3) " · FRIENDLY" else ""
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 5.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Paper.copy(alpha = 0.08f))
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Panel)
+                                .border(1.dp, if (badge == "YOUR TURN") Orange.copy(alpha = 0.55f) else Paper.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                                 .pointerInput(g.id) { detectTapGestures { activeId = g.id } }
-                                .padding(14.dp),
+                                .padding(15.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column {
                                 BasicText(g.players.joinToString(" · "), style = sans(800, 14.sp, Paper))
-                                BasicText("${g.size}×${g.size}$friendly", style = geo(600, 10.sp, Paper.copy(alpha = 0.6f)))
+                                BasicText("${g.size}×${g.size}$friendly", style = geo(600, 10.sp, Mute))
                             }
-                            BasicText(badge, style = geo(700, 10.sp, if (badge == "YOUR TURN") Orange else Paper.copy(alpha = 0.7f)))
+                            BasicText(badge, style = geo(700, 10.sp, if (badge == "YOUR TURN") Orange else Mute))
                         }
                     }
                 }
@@ -274,6 +347,8 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                 val isPlayer = isLocal || who in open.players
                 val cur = open.currentPlayer()
                 val sc = open.scores()
+                val showRemoteHover = !isLocal && open.status == "active" &&
+                    remoteHover != null && remoteHover?.by != who && remoteHover?.by == cur
                 BasicText(
                     when {
                         open.status == "done" -> {
@@ -283,18 +358,25 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                         !isPlayer -> "WATCHING · $cur"
                         isLocal -> "$cur TO PLAY · ${n}×${n}"
                         cur == who -> "YOUR TURN · ${n}×${n}"
+                        showRemoteHover -> "${remoteHover?.by} IS PICKING A LINE"
                         else -> "WAITING ON $cur · ${n}×${n}"
                     },
-                    style = geo(700, 11.sp, if (cur == who || open.status == "done") Orange else Paper.copy(alpha = 0.75f), tracking = 1.sp),
+                    style = geo(
+                        700,
+                        11.sp,
+                        if (showRemoteHover) Mint else if (cur == who || open.status == "done") Orange else Mute,
+                        tracking = 1.sp,
+                    ),
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     open.players.forEach { p ->
                         val col = PLAYER_COLORS[p] ?: Orange
                         Row(
-                            Modifier.clip(RoundedCornerShape(6.dp))
-                                .background(if (p == cur && open.status == "active") col.copy(alpha = 0.24f) else Paper.copy(alpha = 0.08f))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            Modifier.clip(RoundedCornerShape(12.dp))
+                                .background(if (p == cur && open.status == "active") col.copy(alpha = 0.24f) else Panel)
+                                .border(1.dp, if (p == cur && open.status == "active") col else Paper.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             BasicText(p, style = sans(800, 12.sp, col))
@@ -302,45 +384,65 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
+                BasicText(
+                    if (isLocal || cur == who) "Tap or drag to preview a line, release to place." else "Live opponent preview shows as a dashed edge.",
+                    style = sans(500, 11.sp, Mute),
+                )
+                Spacer(Modifier.height(12.dp))
                 Canvas(
                     Modifier.fillMaxWidth().aspectRatio(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF161614))
-                        .border(1.dp, Paper.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Panel)
+                        .border(1.dp, Paper.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                        .pointerInput(open.id, open.turn, open.status) {
+                            if (open.status != "active") return@pointerInput
+                            val actor = if (isLocal) cur else who
+                            if (!isLocal && cur != who) return@pointerInput
+                            detectDragGestures(
+                                onDragStart = { pos ->
+                                    val edge = findNearestDbEdge(pos, size.width.toFloat(), open)
+                                    localHover = edge
+                                    if (!isLocal && canOnline && edge != null) {
+                                        Live.publishDotsHover(open.id, edge.first, edge.second)
+                                    }
+                                },
+                                onDragEnd = {
+                                    val edge = localHover
+                                    localHover = null
+                                    if (!isLocal && canOnline) Live.clearDotsHover(open.id)
+                                    if (edge != null) {
+                                        haptic.performHapticFeedback(Hx.tick)
+                                        saveGame(applyDbMove(open, edge.first, edge.second, actor))
+                                    }
+                                },
+                                onDragCancel = {
+                                    localHover = null
+                                    if (!isLocal && canOnline) Live.clearDotsHover(open.id)
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val edge = findNearestDbEdge(change.position, size.width.toFloat(), open)
+                                    if (edge != localHover) {
+                                        localHover = edge
+                                        if (!isLocal && canOnline) {
+                                            if (edge != null) Live.publishDotsHover(open.id, edge.first, edge.second)
+                                            else Live.clearDotsHover(open.id)
+                                        }
+                                    }
+                                },
+                            )
+                        }
                         .pointerInput(open.id, open.turn, open.status) {
                             if (open.status != "active") return@pointerInput
                             val actor = if (isLocal) cur else who
                             if (!isLocal && cur != who) return@pointerInput
                             detectTapGestures { pos ->
-                                val pad = size.width * 0.09f
-                                val cell = (size.width - pad * 2f) / n
-                                var bestDist = cell * 0.42f
-                                var bestH = true
-                                var bestIdx = -1
-                                for (r in 0..n) for (c in 0 until n) {
-                                    val idx = r * n + c
-                                    if (open.h[idx].isNotEmpty()) continue
-                                    val mx = pad + (c + 0.5f) * cell
-                                    val my = pad + r * cell
-                                    val d = hypot(pos.x - mx, pos.y - my)
-                                    if (d < bestDist && abs(pos.y - my) < cell * 0.36f) {
-                                        bestDist = d; bestH = true; bestIdx = idx
-                                    }
-                                }
-                                for (r in 0 until n) for (c in 0..n) {
-                                    val idx = r * (n + 1) + c
-                                    if (open.v[idx].isNotEmpty()) continue
-                                    val mx = pad + c * cell
-                                    val my = pad + (r + 0.5f) * cell
-                                    val d = hypot(pos.x - mx, pos.y - my)
-                                    if (d < bestDist && abs(pos.x - mx) < cell * 0.36f) {
-                                        bestDist = d; bestH = false; bestIdx = idx
-                                    }
-                                }
-                                if (bestIdx >= 0) {
+                                val edge = findNearestDbEdge(pos, size.width.toFloat(), open)
+                                if (edge != null) {
                                     haptic.performHapticFeedback(Hx.tick)
-                                    saveGame(applyDbMove(open, bestH, bestIdx, actor))
+                                    if (!isLocal && canOnline) Live.clearDotsHover(open.id)
+                                    saveGame(applyDbMove(open, edge.first, edge.second, actor))
                                 }
                             }
                         },
@@ -378,6 +480,43 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                             cap = StrokeCap.Round,
                         )
                     }
+                    // Live hover preview (own drag or opponent RTDB hover)
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    fun drawPreviewEdge(isH: Boolean, idx: Int, col: Color) {
+                        if (isH && idx in open.h.indices && open.h[idx].isEmpty()) {
+                            val r = idx / n
+                            val c = idx % n
+                            drawLine(
+                                col,
+                                Offset(pad + c * cell, pad + r * cell),
+                                Offset(pad + (c + 1) * cell, pad + r * cell),
+                                strokeWidth = 6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                pathEffect = dash,
+                            )
+                        } else if (!isH && idx in open.v.indices && open.v[idx].isEmpty()) {
+                            val r = idx / (n + 1)
+                            val c = idx % (n + 1)
+                            drawLine(
+                                col,
+                                Offset(pad + c * cell, pad + r * cell),
+                                Offset(pad + c * cell, pad + (r + 1) * cell),
+                                strokeWidth = 6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                pathEffect = dash,
+                            )
+                        }
+                    }
+                    localHover?.let { (isH, idx) ->
+                        val col = (PLAYER_COLORS[if (isLocal) cur else who] ?: Orange).copy(alpha = 0.85f)
+                        drawPreviewEdge(isH, idx, col)
+                    }
+                    if (showRemoteHover) {
+                        remoteHover?.let { rh ->
+                            val col = (PLAYER_COLORS[rh.by] ?: Mint).copy(alpha = 0.72f)
+                            drawPreviewEdge(rh.isH, rh.idx, col)
+                        }
+                    }
                     // Dots
                     for (r in 0..n) for (c in 0..n) {
                         drawCircle(Paper, radius = 4.5.dp.toPx(), center = Offset(pad + c * cell, pad + r * cell))
@@ -385,27 +524,58 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(14.dp))
                 if (isPlayer) {
-                    val needed = open.neededDeleteVotes()
-                    val myVote = who in open.deleteVotes
-                    Pill(
-                        if (isLocal) "DELETE" else if (myVote) "UNDO DELETE (${open.deleteVotes.size}/$needed)" else "VOTE DELETE (${open.deleteVotes.size}/$needed)",
-                        Paper, Black,
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (isLocal) {
-                            localGames = localGames.filter { it.id != open.id }
-                            activeId = null
-                        } else {
-                            val next = if (myVote) open.deleteVotes - who else (open.deleteVotes + who).distinct()
-                            if (next.size >= needed) {
-                                GamesCloud.deleteDocument(GamesCloud.COL_DOTS, open.id)
+                        val needed = open.neededDeleteVotes()
+                        val myVote = who in open.deleteVotes
+                        Pill(
+                            if (isLocal) "DELETE" else if (myVote) "UNDO DELETE (${open.deleteVotes.size}/$needed)" else "VOTE DELETE (${open.deleteVotes.size}/$needed)",
+                            Paper, Black,
+                        ) {
+                            if (isLocal) {
+                                localGames = localGames.filter { it.id != open.id }
                                 activeId = null
                             } else {
-                                saveGame(open.copy(deleteVotes = next, updatedAt = System.currentTimeMillis()))
+                                val next = if (myVote) open.deleteVotes - who else (open.deleteVotes + who).distinct()
+                                if (next.size >= needed) {
+                                    GamesCloud.deleteDocument(GamesCloud.COL_DOTS, open.id)
+                                    activeId = null
+                                } else {
+                                    saveGame(open.copy(deleteVotes = next, updatedAt = System.currentTimeMillis()))
+                                }
+                            }
+                        }
+                        if (!isLocal && canOnline) {
+                            open.players.filter { it != who }.forEach { friend ->
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Panel)
+                                        .border(1.dp, Mint.copy(alpha = 0.4f), CircleShape)
+                                        .press("db_ch_$friend") { Live.sendChallenge(friend, "Dots & Boxes", open.id) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    BasicText("PING $friend", style = geo(700, 9.sp, Mint, tracking = 0.6.sp))
+                                }
                             }
                         }
                     }
                 }
+                Spacer(Modifier.height(80.dp))
             }
+        }
+        if (open != null && !open.id.startsWith("local_") && canOnline) {
+            LiveReactionsHost(
+                roomKey = "dots_${open.id}",
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 14.dp, bottom = 14.dp)
+                    .widthIn(max = 260.dp),
+            )
         }
     }
 }

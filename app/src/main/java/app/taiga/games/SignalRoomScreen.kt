@@ -73,36 +73,37 @@ fun SignalRoomScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(22.dp))
 
             Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(Orange).padding(20.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                    .background(Orange).padding(22.dp),
             ) {
                 Column {
-                    BasicText("POSTERIOR BELIEF", style = geo(700, 10.sp, Black.copy(alpha = 0.7f), tracking = 1.2.sp))
+                    BasicText("POSTERIOR BELIEF", style = geo(700, 10.sp, Black.copy(alpha = 0.72f), tracking = 1.2.sp))
                     BasicText("${(curPosterior * 100.0).roundToInt()}%", style = sans(900, 64.sp, Black, tracking = (-2.4).sp))
                     BasicText("Prior ${(prior * 100).roundToInt()}% · $hits positive / $obsCount total", style = geo(600, 11.sp, Black.copy(alpha = 0.8f)))
                 }
             }
 
             Spacer(Modifier.height(18.dp))
-            BasicText("PRIOR", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.sp))
+            BasicText("PRIOR", style = geo(700, 10.sp, Mute, tracking = 1.sp))
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0.1, 0.25, 0.5, 0.75, 0.9).forEach { v ->
                     val on = kotlin.math.abs(prior - v) < 0.01
                     Box(
-                        Modifier.clip(RoundedCornerShape(6.dp))
-                            .background(if (on) Orange else Paper.copy(alpha = 0.1f))
+                        Modifier.clip(RoundedCornerShape(12.dp))
+                            .background(if (on) Orange else Panel)
+                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
                             .pointerInput(v) { detectTapGestures { prior = v } }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                     ) { BasicText("${(v * 100).toInt()}%", style = geo(700, 11.sp, if (on) Black else Paper)) }
                 }
             }
 
             Spacer(Modifier.height(16.dp))
-            BasicText("ADD EVIDENCE", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.sp))
+            BasicText("ADD EVIDENCE", style = geo(700, 10.sp, Mute, tracking = 1.sp))
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Pill("+ POSITIVE", Orange, Black) {
+                Pill("+ POSITIVE", Mint, Black) {
                     obsCount += 1; hits += 1
                     history = (listOf("POS" to curPosterior) + history).take(12)
                 }
@@ -110,39 +111,41 @@ fun SignalRoomScreen(onBack: () -> Unit) {
                     obsCount += 1
                     history = (listOf("NEG" to curPosterior) + history).take(12)
                 }
-                Pill("RESET", Paper, Black) {
+                Pill("RESET", Panel, Paper) {
                     obsCount = 0; hits = 0; history = emptyList()
                 }
             }
 
             Spacer(Modifier.height(16.dp))
-            BasicText("LIKELIHOOD RATIO · ${(trueRate / falseAlarm.coerceAtLeast(0.01)).let { "%.2f".format(it) }}×", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f)))
+            BasicText("LIKELIHOOD RATIO · ${(trueRate / falseAlarm.coerceAtLeast(0.01)).let { "%.2f".format(it) }}×", style = geo(700, 10.sp, Mute))
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0.6 to 0.4, 0.75 to 0.25, 0.85 to 0.15, 0.95 to 0.05).forEach { (tr, fa) ->
                     val on = kotlin.math.abs(trueRate - tr) < 0.01
                     Box(
-                        Modifier.clip(RoundedCornerShape(6.dp))
-                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
-                            .background(if (on) Orange.copy(alpha = 0.18f) else Black)
+                        Modifier.clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                            .background(if (on) Orange.copy(alpha = 0.18f) else Panel)
                             .pointerInput(tr) { detectTapGestures { trueRate = tr; falseAlarm = fa } }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
                     ) { BasicText("${(tr * 100).toInt()}/${(fa * 100).toInt()}", style = geo(700, 10.sp, if (on) Orange else Paper)) }
                 }
             }
 
             if (history.isNotEmpty()) {
                 Spacer(Modifier.height(20.dp))
-                BasicText("LOG", style = geo(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.sp))
+                BasicText("LOG", style = geo(700, 10.sp, Mute, tracking = 1.sp))
                 Spacer(Modifier.height(6.dp))
                 history.forEach { (kind, prob) ->
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                            .border(1.dp, Paper.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Panel)
+                            .border(1.dp, Paper.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        BasicText(kind, style = geo(700, 11.sp, if (kind == "POS") Orange else Paper.copy(alpha = 0.75f)))
+                        BasicText(kind, style = geo(700, 11.sp, if (kind == "POS") Mint else Peach))
                         BasicText("${(prob * 100).roundToInt()}%", style = geo(700, 11.sp, Paper))
                     }
                 }

@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.taiga.games.engine3d.OrbitCamera
 import app.taiga.games.engine3d.Vec3
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.hypot
 
 @Composable
@@ -38,22 +40,40 @@ fun PoolScoreboard(match: Pool3DRules.MatchState, balls: List<Pool3D.Ball>, note
                     }.map { it.id }.sorted()
                     Column(
                         Modifier.weight(1f).clip(shape)
-                            .background(Black.copy(alpha = if (turn) 0.88f else 0.6f))
-                            .border(if (turn) 2.dp else 1.dp, if (turn) Orange else Paper.copy(alpha = 0.18f), shape)
+                            .background(Panel.copy(alpha = if (turn) 0.90f else 0.68f))
+                            .border(if (turn) 2.dp else 1.dp, if (turn) Orange else Paper.copy(alpha = 0.16f), shape)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         BasicText(p, style = sans(800, 12.sp, if (turn) Orange else Paper), maxLines = 1)
                         BasicText(Pool3DRules.labelForPlayer(match, p), style = geo(700, 10.sp, Paper), maxLines = 1)
-                        if (left.isNotEmpty()) BasicText(left.joinToString(" "), style = geo(700, 9.sp, Paper.copy(alpha = 0.65f)), maxLines = 1)
+                        if (left.isNotEmpty()) BasicText(left.joinToString(" "), style = geo(700, 9.sp, Mute), maxLines = 1)
                     }
                 }
             }
         }
-        if (note.isNotEmpty()) BasicText(note, style = geo(700, 10.sp, Paper, tracking = 0.6.sp))
+        if (note.isNotEmpty()) BasicText(note, style = geo(700, 10.sp, if ("AIMING" in note) Mint else Paper, tracking = 0.6.sp))
     }
 }
 
 class Jump(val from: Int, val arc: List<Vec3>, val camera: OrbitCamera, val distanceCm: Int, val heightMm: Int)
+
+enum class ReplayKind(val title: String) {
+    WIN("WINNING SHOT"),
+    JUMP("JUMP SHOT"),
+    BANK("BANK POT"),
+    KICK("KICK SHOT"),
+    COMBO("COMBO POT"),
+    LONG("LONG POT"),
+}
+
+class SmartReplay(
+    val kind: ReplayKind,
+    val from: Int,
+    val camera: OrbitCamera,
+    val title: String,
+    val subtitle: String,
+    val arc: List<Vec3> = emptyList(),
+)
 
 /** The cue ball's flight, when it cleared another ball. */
 fun findJump(res: Pool3D.ShotResult?): Jump? {
@@ -70,11 +90,121 @@ fun findJump(res: Pool3D.ShotResult?): Jump? {
     val dy = b.y - a.y
     // Side on to the flight, so the arc reads like a broadcast replay
     val camera = OrbitCamera(
-        yawRad = kotlin.math.atan2(dx, -dy), pitchRad = 0.34f,
+        yawRad = atan2(dx, -dy), pitchRad = 0.34f,
         distance = 1.1f + hypot(dx, dy) * 1.6f, target = Vec3((a.x + b.x) / 2f, (a.y + b.y) / 2f, 0.06f),
     )
     return Jump(from, (from..to).map { Vec3(cue[it].x, cue[it].y, cue[it].z) }, camera,
         (hypot(dx, dy) * 100).toInt(), ((cue[top].z - cue[0].z) * 1000).toInt())
+}
+
+/**
+ * Picks the single highest-drama automatic slow-mo highlight from a shot:
+ * winning shot -> jump -> bank pot -> kick shot -> combo pot -> long pot (>85 cm).
+ */
+fun findSmartReplay(
+    res: Pool3D.ShotResult?,
+    winnerName: String? = null,
+): SmartReplay? {
+    if (res == null || res.frames.size < 4) return null
+    val pottedObj = res.events.filterIsInstance<Pool3D.ShotEvent.Pocketed>().map { it.ballId }.filter { it != 0 }.distinct()
+    val cueScratch = res.events.any { it is Pool3D.ShotEvent.Pocketed && it.ballId == 0 }
+    val firstBallHitIdx = res.events.indexOfFirst { it is Pool3D.ShotEvent.BallHit }
+    val firstCueRailIdx = res.events.indexOfFirst { it is Pool3D.ShotEvent.RailHit && it.ballId == 0 }
+    val isKick = firstCueRailIdx in 0 until firstBallHitIdx && pottedObj.isNotEmpty() && !cueScratch
+
+    fun ballPathLen(ballId: Int): Float {
+        var total = 0f
+        var prev: Pool3D.BallSnap? = null
+        for (f in res.frames) {
+            val b = f.firstOrNull { it.id == ballId } ?: continue
+            if (prev != null && b.status == Pool3D.BallStatus.ON_TABLE) {
+                total += hypot(b.x - prev.x, b.y - prev.y)
+            }
+            if (b.status != Pool3D.BallStatus.ON_TABLE) break
+            prev = b
+        }
+        return total
+    }
+
+    fun focusCamera(ballId: Int): Pair<Int, OrbitCamera> {
+        val frames = res.frames
+        val startB = frames.first().firstOrNull { it.id == ballId }
+        val firstMove = frames.indexOfFirst { f ->
+            val b = f.firstOrNull { it.id == ballId }
+            b != null && startB != null && hypot(b.x - startB.x, b.y - startB.y) > 0.015f
+        }.coerceAtLeast(0)
+        val dropIdx = frames.indexOfFirst { f ->
+            f.firstOrNull { it.id == ballId }?.status == Pool3D.BallStatus.POCKETED
+        }.takeIf { it >= 0 } ?: frames.lastIndex
+        val endB = frames[dropIdx].firstOrNull { it.id == ballId } ?: startB
+        val sx = startB?.x ?: 0f
+        val sy = startB?.y ?: 0f
+        val ex = endB?.x ?: 0f
+        val ey = endB?.y ?: 0f
+        val dist = hypot(ex - sx, ey - sy).coerceAtLeast(0.3f)
+        val cam = OrbitCamera(
+            yawRad = (-PI / 2.0).toFloat() + 0.25f,
+            pitchRad = 0.88f,
+            distance = (1.35f + dist * 0.95f).coerceIn(1.35f, 2.35f),
+            target = Vec3((sx + ex) * 0.5f, (sy + ey) * 0.5f, 0.03f),
+        )
+        return firstMove to cam
+    }
+
+    // 1. Winning shot
+    if (!winnerName.isNullOrBlank() && pottedObj.isNotEmpty() && !cueScratch) {
+        val (from, cam) = focusCamera(pottedObj.last())
+        return SmartReplay(ReplayKind.WIN, from, cam, "WINNING SHOT", "$winnerName · #${pottedObj.last()}")
+    }
+
+    // 2. Jump clearance
+    val jump = findJump(res)
+    if (jump != null) {
+        return SmartReplay(
+            ReplayKind.JUMP,
+            jump.from,
+            jump.camera,
+            "FLEW ${jump.distanceCm} CM",
+            "PEAK ${jump.heightMm} MM",
+            arc = jump.arc,
+        )
+    }
+
+    if (pottedObj.isEmpty() || cueScratch) return null
+
+    // 3. Bank pot (object ball hit a cushion before dropping)
+    val bankBall = pottedObj.firstOrNull { id ->
+        val rIdx = res.events.indexOfFirst { it is Pool3D.ShotEvent.RailHit && it.ballId == id }
+        val pIdx = res.events.indexOfFirst { it is Pool3D.ShotEvent.Pocketed && it.ballId == id }
+        rIdx >= 0 && pIdx > rIdx
+    }
+    if (bankBall != null) {
+        val (from, cam) = focusCamera(bankBall)
+        return SmartReplay(ReplayKind.BANK, from, cam, "BANK POT", "BALL #$bankBall")
+    }
+
+    // 4. Kick shot (cue hit rail before first ball contact, then potted)
+    if (isKick) {
+        val (from, cam) = focusCamera(pottedObj.first())
+        return SmartReplay(ReplayKind.KICK, from, cam, "KICK SHOT", "BALL #${pottedObj.first()}")
+    }
+
+    // 5. Combo / carom pot (potted ball was not the first ball struck)
+    val comboBall = pottedObj.firstOrNull { res.firstHitId != null && it != res.firstHitId }
+    if (comboBall != null) {
+        val (from, cam) = focusCamera(comboBall)
+        return SmartReplay(ReplayKind.COMBO, from, cam, "COMBO POT", "#${res.firstHitId} → #$comboBall")
+    }
+
+    // 6. Long pot (object ball traveled >= 85 cm before dropping)
+    val longBall = pottedObj.maxByOrNull { ballPathLen(it) }
+    val longDist = longBall?.let { ballPathLen(it) } ?: 0f
+    if (longBall != null && longDist >= 0.85f) {
+        val (from, cam) = focusCamera(longBall)
+        return SmartReplay(ReplayKind.LONG, from, cam, "LONG POT", "${(longDist * 100).toInt()} CM · #$longBall")
+    }
+
+    return null
 }
 
 @Composable
@@ -94,8 +224,44 @@ fun JumpOverlay(jump: Jump, cam: OrbitCamera) {
             drawCircle(Paper, 4.dp.toPx(), b)
         }
     }
-    Column(Modifier.padding(start = 16.dp, top = 260.dp).background(Black.copy(alpha = 0.75f)).padding(10.dp)) {
-        BasicText("FLEW ${jump.distanceCm} CM", style = sans(800, 20.sp, Orange))
-        BasicText("PEAK ${jump.heightMm} MM", style = geo(700, 12.sp, Paper))
+    Column(
+        Modifier.padding(start = 16.dp, top = 260.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Panel.copy(alpha = 0.88f))
+            .border(1.dp, Orange.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        BasicText("FLEW ${jump.distanceCm} CM", style = sans(800, 18.sp, Orange))
+        BasicText("PEAK ${jump.heightMm} MM", style = geo(700, 11.sp, Paper))
+    }
+}
+
+@Composable
+fun SmartReplayOverlay(replay: SmartReplay, cam: OrbitCamera) {
+    if (replay.arc.size >= 2) {
+        Canvas(Modifier.fillMaxSize()) {
+            fun at(v: Vec3) = cam.projectToScreen(v, size.width, size.height)?.let { Offset(it.first, it.second) }
+            replay.arc.zipWithNext().forEach { (p, q) ->
+                val a = at(p); val b = at(q)
+                if (a != null && b != null) drawLine(Orange, a, b, 3.dp.toPx())
+            }
+            val a = at(replay.arc.first())
+            val b = at(replay.arc.last())
+            if (a != null && b != null) {
+                drawLine(Paper, a, b, 1.5.dp.toPx())
+                drawCircle(Paper, 4.dp.toPx(), a)
+                drawCircle(Paper, 4.dp.toPx(), b)
+            }
+        }
+    }
+    Column(
+        Modifier.padding(start = 16.dp, top = 250.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Panel.copy(alpha = 0.90f))
+            .border(1.dp, if (replay.kind == ReplayKind.WIN) Mint else Orange.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        BasicText(replay.title, style = sans(900, 18.sp, if (replay.kind == ReplayKind.WIN) Mint else Orange))
+        BasicText(replay.subtitle, style = geo(700, 10.sp, Paper, tracking = 0.6.sp))
     }
 }

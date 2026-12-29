@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
@@ -846,9 +847,16 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
     RoomHeartbeat("handlive", id, who)
     val haptic = LocalHapticFeedback.current
     var room by remember { mutableStateOf<Map<String, Any?>?>(null) }
+    var pickingNow by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(id) { Live.setRoom(id) }
     DisposableEffect(id) {
         val off = Cloud.listenRoom(id) { room = it }
-        onDispose { off() }
+        val offPick = Live.listenHandPicking(id) { pickingNow = it }
+        onDispose {
+            off()
+            offPick()
+            Live.clearHandPicking(id)
+        }
     }
     val m = room
     val ballNo = m?.rInt("ballNo") ?: 0
@@ -866,6 +874,15 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
         }
     }
     val status = m?.rStr("status") ?: ""
+    val batterNow = m?.let { Rooms.batter(it) } ?: ""
+    val bowlerNow = m?.let { Rooms.bowler(it) } ?: ""
+    val myRoleNow = when (who) { batterNow -> "bat"; bowlerNow -> "bowl"; else -> "watch" }
+    val myPickNow = if (myRoleNow == "bat") (m?.rInt("pickBat") ?: 0) else if (myRoleNow == "bowl") (m?.rInt("pickBowl") ?: 0) else 0
+    // Broadcast boolean "picking now" only — never transmits the thrown number.
+    LaunchedEffect(id, status, showing, myRoleNow, myPickNow) {
+        val activelyPicking = m != null && status == "play" && !showing && myRoleNow in listOf("bat", "bowl") && myPickNow == 0
+        Live.setHandPicking(id, activelyPicking)
+    }
     // when the room goes from waiting (or the break) to play, everybody gets the same short countdown
     var prev by remember { mutableStateOf("") }
     var count by remember { mutableIntStateOf(0) }
@@ -893,7 +910,10 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
                 BasicText("Opening the room", style = sans(800, 30.sp, Paper, tracking = (-1).sp))
             }
         } else if (showing || status == "play") {
-            RoomPlay(m, who, showing) { n -> Cloud.roomUpdate(id, { Rooms.pick(it, who, n) }) }
+            RoomPlay(m, who, showing, pickingNow) { n ->
+                Live.setHandPicking(id, false)
+                Cloud.roomUpdate(id, { Rooms.pick(it, who, n) })
+            }
         } else {
             val t = m.rTeams()
             when (status) {
@@ -948,7 +968,19 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
             }
         }
         if (m != null) Countdown(count, cdLabel, label(m.rTeams(), 0) + "  v  " + label(m.rTeams(), 1))
-        if ((m == null || showing || status == "play") && count == 0) BackPill(onBack, Modifier.align(Alignment.BottomStart))
+        if ((m == null || showing || status == "play") && count == 0) {
+            BackPill(onBack, Modifier.align(Alignment.BottomStart))
+            if (m != null && (showing || status == "play")) {
+                LiveReactionsHost(
+                    roomKey = "hand_$id",
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 12.dp, bottom = 10.dp)
+                        .widthIn(max = 248.dp),
+                )
+            }
+        }
     }
 }
 
@@ -988,7 +1020,13 @@ private fun Countdown(count: Int, label: String, teams: String) {
  * ball played out with both hands. The bottom half is yours: the throw pad if you are batting or bowling.
  */
 @Composable
-private fun RoomPlay(m: Map<String, Any?>, who: String, reveal: Boolean, onPick: (Int) -> Unit) {
+private fun RoomPlay(
+    m: Map<String, Any?>,
+    who: String,
+    reveal: Boolean,
+    pickingNow: Set<String> = emptySet(),
+    onPick: (Int) -> Unit,
+) {
     val t = m.rTeams()
     val bt = m.rInt("batTeam")
     val batter = Rooms.batter(m)
@@ -997,6 +1035,11 @@ private fun RoomPlay(m: Map<String, Any?>, who: String, reveal: Boolean, onPick:
     val limit = m.rInt("limit")
     val balls = m.rInt("balls")
     val myPick = if (role == "bat") m.rInt("pickBat") else if (role == "bowl") m.rInt("pickBowl") else 0
+    val oppName = if (role == "bat") bowler else batter
+    val oppLocked = if (role == "bat") m.rInt("pickBowl") > 0 else if (role == "bowl") m.rInt("pickBat") > 0 else false
+    val activePickers = pickingNow.filter { p ->
+        p != who && ((p == batter && m.rInt("pickBat") == 0) || (p == bowler && m.rInt("pickBowl") == 0))
+    }
     val thrown = (if (m.rInt("pickBat") > 0) 1 else 0) + (if (m.rInt("pickBowl") > 0) 1 else 0)
     val last = m.rStr("log").split(';').filter { it.isNotBlank() }.lastOrNull()?.split('|')
     val ballNo = m.rInt("ballNo")
@@ -1017,12 +1060,12 @@ private fun RoomPlay(m: Map<String, Any?>, who: String, reveal: Boolean, onPick:
                         style = sans(800, 10.sp, Orange, tracking = 1.4.sp),
                     )
                     BasicText(label(t, bt), style = sans(900, 26.sp, Paper, tracking = (-1).sp, line = 28.sp))
-                    BasicText("v " + label(t, 1 - bt), style = sans(600, 13.sp, Paper.copy(alpha = 0.6f)))
+                    BasicText("v " + label(t, 1 - bt), style = sans(600, 13.sp, Mute))
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     BasicText("${m.rInt("runs")}/${m.rInt("wkts")}", style = sans(900, 44.sp, Paper, tracking = (-2).sp, line = 44.sp))
                     val left = if (limit > 0) " · ${(limit - balls).coerceAtLeast(0)} LEFT" else ""
-                    BasicText("BALL ${if (done) balls else balls + 1}$left", style = sans(700, 10.sp, Paper.copy(alpha = 0.6f), tracking = 1.sp))
+                    BasicText("BALL ${if (done) balls else balls + 1}$left", style = sans(700, 10.sp, Mute, tracking = 1.sp))
                     if (inning == 2) BasicText("NEED ${(m.rInt("f_runs") + 1 - m.rInt("runs")).coerceAtLeast(0)}", style = sans(800, 10.sp, Orange, tracking = 1.sp))
                 }
             }
@@ -1045,7 +1088,7 @@ private fun RoomPlay(m: Map<String, Any?>, who: String, reveal: Boolean, onPick:
                         }
                     }
                 } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         BasicText(
                             when {
                                 role == "watch" -> if (thrown == 0) "Nobody has thrown." else "$thrown of 2 thrown."
@@ -1054,9 +1097,22 @@ private fun RoomPlay(m: Map<String, Any?>, who: String, reveal: Boolean, onPick:
                             },
                             style = sans(900, 32.sp, Paper, tracking = (-1.2).sp),
                         )
+                        if (activePickers.isNotEmpty() && !reveal) {
+                            val badgeText = when {
+                                role == "watch" -> "${activePickers.joinToString(" & ")} PICKING NOW"
+                                oppName in activePickers -> "$oppName IS PICKING NOW"
+                                else -> ""
+                            }
+                            if (badgeText.isNotEmpty()) LiveBadge(badgeText)
+                        }
                         BasicText(
-                            if (role == "watch") "$batter is batting, $bowler is bowling." else if (myPick > 0) "Waiting for " + (if (role == "bat") bowler else batter) + "." else "Nothing shows until both have thrown.",
-                            Modifier.padding(top = 6.dp), style = sans(500, 13.sp, Paper.copy(alpha = 0.65f), line = 18.sp),
+                            when {
+                                role == "watch" -> "$batter is batting, $bowler is bowling."
+                                myPick > 0 -> "Waiting for $oppName."
+                                oppLocked -> "$oppName has locked in. Nothing shows until you throw."
+                                else -> "Nothing shows until both have thrown."
+                            },
+                            style = sans(500, 13.sp, Mute, line = 18.sp),
                         )
                     }
                 }
