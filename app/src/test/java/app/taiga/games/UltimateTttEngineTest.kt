@@ -94,10 +94,13 @@ class UltimateTttEngineTest {
         assertTrue(res.drewSubBoard)
         assertEquals(-1, res.claimedBoard)
         assertEquals(UltimateTttEngine.DRAW, res.match.subStatus[1])
-        assertEquals(72, UltimateTttEngine.legalMoves(res.match).size)
-        // Playing cell 1 anywhere else routes to finished board 1 -> FREE_BOARD
-        val m2 = UltimateTttEngine.playMove(res.match, boardIdx = 0, cellIdx = 1)!!
+        // Cell 8 routes O to open board 8 (9 legal moves)
+        assertEquals(8, res.nextActiveBoard)
+        assertEquals(9, UltimateTttEngine.legalMoves(res.match).size)
+        // Playing cell 1 in board 8 routes X to drawn board 1 -> FREE_BOARD (71 legal moves)
+        val m2 = UltimateTttEngine.playMove(res.match, boardIdx = 8, cellIdx = 1)!!
         assertEquals(UltimateTttEngine.FREE_BOARD, m2.nextActiveBoard)
+        assertEquals(71, UltimateTttEngine.legalMoves(m2.match).size)
     }
 
     @Test

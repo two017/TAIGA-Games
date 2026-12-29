@@ -126,10 +126,12 @@ class MancalaEngineTest {
     @Test
     fun sowingSkipsOpponentStoreOnWrapAround() {
         // P0 pit 5 has 9 seeds: drops into 6(own), 7, 8, 9, 10, 11, 12, SKIP 13, 0, 1!
+        // Pre-seed pit 1 so landing there does not trigger an unintended opposite capture from pit 11.
         val pits = List(14) { 0 }.toMutableList()
+        pits[1] = 1
         pits[5] = 9
         pits[8] = 2
-        pits[MancalaEngine.STORE_0] = 18
+        pits[MancalaEngine.STORE_0] = 17
         pits[MancalaEngine.STORE_1] = 19
         assertEquals(MancalaEngine.TOTAL_SEEDS, pits.sum())
 
@@ -137,25 +139,32 @@ class MancalaEngineTest {
         val res0 = MancalaEngine.simulateMove(m0, 5)!!
         assertEquals(9, res0.steps.count { !it.isCapture })
         assertTrue(res0.steps.none { it.index == MancalaEngine.STORE_1 })
+        assertEquals(0, res0.capturedCount)
         assertEquals(19, res0.finalPits[MancalaEngine.STORE_1]) // untouched
-        assertEquals(19, res0.finalPits[MancalaEngine.STORE_0]) // gained 1
+        assertEquals(18, res0.finalPits[MancalaEngine.STORE_0]) // gained 1
         assertEquals(1, res0.finalPits[0])
-        assertEquals(1, res0.finalPits[1])
+        assertEquals(2, res0.finalPits[1])
         assertEquals(MancalaEngine.TOTAL_SEEDS, res0.finalPits.sum())
 
         // P1 pit 12 has 9 seeds: drops into 13(own), 0, 1, 2, 3, 4, 5, SKIP 6, 7, 8!
+        // Pre-seed pit 8 so landing there does not trigger an unintended opposite capture from pit 4.
         val pits1 = List(14) { 0 }.toMutableList()
-        pits1[12] = 9
         pits1[2] = 2
+        pits1[8] = 1
+        pits1[12] = 9
         pits1[MancalaEngine.STORE_0] = 18
-        pits1[MancalaEngine.STORE_1] = 19
+        pits1[MancalaEngine.STORE_1] = 18
+        assertEquals(MancalaEngine.TOTAL_SEEDS, pits1.sum())
+
         val m1 = MancalaEngine.Match(pits = pits1, turnIdx = 1)
         val res1 = MancalaEngine.simulateMove(m1, 12)!!
+        assertEquals(9, res1.steps.count { !it.isCapture })
         assertTrue(res1.steps.none { it.index == MancalaEngine.STORE_0 })
+        assertEquals(0, res1.capturedCount)
         assertEquals(18, res1.finalPits[MancalaEngine.STORE_0]) // untouched
-        assertEquals(20, res1.finalPits[MancalaEngine.STORE_1]) // gained 1
+        assertEquals(19, res1.finalPits[MancalaEngine.STORE_1]) // gained 1
         assertEquals(1, res1.finalPits[7])
-        assertEquals(1, res1.finalPits[8])
+        assertEquals(2, res1.finalPits[8])
         assertEquals(MancalaEngine.TOTAL_SEEDS, res1.finalPits.sum())
     }
 
