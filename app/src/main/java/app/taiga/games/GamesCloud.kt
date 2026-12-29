@@ -184,6 +184,12 @@ object GamesCloud {
     const val COL_SOUNDS = "sounds"
     const val COL_CARROM = "carrom"
     const val COL_CHAIN_RX = "chainrx"
+    const val COL_CONNECT4 = "connect4"
+    const val COL_LIARS_DICE = "liarsdice"
+    const val COL_UTTT = "uttt"
+    const val COL_BATTLESHIP = "battleship"
+    const val COL_MINESWEEPER = "minesweeper"
+    const val COL_MANCALA = "mancala"
 }
 
 /**

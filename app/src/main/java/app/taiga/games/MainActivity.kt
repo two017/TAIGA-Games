@@ -66,7 +66,25 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class GameRoute { HOME, BILLIARDS_POSTER, POOL3D, CARROM3D, CHAIN_RX, MARBLE_RACE, HAND_CRICKET, LUDO, DOTS, DAILY_WORD, SIGNAL_ROOM }
+private enum class GameRoute {
+    HOME,
+    BILLIARDS_POSTER,
+    POOL3D,
+    CARROM3D,
+    CHAIN_RX,
+    CONNECT4,
+    LIARS_DICE,
+    UTTT,
+    BATTLESHIP,
+    MINESWEEPER,
+    MANCALA,
+    MARBLE_RACE,
+    HAND_CRICKET,
+    LUDO,
+    DOTS,
+    DAILY_WORD,
+    SIGNAL_ROOM,
+}
 
 private data class GameTile(
     val route: GameRoute,
@@ -92,6 +110,54 @@ private val GAME_TILES = listOf(
         "Chain Reaction",
         "2–5P · VS BOT · ONLINE",
         "Exploding orb cascades, color captures, eliminations, and live meme audio chaos.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.CONNECT4,
+        "duel",
+        "Connect 4",
+        "7×6 · CLASSIC & POP-OUT",
+        "Gravity discs, Pop-Out column drops, double-win rules, alpha-beta bot & online rooms.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.LIARS_DICE,
+        "ludo",
+        "Liar's Dice",
+        "2–5P · BLUFF & PERUDO",
+        "Secret dice cups, wild 1s, Palifico, hold-to-peek, dramatic cup-lift reveals & probabilistic bots.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.UTTT,
+        "dots",
+        "Ultimate TTT",
+        "9×9 · FRACTAL META",
+        "Nine sub-boards routed by your last move, giant won-board stamps, heuristic bot & online rooms.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.BATTLESHIP,
+        "duel",
+        "Battleship",
+        "8×8 · 10×10 NAVAL",
+        "Blitz & Classic fleets, animated radar sweep, sunk hull reveals, hunt-and-target bot & online.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.MINESWEEPER,
+        "dots",
+        "Minesweeper",
+        "DAILY DUEL · 3 SIZES",
+        "Safe first-click pocket, chord reveals, explosion shockwave & seeded daily leaderboard.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.MANCALA,
+        "ludo",
+        "Mancala",
+        "2×6 · PALLANGUZHI",
+        "Animated seed-by-seed sowing, extra turns, opposite-pit captures, greedy bot & online rooms.",
         highlight = true,
     ),
     GameTile(
@@ -314,6 +380,42 @@ fun TaigaGamesApp() {
                 onBack = { route = GameRoute.HOME },
             )
             GameRoute.CHAIN_RX -> ChainReactionScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.CONNECT4 -> Connect4Screen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.LIARS_DICE -> LiarsDiceScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.UTTT -> UltimateTttScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.BATTLESHIP -> BattleshipScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.MINESWEEPER -> MinesweeperScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.MANCALA -> MancalaScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },

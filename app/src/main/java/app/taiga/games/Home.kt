@@ -41,6 +41,9 @@ private val PosterTeal = Color(0xFF1C484D)
 private val PosterChalk = Color(0xFFEBECE6)
 private val PosterRed = Color(0xFFF03222)
 private val PosterInk = Color(0xFF000000)
+private val PosterCobalt = Color(0xFF1D4ED8)
+private val PosterAcid = Color(0xFFD8F744)
+private val PosterNavy = Color(0xFF0E1D2D)
 
 private fun greetingForHour(hour24: Int): String = when (hour24) {
     in 0..4, in 22..23 -> "Up late,"
@@ -279,7 +282,7 @@ fun HomeScreen(
             }
         }
 
-        // ───────── Slab 3: CHAIN REACTION (NEW!) ─────────
+        // ───────── Slab 3: CHAIN REACTION ─────────
         Box(
             Modifier
                 .fillMaxWidth()
@@ -304,6 +307,143 @@ fun HomeScreen(
                 drawCircle(PosterInk, 12.dp.toPx(), c)
                 drawCircle(PosterOrange, 11.dp.toPx(), Offset(c.x + 28.dp.toPx(), c.y - 26.dp.toPx()))
                 drawCircle(PosterInk, 8.dp.toPx(), Offset(c.x - 32.dp.toPx(), c.y + 18.dp.toPx()))
+            }
+        }
+
+        // ───────── Arcade Expansion: Zero-radius 2-column brutalist poster grid ─────────
+        Row(Modifier.fillMaxWidth().height(152.dp)) {
+            PosterGlyphTile(
+                title = "CONNECT\n4",
+                sub = "POP-OUT · 7×6",
+                bg = PosterCobalt,
+                ink = PosterChalk,
+                modifier = Modifier.weight(1f),
+                onTap = { openByTitle("Connect 4") },
+            ) {
+                // Diagonal winning 4-in-a-row disc grid
+                val r = 4.6.dp.toPx()
+                val step = 12.dp.toPx()
+                for (col in 0..3) {
+                    for (row in 0..3) {
+                        val cx = size.width - (3 - col) * step - r - 2.dp.toPx()
+                        val cy = size.height - (3 - row) * step - r - 2.dp.toPx()
+                        val diag = col + row == 3
+                        val opp = (col == 1 && row == 3) || (col == 2 && row == 2) || (col == 3 && row == 3)
+                        drawCircle(
+                            color = when {
+                                diag -> PosterAcid
+                                opp -> PosterOrange
+                                else -> PosterChalk.copy(alpha = 0.25f)
+                            },
+                            radius = r,
+                            center = Offset(cx, cy),
+                        )
+                    }
+                }
+            }
+            PosterGlyphTile(
+                title = "LIAR'S\nDICE",
+                sub = "2–5P · BLUFF",
+                bg = PosterAcid,
+                ink = PosterInk,
+                modifier = Modifier.weight(1f),
+                onTap = { openByTitle("Liar's Dice") },
+            ) {
+                // Brutalist tilted die face showing 5 pips
+                val box = 44.dp.toPx()
+                val left = size.width - box - 2.dp.toPx()
+                val top = size.height - box - 2.dp.toPx()
+                drawRect(PosterInk, Offset(left, top), Size(box, box))
+                val pipR = 4.dp.toPx()
+                val ins = 11.dp.toPx()
+                drawCircle(PosterAcid, pipR, Offset(left + ins, top + ins))
+                drawCircle(PosterAcid, pipR, Offset(left + box - ins, top + ins))
+                drawCircle(PosterOrange, pipR, Offset(left + box * 0.5f, top + box * 0.5f))
+                drawCircle(PosterAcid, pipR, Offset(left + ins, top + box - ins))
+                drawCircle(PosterAcid, pipR, Offset(left + box - ins, top + box - ins))
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(152.dp)) {
+            PosterGlyphTile(
+                title = "ULTIMATE\nTTT",
+                sub = "9×9 · META",
+                bg = PosterChalk,
+                ink = PosterInk,
+                modifier = Modifier.weight(1f),
+                onTap = { openByTitle("Ultimate TTT") },
+            ) {
+                // Sharp 3x3 fractal meta grid with glowing target square + X/O
+                val s = 48.dp.toPx()
+                val x0 = size.width - s - 2.dp.toPx()
+                val y0 = size.height - s - 2.dp.toPx()
+                val cell = s / 3f
+                drawRect(PosterOrange, Offset(x0 + cell, y0 + cell), Size(cell, cell))
+                for (i in 1..2) {
+                    drawLine(PosterInk, Offset(x0 + i * cell, y0), Offset(x0 + i * cell, y0 + s), 2.5.dp.toPx())
+                    drawLine(PosterInk, Offset(x0, y0 + i * cell), Offset(x0 + s, y0 + i * cell), 2.5.dp.toPx())
+                }
+                drawLine(PosterInk, Offset(x0 + 3.dp.toPx(), y0 + 3.dp.toPx()), Offset(x0 + cell - 3.dp.toPx(), y0 + cell - 3.dp.toPx()), 2.dp.toPx())
+                drawLine(PosterInk, Offset(x0 + cell - 3.dp.toPx(), y0 + 3.dp.toPx()), Offset(x0 + 3.dp.toPx(), y0 + cell - 3.dp.toPx()), 2.dp.toPx())
+                drawCircle(PosterInk, cell * 0.30f, Offset(x0 + cell * 2.5f, y0 + cell * 2.5f), style = Stroke(2.dp.toPx()))
+            }
+            PosterGlyphTile(
+                title = "BATTLE-\nSHIP",
+                sub = "8×8 · 10×10",
+                bg = PosterNavy,
+                ink = PosterChalk,
+                modifier = Modifier.weight(1f),
+                onTap = { openByTitle("Battleship") },
+            ) {
+                // Concentric naval radar sweep + red hit blip
+                val c = Offset(size.width - 26.dp.toPx(), size.height - 26.dp.toPx())
+                drawCircle(PosterMint.copy(alpha = 0.7f), 25.dp.toPx(), c, style = Stroke(2.dp.toPx()))
+                drawCircle(PosterMint.copy(alpha = 0.45f), 14.dp.toPx(), c, style = Stroke(1.5.dp.toPx()))
+                drawLine(PosterMint.copy(alpha = 0.4f), Offset(c.x - 27.dp.toPx(), c.y), Offset(c.x + 27.dp.toPx(), c.y), 1.dp.toPx())
+                drawLine(PosterMint.copy(alpha = 0.4f), Offset(c.x, c.y - 27.dp.toPx()), Offset(c.x, c.y + 27.dp.toPx()), 1.dp.toPx())
+                drawCircle(PosterRed, 5.dp.toPx(), Offset(c.x + 11.dp.toPx(), c.y - 10.dp.toPx()))
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(152.dp)) {
+            PosterGlyphTile(
+                title = "MINE-\nSWEEPER",
+                sub = "DAILY · DUEL",
+                bg = PosterRed,
+                ink = PosterInk,
+                modifier = Modifier.weight(1f),
+                onTap = { openByTitle("Minesweeper") },
+            ) {
+                // Crisp geometric naval mine starburst
+                val c = Offset(size.width - 26.dp.toPx(), size.height - 26.dp.toPx())
+                val r = 14.dp.toPx()
+                val spike = 24.dp.toPx()
+                drawLine(PosterInk, Offset(c.x - spike, c.y), Offset(c.x + spike, c.y), 3.5.dp.toPx())
+                drawLine(PosterInk, Offset(c.x, c.y - spike), Offset(c.x, c.y + spike), 3.5.dp.toPx())
+                val d = spike * 0.72f
+                drawLine(PosterInk, Offset(c.x - d, c.y - d), Offset(c.x + d, c.y + d), 3.dp.toPx())
+                drawLine(PosterInk, Offset(c.x + d, c.y - d), Offset(c.x - d, c.y + d), 3.dp.toPx())
+                drawCircle(PosterInk, r, c)
+                drawCircle(PosterChalk, 3.5.dp.toPx(), Offset(c.x - 4.dp.toPx(), c.y - 4.dp.toPx()))
+            }
+            PosterGlyphTile(
+                title = "MANCALA",
+                sub = "2×6 · CAPTURE",
+                bg = PosterCharcoal,
+                ink = PosterChalk,
+                modifier = Modifier.weight(1f),
+                onTap = { openByTitle("Mancala") },
+            ) {
+                // Two parallel seed pits with vibrant scattered seeds
+                val p1 = Offset(size.width - 38.dp.toPx(), size.height - 20.dp.toPx())
+                val p2 = Offset(size.width - 14.dp.toPx(), size.height - 20.dp.toPx())
+                drawCircle(PosterBirch.copy(alpha = 0.25f), 11.dp.toPx(), p1)
+                drawCircle(PosterBirch, 11.dp.toPx(), p1, style = Stroke(2.dp.toPx()))
+                drawCircle(PosterBirch.copy(alpha = 0.25f), 11.dp.toPx(), p2)
+                drawCircle(PosterBirch, 11.dp.toPx(), p2, style = Stroke(2.dp.toPx()))
+                drawCircle(PosterOrange, 3.dp.toPx(), Offset(p1.x - 3.dp.toPx(), p1.y - 2.dp.toPx()))
+                drawCircle(PosterChalk, 3.dp.toPx(), Offset(p1.x + 3.dp.toPx(), p1.y + 3.dp.toPx()))
+                drawCircle(PosterMint, 3.dp.toPx(), Offset(p2.x - 2.dp.toPx(), p2.y + 3.dp.toPx()))
+                drawCircle(PosterBirch, 3.dp.toPx(), Offset(p2.x + 3.dp.toPx(), p2.y - 3.dp.toPx()))
+                drawCircle(PosterChalk, 2.5.dp.toPx(), Offset(p2.x - 3.dp.toPx(), p2.y - 4.dp.toPx()))
             }
         }
 
@@ -371,6 +511,37 @@ fun HomeScreen(
                 drawCircle(PosterTeal, 30.dp.toPx(), c, style = Stroke(2.dp.toPx()))
             }
         }
+    }
+}
+
+@Composable
+private fun PosterGlyphTile(
+    title: String,
+    sub: String,
+    bg: Color,
+    ink: Color,
+    modifier: Modifier,
+    onTap: () -> Unit,
+    glyph: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit,
+) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(bg)
+            .press(title, onTap)
+            .padding(16.dp),
+    ) {
+        Canvas(Modifier.align(Alignment.BottomEnd).size(62.dp)) { glyph() }
+        BasicText(
+            title,
+            style = sans(900, 23.sp, ink, tracking = (-1.0).sp, line = 22.sp),
+            modifier = Modifier.align(Alignment.TopStart),
+        )
+        BasicText(
+            sub,
+            style = geo(700, 8.5.sp, ink.copy(alpha = 0.78f), tracking = 0.6.sp),
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
     }
 }
 
