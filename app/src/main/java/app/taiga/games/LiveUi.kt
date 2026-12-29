@@ -39,7 +39,7 @@ object LiveNav {
     var marbleRoomId by mutableStateOf<String?>(null)
 }
 
-private val QUICK_EMOJIS = listOf("👏", "🔥", "😅", "💀", "🎯")
+private val QUICK_EMOJIS = listOf("👏", "🔥", "😅", "💀", "🎯", "🥀", "😂", "🖕")
 private val QUICK_HANDS = listOf("win", "you_rock", "applause", "ok", "fight")
 
 /** Compact live reaction bar + auto-fading floating pop overlay bound to RTDB `reactions/$roomKey`. */
@@ -65,6 +65,8 @@ fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
         feed.removeAll { it.id == last.id }
     }
 
+    var open by remember(roomKey) { mutableStateOf(false) }
+
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
         feed.takeLast(3).forEach { r ->
             Row(
@@ -84,36 +86,62 @@ fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
                 }
             }
         }
-        Row(
+        AnimatedVisibility(visible = open, enter = fadeIn(), exit = fadeOut()) {
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Panel.copy(alpha = 0.94f))
+                    .border(1.dp, Mint.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                QUICK_EMOJIS.chunked(4).forEach { rowEmojis ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        rowEmojis.forEach { em ->
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .press("em_$em") { Live.sendReaction(roomKey, "emoji", em); open = false }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                            ) {
+                                BasicText(em, style = sans(700, 16.sp, Paper))
+                            }
+                        }
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QUICK_HANDS.forEach { h ->
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .press("hd_$h") { Live.sendReaction(roomKey, "hand", h); open = false }
+                                .padding(horizontal = 5.dp, vertical = 3.dp),
+                        ) {
+                            HandSticker(h, 20.dp, ink = Paper, accent = Orange)
+                        }
+                    }
+                }
+            }
+        }
+        Box(
             Modifier
                 .clip(CircleShape)
-                .background(Panel.copy(alpha = 0.85f))
-                .border(1.dp, Paper.copy(alpha = 0.14f), CircleShape)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(if (open) Mint else Panel.copy(alpha = 0.88f))
+                .border(1.dp, if (open) Mint else Paper.copy(alpha = 0.2f), CircleShape)
+                .press("react_toggle") { open = !open }
+                .padding(horizontal = 12.dp, vertical = 7.dp),
         ) {
-            QUICK_EMOJIS.forEach { em ->
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .press("em_$em") { Live.sendReaction(roomKey, "emoji", em) }
-                        .padding(horizontal = 7.dp, vertical = 4.dp),
-                ) {
-                    BasicText(em, style = sans(700, 15.sp, Paper))
-                }
-            }
-            QUICK_HANDS.forEach { h ->
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .press("hd_$h") { Live.sendReaction(roomKey, "hand", h) }
-                        .padding(horizontal = 5.dp, vertical = 3.dp),
-                ) {
-                    HandSticker(h, 18.dp, ink = Paper, accent = Orange)
-                }
-            }
+            BasicText(
+                if (open) "CLOSE" else "REACT",
+                style = geo(700, 9.sp, if (open) Black else Paper, tracking = 0.9.sp),
+            )
         }
     }
 }
