@@ -181,6 +181,7 @@ object GamesCloud {
     const val COL_HAND_TOUR = "handtour"
     const val COL_DAILY_WORD = "dailyword"
     const val COL_LUDO_LIVE = "ludolive"
+    const val COL_SOUNDS = "sounds"
 }
 
 /**

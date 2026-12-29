@@ -17,6 +17,7 @@ object Live {
     data class PresenceEntry(val game: String, val room: String = "")
     data class Challenge(val id: String, val from: String, val game: String, val room: String, val at: Long)
     data class Reaction(val id: String, val from: String, val kind: String, val value: String, val at: Long)
+    data class SoundEvent(val id: String, val from: String, val soundId: String, val at: Long)
     data class PoolCue(
         val by: String,
         val yaw: Float,
@@ -229,6 +230,41 @@ object Live {
             override fun onCancelled(e: DatabaseError) {}
         }
         ref.limitToLast(12).addChildEventListener(l)
+        return { ref.removeEventListener(l) }
+    }
+
+    // ───────── Live room meme soundboard (references Firestore `sounds/{id}`) ─────────
+
+    fun sendSound(roomKey: String, soundId: String) {
+        val from = me ?: return
+        if (roomKey.isBlank() || soundId.isBlank()) return
+        val ref = db?.getReference("soundBoard/$roomKey")?.push() ?: return
+        ref.setValue(
+            mapOf(
+                "from" to from,
+                "soundId" to soundId.take(40),
+                "at" to ServerValue.TIMESTAMP,
+            ),
+        )
+    }
+
+    fun listenSounds(roomKey: String, sinceMs: Long, onNew: (SoundEvent) -> Unit): () -> Unit {
+        if (roomKey.isBlank()) return {}
+        val ref = db?.getReference("soundBoard/$roomKey") ?: return {}
+        val l = object : ChildEventListener {
+            override fun onChildAdded(c: DataSnapshot, prev: String?) {
+                val at = c.child("at").getValue(Long::class.java) ?: 0L
+                if (at > 0L && at < sinceMs - 2000L) return
+                val from = c.child("from").getValue(String::class.java) ?: return
+                val soundId = c.child("soundId").getValue(String::class.java) ?: return
+                onNew(SoundEvent(c.key ?: return, from, soundId, at))
+            }
+            override fun onChildChanged(s: DataSnapshot, p: String?) {}
+            override fun onChildRemoved(s: DataSnapshot) {}
+            override fun onChildMoved(s: DataSnapshot, p: String?) {}
+            override fun onCancelled(e: DatabaseError) {}
+        }
+        ref.limitToLast(8).addChildEventListener(l)
         return { ref.removeEventListener(l) }
     }
 

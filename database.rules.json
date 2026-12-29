@@ -138,6 +138,19 @@
           "$other": { ".validate": false }
         }
       }
+    },
+    "soundBoard": {
+      "$room": {
+        ".read": "auth != null && root.child('members/' + auth.uid).exists()",
+        "$id": {
+          ".write": "auth != null && root.child('members/' + auth.uid).exists() && (!newData.exists() || newData.child('from').val() === root.child('members/' + auth.uid + '/name').val())",
+          ".validate": "newData.hasChildren(['from', 'soundId', 'at'])",
+          "from": { ".validate": "newData.isString() && newData.val().length <= 16" },
+          "soundId": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40" },
+          "at": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      }
     }
   }
 }

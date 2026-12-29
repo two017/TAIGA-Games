@@ -158,10 +158,15 @@ fun MarbleRaceScreen(
                 prev = ns
                 if (running && !race.finished) {
                     val next = MarbleRaceEngine.step(race, dt)
-                    if (next.lastBumperHit) PoolAudio.playRailHit(0.65f)
-                    else if (next.lastCollisionCount > 0) PoolAudio.playBallHit(0.45f)
+                    if (next.lastBumperHit) {
+                        PoolAudio.playRailHit(0.65f)
+                        MemeAudio.playTrigger("bumper", cooldownMs = 1600L)
+                    } else if (next.lastCollisionCount > 0) PoolAudio.playBallHit(0.45f)
                     race = next
-                    if (race.finished) running = false
+                    if (race.finished) {
+                        running = false
+                        MemeAudio.playTrigger("win")
+                    }
                 }
                 val board = MarbleRaceEngine.leaderboard(race)
                 val leader = board.firstOrNull()

@@ -207,8 +207,11 @@ private fun LocalLive(who: String?, repo: MatchRepo?, onBack: () -> Unit) {
             LaunchedEffect(g.phase, g.balls, g.inn) {
                 if (g.phase == Phase.REVEAL) {
                     haptic.performHapticFeedback(if (g.lastOut) Hx.land else Hx.tick)
+                    if (g.lastOut) MemeAudio.playTrigger(if (g.runs == 0) "duck" else "wicket")
                     delay(1700)
                     g.next()
+                } else if (g.phase == Phase.RESULT) {
+                    MemeAudio.playTrigger("win")
                 }
             }
             when (g.phase) {
@@ -867,7 +870,9 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
         if (seen < 0) { seen = ballNo; return@LaunchedEffect }
         if (ballNo > seen) {
             showing = true
-            haptic.performHapticFeedback(if (m["lastOut"] == true) Hx.land else Hx.tick)
+            val isOut = m["lastOut"] == true
+            haptic.performHapticFeedback(if (isOut) Hx.land else Hx.tick)
+            if (isOut) MemeAudio.playTrigger(if (m.rInt("runs") == 0) "duck" else "wicket")
             delay(1700)
             showing = false
             seen = ballNo
@@ -899,8 +904,11 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
     }
     // every player's phone files the result; only the first write can land
     LaunchedEffect(status) {
-        if (m != null && status == "done" && who in (m.rNames("t0") + m.rNames("t1"))) {
-            runCatching { repo?.add(Rooms.asMatch(id, m, who)) }
+        if (m != null && status == "done") {
+            MemeAudio.playTrigger("win")
+            if (who in (m.rNames("t0") + m.rNames("t1"))) {
+                runCatching { repo?.add(Rooms.asMatch(id, m, who)) }
+            }
         }
     }
 

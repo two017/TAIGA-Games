@@ -436,6 +436,7 @@ fun Pool3DGameScreen(
         val startedMs = android.os.SystemClock.uptimeMillis()
         var prev = 0L
         var lastSoundIdx = -1
+        var cueOutSeen = false
         var pocketedSeen = res.frames.firstOrNull()?.count { it.status == Pool3D.BallStatus.POCKETED } ?: 0
         while (shooting && simFloatFrame < endFrame) {
             if (isSmartRun && !replayPaused && android.os.SystemClock.uptimeMillis() - startedMs > 4_500L) break
@@ -458,6 +459,11 @@ fun Pool3DGameScreen(
                     if (pkt > pocketedSeen) {
                         pocketedSeen = pkt
                         PoolAudio.playPocket()
+                    }
+                    val cueOut = curF.firstOrNull { it.id == 0 }?.status == Pool3D.BallStatus.POCKETED
+                    if (cueOut && !cueOutSeen) {
+                        cueOutSeen = true
+                        if (!isReplay) MemeAudio.playTrigger("scratch")
                     }
                     lastSoundIdx = idx
                 }
@@ -489,6 +495,7 @@ fun Pool3DGameScreen(
         if (!wasSmart && !smartShown) {
             val highlight = findSmartReplay(res, postWinner)
             if (highlight != null) {
+                if (highlight.kind == ReplayKind.JUMP) MemeAudio.playTrigger("jump")
                 smartShown = true
                 smart = true
                 smartEndFrame = highlight.to.coerceIn(0, res.frames.lastIndex)
@@ -511,6 +518,13 @@ fun Pool3DGameScreen(
     val kitchenOnly = activeMatch.kitchenOnly
     val showingRemoteCue = !shooting && !striking && !myTurn && activeOnline != null &&
         remoteCue != null && remoteCue?.by == activeMatch.currentPlayer && activeMatch.winner == null
+
+    LaunchedEffect(activeMatch.pendingBreakChoiceFor) {
+        if (activeMatch.pendingBreakChoiceFor != null) MemeAudio.playTrigger("soft_break")
+    }
+    LaunchedEffect(activeMatch.winner) {
+        if (activeMatch.winner != null) MemeAudio.playTrigger("win")
+    }
 
     val renderBalls: List<BallRenderState> = remember(shooting, simResult, curFrameIdx, balls, showingRemoteCue, remoteCue?.bx, remoteCue?.byBall, remoteCue?.ballInHand) {
         val res = simResult

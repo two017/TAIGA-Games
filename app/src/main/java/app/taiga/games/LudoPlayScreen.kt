@@ -136,9 +136,14 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                 delay(260)
             }
             is LudoEvent.TokenMoved -> { walk(e, e.tokenId, turns, { haptic.performHapticFeedback(Hx.tick) }) { mover = it } }
-            is LudoEvent.TokenCaptured -> haptic.performHapticFeedback(Hx.hit)
+            is LudoEvent.TokenCaptured -> {
+                haptic.performHapticFeedback(Hx.hit)
+                MemeAudio.playTrigger("capture")
+            }
             is LudoEvent.TokenFinished -> haptic.performHapticFeedback(Hx.open)
             is LudoEvent.NoLegalMove -> haptic.performHapticFeedback(Hx.deny)
+            is LudoEvent.SixesForfeit -> MemeAudio.playTrigger("forfeit")
+            is LudoEvent.GameCompleted -> MemeAudio.playTrigger("win")
             else -> {}
         }
     }

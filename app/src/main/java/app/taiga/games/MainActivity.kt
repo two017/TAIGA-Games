@@ -142,6 +142,7 @@ fun TaigaGamesApp() {
     var seatTakenElsewhere by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
     var showClaim by remember { mutableStateOf(false) }
+    var showSounds by remember { mutableStateOf(false) }
 
     fun refreshSeat() {
         if (!hasFirebase) return
@@ -167,6 +168,11 @@ fun TaigaGamesApp() {
     }
 
     val onlineReady = hasFirebase && verified && !seatTakenElsewhere
+
+    DisposableEffect(onlineReady) {
+        if (onlineReady) MemeAudio.start(ctx)
+        onDispose { MemeAudio.stop() }
+    }
 
     var online by remember { mutableStateOf(emptyMap<String, Live.PresenceEntry>()) }
     var challenges by remember { mutableStateOf(emptyList<Live.Challenge>()) }
@@ -260,6 +266,7 @@ fun TaigaGamesApp() {
                     Live.sendChallenge(friend, gameTitle)
                     openGameRoom(gameTitle, "")
                 },
+                onSounds = { showSounds = true },
             )
             GameRoute.POOL3D -> Pool3DGameScreen(
                 who = who,
@@ -302,6 +309,14 @@ fun TaigaGamesApp() {
                 showClaim = false
             },
             onDismiss = { showClaim = false },
+        )
+    }
+
+    if (showSounds) {
+        SoundPackDialog(
+            who = who,
+            onlineReady = onlineReady,
+            onDismiss = { showSounds = false },
         )
     }
 }

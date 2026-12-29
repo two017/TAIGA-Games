@@ -135,17 +135,27 @@ fun HomeScreen(
     onAcceptChallenge: (Live.Challenge) -> Unit = {},
     onDismissChallenge: (Live.Challenge) -> Unit = {},
     onChallengeFriend: (String, String) -> Unit = { _, _ -> },
+    onSounds: () -> Unit = {},
 ) {
     Column(
         Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
             Wordmark()
-            Row(Modifier.press("auth", onAuth).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (status == "ONLINE") Mint else Red))
-                BasicText("  $status", style = geo(700, 10.sp, Mute, tracking = 1.sp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                BasicText(
+                    if (MemeAudio.muted) "MUTE" else "SFX",
+                    Modifier.clip(CircleShape).background(Panel)
+                        .press("sounds", onSounds)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    style = geo(700, 9.sp, if (MemeAudio.muted) Mute else Mint, tracking = 0.8.sp),
+                )
+                Row(Modifier.press("auth", onAuth).padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (status == "ONLINE") Mint else Red))
+                    BasicText("  $status", style = geo(700, 10.sp, Mute, tracking = 1.sp))
+                }
             }
         }
         Row(Modifier.fillMaxWidth().clip(CircleShape).background(Panel).padding(4.dp)) {

@@ -100,6 +100,8 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
         guesses = next
         current = ""
         val solved = next.last() == answer
+        if (solved) MemeAudio.playTrigger("win")
+        else if (next.size >= 6) MemeAudio.playTrigger("word_fail")
         if (onlineReady) {
             Live.publishDailyWordCount(dayKey, next.size, solved || next.size >= 6, solved)
         }

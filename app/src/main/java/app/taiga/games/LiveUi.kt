@@ -47,6 +47,7 @@ private val QUICK_HANDS = listOf("win", "you_rock", "applause", "ok", "fight")
 fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
     if (roomKey.isBlank()) return
     val feed = remember(roomKey) { mutableStateListOf<Live.Reaction>() }
+    val soundToast = remember(roomKey) { mutableStateListOf<Live.SoundEvent>() }
     val since = remember(roomKey) { System.currentTimeMillis() }
 
     DisposableEffect(roomKey) {
@@ -54,9 +55,22 @@ fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
             if (feed.none { it.id == r.id }) {
                 feed.add(r)
                 if (feed.size > 4) feed.removeAt(0)
+                if (r.kind == "emoji" && r.value in setOf("💀", "🥀", "🖕", "😂")) {
+                    MemeAudio.playTrigger("boom")
+                }
             }
         }
-        onDispose { stop() }
+        val stopSounds = Live.listenSounds(roomKey, since) { ev ->
+            if (soundToast.none { it.id == ev.id }) {
+                soundToast.add(ev)
+                if (soundToast.size > 2) soundToast.removeAt(0)
+                MemeAudio.playById(ev.soundId)
+            }
+        }
+        onDispose {
+            stop()
+            stopSounds()
+        }
     }
 
     LaunchedEffect(feed.size, roomKey) {
@@ -65,9 +79,28 @@ fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
         feed.removeAll { it.id == last.id }
     }
 
+    LaunchedEffect(soundToast.size, roomKey) {
+        val last = soundToast.lastOrNull() ?: return@LaunchedEffect
+        delay(2600)
+        soundToast.removeAll { it.id == last.id }
+    }
+
     var open by remember(roomKey) { mutableStateOf(false) }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+        soundToast.takeLast(1).forEach { ev ->
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Panel.copy(alpha = 0.94f))
+                    .border(1.dp, Mint.copy(alpha = 0.7f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BasicText("${ev.from} 🔊 ${MemeAudio.labelFor(ev.soundId)}", style = geo(700, 9.sp, Mint), maxLines = 1)
+            }
+        }
         feed.takeLast(3).forEach { r ->
             Row(
                 Modifier
@@ -125,6 +158,26 @@ fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
                                 .padding(horizontal = 5.dp, vertical = 3.dp),
                         ) {
                             HandSticker(h, 20.dp, ink = Paper, accent = Orange)
+                        }
+                    }
+                }
+                if (MemeAudio.sounds.isNotEmpty()) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MemeAudio.sounds.take(6).forEach { s ->
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Black.copy(alpha = 0.7f))
+                                    .border(1.dp, Mint.copy(alpha = 0.55f), CircleShape)
+                                    .press("sb_${s.id}") { Live.sendSound(roomKey, s.id); open = false }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                BasicText("🔊 ${s.label.take(12).uppercase()}", style = geo(700, 8.sp, Mint, tracking = 0.4.sp), maxLines = 1)
+                            }
                         }
                     }
                 }
