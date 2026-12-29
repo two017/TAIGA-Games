@@ -822,8 +822,7 @@ fun LiarsDiceScreen(
                                             if (match.palificoActive) "PALIFICO · NO WILD 1s · OPENING FACE LOCKS ROUND"
                                             else if (match.wildOnes) "1s ARE WILD · COUNTED WITH ANY BID FACE 2–6"
                                             else "STRICT RULES · 1s ARE NOT WILD",
-                                            style = geo(700, 8.sp, Mute, tracking = 0.6.sp),
-                                            textAlign = TextAlign.Center,
+                                            style = geo(700, 8.sp, Mute, tracking = 0.6.sp).copy(textAlign = TextAlign.Center),
                                         )
                                     } else {
                                         val bidderName = match.players.getOrElse(match.bidderIdx) { "?" }
@@ -989,8 +988,7 @@ fun LiarsDiceScreen(
                                     Spacer(Modifier.height(2.dp))
                                     BasicText(
                                         if (revealStage < 2) "LIFTING CUPS…" else rev.headline,
-                                        style = sans(900, 26.sp, DiceInk, tracking = (-0.8).sp),
-                                        textAlign = TextAlign.Center,
+                                        style = sans(900, 26.sp, DiceInk, tracking = (-0.8).sp).copy(textAlign = TextAlign.Center),
                                     )
                                     if (revealStage >= 2) {
                                         Spacer(Modifier.height(3.dp))

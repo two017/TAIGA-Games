@@ -1058,8 +1058,7 @@ private fun PitCell(
                         else -> Paper.copy(alpha = 0.7f)
                     },
                     tracking = (-1).sp,
-                ),
-                textAlign = TextAlign.End,
+                ).copy(textAlign = TextAlign.End),
             )
             if (isLegal) {
                 BasicText(
