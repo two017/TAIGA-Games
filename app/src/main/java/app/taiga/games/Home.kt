@@ -2,137 +2,59 @@ package app.taiga.games
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Calendar
 
 class HomeItem(val title: String, val tag: String, val subtitle: String)
 
-private val Ink = Color(0xFF0B0B0B)
-private val Chalk = Color(0xFFEBECE6)
-private val Red = Color(0xFFF03222)
+private val PosterOrange = Color(0xFFFF4D00)
+private val PosterCharcoal = Color(0xFF232120)
+private val PosterMint = Color(0xFF28E09B)
+private val PosterBirch = Color(0xFFD8AE6E)
+private val PosterTeal = Color(0xFF1C484D)
+private val PosterChalk = Color(0xFFEBECE6)
+private val PosterRed = Color(0xFFF03222)
+private val PosterInk = Color(0xFF000000)
 
-private val Blurbs = listOf(
-    "8-BALL · SNOOKER · 5 MORE", "3D · QUEEN · 1V1 & 2V2", "3D · 5 MARBLES", "1V1 · 2V2 · CUPS", "ONLINE · ONE PHONE",
-    "TAKE TURNS ANYTIME", "ONE PUZZLE A DAY", "PROBABILITY LAB",
-)
-private val Grounds = listOf(Chalk, Color(0xFFD8AE6E), Panel, Red, Panel, Teal, Chalk, Panel)
-
-/** A small drawing that says what each game is; x is measured from the right edge. */
-private fun DrawScope.art(index: Int, bg: Color) {
-    val w = size.width
-    val d = 1.dp.toPx()
-    when (index) {
-        0 -> {
-            val c = Offset(w - 96f * d, 88f * d)
-            drawCircle(Brush.radialGradient(0f to Teal, 0.5f to Teal, 0.78f to Peach, 1f to Peach.copy(alpha = 0f), center = c, radius = 112f * d), 112f * d, c)
-            listOf(40f, 18f).forEach { drawRect(bg, Offset(w - it * d, 0f), Size(5f * d, size.height)) }
-            drawCircle(Color(0xFF0B0B0B), 34f * d, Offset(w - 92f * d, 106f * d))
-            drawCircle(Color(0xFFEBECE6), 15f * d, Offset(w - 92f * d, 106f * d))
-            drawCircle(Color(0xFF0B0B0B), 4f * d, Offset(w - 92f * d, 101.5f * d), style = Stroke(2.5f * d))
-            drawCircle(Color(0xFF0B0B0B), 5f * d, Offset(w - 92f * d, 110.5f * d), style = Stroke(2.5f * d))
-        }
-        1 -> {
-            // Iconic Carrom board corner: dark pocket + rosewood frame + compass ring + crimson Queen + ivory/ebony coins
-            drawRect(Color(0xFF4A2A18), Offset(w - 134f * d, 0f), Size(134f * d, 10f * d))
-            drawRect(Color(0xFF4A2A18), Offset(w - 10f * d, 0f), Size(10f * d, size.height))
-            drawCircle(Color(0xFF14100E), 16f * d, Offset(w - 22f * d, 22f * d))
-            drawCircle(Color(0xFF221812), 42f * d, Offset(w - 78f * d, 86f * d), style = Stroke(2.5f * d))
-            drawCircle(Color(0xFFC62228), 14f * d, Offset(w - 78f * d, 86f * d))
-            drawCircle(Color(0xFFF2CA70), 8f * d, Offset(w - 78f * d, 86f * d), style = Stroke(2f * d))
-            drawCircle(Color(0xFF221E20), 12f * d, Offset(w - 104f * d, 72f * d))
-            drawCircle(Color(0xFFF2E4C6), 12f * d, Offset(w - 54f * d, 100f * d))
-            drawCircle(Color(0xFFF6C676), 17f * d, Offset(w - 128f * d, 126f * d))
-            drawCircle(Color(0xFFD64E24), 11f * d, Offset(w - 128f * d, 126f * d), style = Stroke(2.5f * d))
-        }
-        2 -> {
-            drawCircle(Color(0xFFEA935C), 9f * d, Offset(w - 86f * d, 26f * d))
-            drawCircle(Color(0xFF24555A), 13f * d, Offset(w - 62f * d, 42f * d))
-            drawCircle(Color(0xFFF03222), 19f * d, Offset(w - 30f * d, 62f * d))
-        }
-        3 -> {
-            drawCircle(Color(0xFFEBECE6), 26f * d, Offset(w - 40f * d, 40f * d))
-            drawLine(Color(0xFFF03222), Offset(w - 54f * d, 18f * d), Offset(w - 26f * d, 62f * d), 2f * d)
-            drawLine(Color(0xFFF03222), Offset(w - 60f * d, 23f * d), Offset(w - 32f * d, 67f * d), 2f * d)
-        }
-        4 -> {
-            drawCircle(Color(0xFFF03222), 13f * d, Offset(w - 56f * d, 30f * d))
-            drawCircle(Color(0xFF2F7D57), 13f * d, Offset(w - 28f * d, 30f * d))
-            drawCircle(Color(0xFFE8B93B), 13f * d, Offset(w - 56f * d, 58f * d))
-            drawCircle(Color(0xFF3D6FB6), 13f * d, Offset(w - 28f * d, 58f * d))
-        }
-        5 -> {
-            drawRoundRect(Color(0xFFEA935C), Offset(w - 51f * d, 27f * d), Size(24f * d, 24f * d), CornerRadius(4f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 75f * d, 27f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 75f * d, 51f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 75f * d, 75f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 51f * d, 27f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 51f * d, 51f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 51f * d, 75f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 27f * d, 27f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 27f * d, 51f * d))
-            drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 27f * d, 75f * d))
-        }
-        6 -> {
-            drawRoundRect(Color(0xFF24555A), Offset(w - 94f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
-            drawRoundRect(Color(0xFF24555A), Offset(w - 76f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
-            drawRoundRect(Color(0xFFF03222), Offset(w - 58f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
-            drawRoundRect(Color(0xFF24555A), Offset(w - 40f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
-            drawRoundRect(Color(0xFF24555A), Offset(w - 22f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
-        }
-        7 -> {
-            drawCircle(Color(0xFFF03222), 9f * d, Offset(w - 34f * d, 36f * d), style = Stroke(4f * d))
-            drawCircle(Color(0xFFEA935C), 22f * d, Offset(w - 34f * d, 36f * d), style = Stroke(2f * d))
-            drawCircle(Color(0xFF24555A), 36f * d, Offset(w - 34f * d, 36f * d), style = Stroke(2f * d))
-        }
-    }
+private fun greetingForHour(hour24: Int): String = when (hour24) {
+    in 0..4, in 22..23 -> "Up late,"
+    in 5..11 -> "Morning,"
+    in 12..16 -> "Afternoon,"
+    else -> "Evening,"
 }
 
-@Composable
-private fun GameCard(index: Int, title: String, modifier: Modifier, onOpen: () -> Unit) {
-    val bg = Grounds.getOrElse(index) { Panel }
-    val ink = if (bg == Chalk || bg == Red || index == 1) Ink else Chalk
-    val big = index == 0 || index == 1
-    Box(modifier.height(if (index == 0) 170.dp else if (index == 1) 144.dp else 120.dp).clip(RoundedCornerShape(22.dp)).background(bg).press(title, onOpen)) {
-        Canvas(Modifier.matchParentSize()) { art(index, bg) }
-        Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-            BasicText(title, style = sans(900, if (big) 32.sp else 20.sp, ink, tracking = (-0.5).sp), maxLines = 1, softWrap = false)
-            BasicText(Blurbs.getOrElse(index) { "" }, style = geo(700, 9.sp, if (bg == Panel) Mute else ink, tracking = 0.5.sp), maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun Wordmark() {
-    val style = sans(900, 40.sp, Chalk, tracking = (-1.5).sp, line = 36.sp)
-    val measurer = rememberTextMeasurer()
-    val indent = with(LocalDensity.current) { measurer.measure("TAI", style).size.width.toDp() }
-    // A single line keeps its natural height whatever lineHeight says, so pull the lines together
-    val overlap = with(LocalDensity.current) { 12.sp.toDp() }
-    Column(verticalArrangement = Arrangement.spacedBy(-overlap)) {
-        BasicText("TAIGA", style = style)
-        BasicText("GAMES", Modifier.padding(start = indent), style = style.copy(color = Red))
-    }
-}
-
+/**
+ * Full-bleed Swiss brutalist poster Home screen inspired directly by the user's sketch:
+ * - Black top band with razor horizontal rule feeding the bold white TAIGA wordmark
+ * - Personal time-aware greeting ("Up late, Aryan K?") + live presence callout ("So is Aryan R. Take him on. ↗")
+ * - Zero-radius edge-to-edge poster slabs stacked seamlessly
+ */
 @Composable
 fun HomeScreen(
     who: String,
@@ -150,95 +72,333 @@ fun HomeScreen(
     onChallengeFriend: (String, String) -> Unit = { _, _ -> },
     onSounds: () -> Unit = {},
 ) {
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    val greet = greetingForHour(hour)
+    val displayName = PLAYER_NAMES[who] ?: who
+    val firstOnline = online.entries.firstOrNull()
+    val onlineLabel = if (firstOnline != null) PLAYER_NAMES[firstOnline.key] ?: firstOnline.key else null
+
+    fun openByTitle(t: String) {
+        val i = items.indexOfFirst { it.title == t }
+        if (i >= 0) onOpen(i)
+    }
+
     Column(
-        Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier
+            .fillMaxSize()
+            .background(PosterInk)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState()),
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-            Wordmark()
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        // ───────── Top Brutalist Black Masthead ─────────
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(PosterInk)
+                .padding(bottom = 18.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f).height(5.dp).background(PosterChalk))
                 BasicText(
-                    if (MemeAudio.muted) "MUTE" else "SFX",
-                    Modifier.clip(CircleShape).background(Panel)
-                        .press("sounds", onSounds)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    style = geo(700, 9.sp, if (MemeAudio.muted) Mute else Mint, tracking = 0.8.sp),
+                    "TAIGA",
+                    style = sans(900, 34.sp, PosterChalk, tracking = (-1.6).sp),
+                    modifier = Modifier.padding(start = 8.dp, end = 10.dp),
                 )
-                Row(Modifier.press("auth", onAuth).padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (status == "ONLINE") Mint else Red))
-                    BasicText("  $status", style = geo(700, 10.sp, Mute, tracking = 1.sp))
-                }
             }
-        }
-        Row(Modifier.fillMaxWidth().clip(CircleShape).background(Panel).padding(4.dp)) {
-            ORDER.forEach { p ->
-                val on = p == who
-                Box(
-                    Modifier.weight(1f).height(36.dp).clip(CircleShape).background(if (on) Chalk else Panel).press(p) { onPick(p) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(p, style = sans(800, 12.sp, if (on) Ink else Chalk))
-                    if (p in online) Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(7.dp).clip(CircleShape).background(Mint))
+
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                BasicText(greet, style = sans(900, 38.sp, PosterChalk, tracking = (-1.5).sp, line = 38.sp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    BasicText(displayName, style = sans(900, 38.sp, PosterOrange, tracking = (-1.5).sp, line = 38.sp))
+                    BasicText("?", style = sans(900, 38.sp, PosterChalk, tracking = (-1.5).sp, line = 38.sp))
                 }
-            }
-        }
-        ChallengeBanner(
-            challenges = challenges,
-            onAccept = onAcceptChallenge,
-            onDismiss = onDismissChallenge,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        // Presence rows: tap to join/watch a friend's active room, or challenge an idle friend
-        online.forEach { (name, entry) ->
-            val index = items.indexOfFirst { it.title == entry.game }
-            if (index >= 0) {
-                val action = if (entry.room.isNotBlank()) "JOIN / WATCH →" else "OPEN →"
+                Spacer(Modifier.height(8.dp))
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
-                        .press("$name${entry.game}${entry.room}") { onJoinFriend(name, entry) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .press("live_cta") {
+                            if (firstOnline != null) {
+                                if (firstOnline.value.game.isNotBlank()) onJoinFriend(firstOnline.key, firstOnline.value)
+                                else onChallengeFriend(firstOnline.key, "Pool 3D")
+                            } else {
+                                openByTitle("Pool 3D")
+                            }
+                        },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText("$name is in ${entry.game}", style = sans(700, 11.sp, Mint))
-                    BasicText(action, style = geo(700, 9.sp, Chalk, tracking = 0.6.sp))
+                    BasicText(
+                        if (onlineLabel != null) "So is $onlineLabel. Take him on. ↗"
+                        else "Set up a match and call the boys. ↗",
+                        style = sans(500, 14.sp, PosterChalk.copy(alpha = 0.88f)),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                    )
                 }
-            } else {
+                Spacer(Modifier.height(10.dp))
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText("$name is online", style = sans(600, 11.sp, Mute))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Pool 3D", "Hand Cricket").forEach { g ->
-                            BasicText(
-                                g.uppercase(),
-                                Modifier.clip(CircleShape).background(Ink)
-                                    .press("ch_${name}_$g") { onChallengeFriend(name, g) }
+                    // Seat chips
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ORDER.forEach { p ->
+                            val on = p == who
+                            Row(
+                                Modifier
+                                    .background(if (on) PosterChalk else PosterCharcoal)
+                                    .press("seat_$p") { onPick(p) }
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
-                                style = geo(700, 8.sp, Mint, tracking = 0.5.sp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (p in online) Box(Modifier.size(5.dp).clip(CircleShape).background(PosterMint))
+                                BasicText(p, style = geo(700, 9.sp, if (on) PosterInk else PosterChalk.copy(alpha = 0.72f)))
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BasicText(
+                            if (MemeAudio.muted) "MUTE" else "SFX",
+                            Modifier
+                                .background(PosterCharcoal)
+                                .press("sounds", onSounds)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            style = geo(700, 9.sp, if (MemeAudio.muted) Mute else PosterMint, tracking = 0.8.sp),
+                        )
+                        Row(
+                            Modifier.background(PosterCharcoal).press("auth", onAuth).padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(if (status == "ONLINE") PosterMint else PosterRed))
+                            BasicText(
+                                if (status == "ONLINE") "LIVE" else status.take(7),
+                                style = geo(700, 9.sp, PosterChalk, tracking = 0.7.sp),
                             )
                         }
                     }
                 }
             }
         }
+
+        if (challenges.isNotEmpty()) {
+            ChallengeBanner(
+                challenges = challenges,
+                onAccept = onAcceptChallenge,
+                onDismiss = onDismissChallenge,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
         if (notice != null) {
             BasicText(
                 notice,
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Red).press("notice", onAuth).padding(14.dp),
-                style = sans(700, 13.sp, Ink),
+                Modifier.fillMaxWidth().background(PosterRed).press("notice", onAuth).padding(horizontal = 16.dp, vertical = 10.dp),
+                style = sans(700, 12.sp, PosterInk),
             )
         }
-        items.getOrNull(0)?.let { GameCard(0, it.title, Modifier.fillMaxWidth()) { onOpen(0) } }
-        items.getOrNull(1)?.let { GameCard(1, it.title, Modifier.fillMaxWidth()) { onOpen(1) } }
-        items.indices.drop(2).chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                pair.forEach { i -> GameCard(i, items[i].title, Modifier.weight(1f)) { onOpen(i) } }
+
+        // ───────── Slab 1: BILLIARDS (exact sketch #2 layout!) ─────────
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(216.dp)
+                .background(PosterOrange)
+                .press("Pool 3D") { openByTitle("Pool 3D") }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            BasicText(
+                "BILLIARDS",
+                style = sans(900, 50.sp, PosterInk, tracking = (-2.2).sp, line = 46.sp),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+            // Two-column compact variant list on bottom left
+            Row(
+                Modifier.align(Alignment.BottomStart).padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    BasicText("8-ball", style = sans(600, 13.sp, PosterInk))
+                    BasicText("Snooker", style = sans(600, 13.sp, PosterInk))
+                    BasicText("Killer", style = sans(600, 13.sp, PosterInk))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    BasicText("Cutthroat", style = sans(600, 13.sp, PosterInk))
+                    BasicText("9-ball", style = sans(600, 13.sp, PosterInk))
+                    BasicText("Rotation", style = sans(600, 13.sp, PosterInk))
+                }
+            }
+            // Iconic bold black 8-ball silhouette with vermilion number spot
+            Box(Modifier.align(Alignment.BottomEnd).size(116.dp)) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawCircle(PosterInk, size.minDimension * 0.49f, Offset(size.width * 0.5f, size.height * 0.5f))
+                    drawCircle(PosterOrange, size.minDimension * 0.21f, Offset(size.width * 0.61f, size.height * 0.37f))
+                }
+                BasicText(
+                    "8",
+                    style = sans(900, 30.sp, PosterInk),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 34.dp),
+                )
             }
         }
+
+        // ───────── Slab 2: HAND-CRICKET (exact sketch #2 layout with real Allkin glyph!) ─────────
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(216.dp)
+                .background(PosterCharcoal)
+                .press("Hand Cricket") { openByTitle("Hand Cricket") }
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+        ) {
+            Column(Modifier.align(Alignment.TopStart)) {
+                BasicText("HAND-", style = sans(900, 48.sp, PosterChalk, tracking = (-2.0).sp, line = 44.sp), maxLines = 1)
+                BasicText("CRICKET", style = sans(900, 48.sp, PosterChalk, tracking = (-2.0).sp, line = 44.sp), maxLines = 1)
+            }
+            HandSticker(
+                name = "victory",
+                height = 98.dp,
+                ink = PosterChalk,
+                accent = PosterOrange,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp),
+            )
+            Row(
+                Modifier.align(Alignment.BottomStart),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                BasicText("1v1", style = sans(600, 14.sp, PosterChalk.copy(alpha = 0.85f)))
+                BasicText("2v2", style = sans(600, 14.sp, PosterChalk.copy(alpha = 0.85f)))
+                BasicText("Cups", style = sans(600, 14.sp, PosterChalk.copy(alpha = 0.85f)))
+            }
+        }
+
+        // ───────── Slab 3: CHAIN REACTION (NEW!) ─────────
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(166.dp)
+                .background(PosterMint)
+                .press("Chain Reaction") { openByTitle("Chain Reaction") }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            Column(Modifier.align(Alignment.TopStart)) {
+                BasicText("CHAIN", style = sans(900, 40.sp, PosterInk, tracking = (-1.8).sp, line = 36.sp))
+                BasicText("REACTION", style = sans(900, 40.sp, PosterInk, tracking = (-1.8).sp, line = 36.sp))
+            }
+            BasicText(
+                "2–5P · VS BOT · ONLINE",
+                style = geo(700, 10.sp, PosterInk, tracking = 0.8.sp),
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
+            Canvas(Modifier.align(Alignment.CenterEnd).size(110.dp)) {
+                val c = Offset(size.width * 0.56f, size.height * 0.52f)
+                drawCircle(PosterInk, 44.dp.toPx(), c, style = Stroke(3.dp.toPx()))
+                drawCircle(PosterInk, 28.dp.toPx(), c, style = Stroke(2.dp.toPx()))
+                drawCircle(PosterInk, 12.dp.toPx(), c)
+                drawCircle(PosterOrange, 11.dp.toPx(), Offset(c.x + 28.dp.toPx(), c.y - 26.dp.toPx()))
+                drawCircle(PosterInk, 8.dp.toPx(), Offset(c.x - 32.dp.toPx(), c.y + 18.dp.toPx()))
+            }
+        }
+
+        // ───────── Slab 4: CARROM 3D ─────────
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(150.dp)
+                .background(PosterBirch)
+                .press("Carrom 3D") { openByTitle("Carrom 3D") }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            BasicText(
+                "CARROM 3D",
+                style = sans(900, 40.sp, PosterInk, tracking = (-1.8).sp),
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+            BasicText(
+                "Queen · Cover · 1v1 & 2v2",
+                style = sans(600, 13.sp, PosterInk.copy(alpha = 0.85f)),
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
+            Canvas(Modifier.align(Alignment.CenterEnd).size(110.dp)) {
+                val c = Offset(size.width * 0.6f, size.height * 0.52f)
+                drawCircle(PosterInk, 38.dp.toPx(), c, style = Stroke(3.dp.toPx()))
+                drawCircle(Color(0xFFC62228), 15.dp.toPx(), c)
+                drawCircle(Color(0xFFF2CA70), 8.dp.toPx(), c, style = Stroke(2.dp.toPx()))
+                drawCircle(PosterInk, 11.dp.toPx(), Offset(c.x - 34.dp.toPx(), c.y + 20.dp.toPx()))
+                drawCircle(PosterChalk, 14.dp.toPx(), Offset(c.x + 28.dp.toPx(), c.y + 30.dp.toPx()))
+                drawCircle(PosterOrange, 9.dp.toPx(), Offset(c.x + 28.dp.toPx(), c.y + 30.dp.toPx()), style = Stroke(2.dp.toPx()))
+            }
+        }
+
+        // ───────── Zero-radius 2-column brutalist grid for remaining games ─────────
+        Row(Modifier.fillMaxWidth().height(132.dp)) {
+            PosterTile("MARBLE\nRACE", "3D · 5 MARBLES", PosterTeal, PosterChalk, Modifier.weight(1f)) {
+                openByTitle("Marble Race")
+            }
+            PosterTile("LUDO", "ONLINE · LOCAL", PosterChalk, PosterInk, Modifier.weight(1f)) {
+                openByTitle("Ludo")
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(132.dp)) {
+            PosterTile("DOTS &\nBOXES", "ASYNC · 4×4–7×7", PosterRed, PosterInk, Modifier.weight(1f)) {
+                openByTitle("Dots & Boxes")
+            }
+            PosterTile("DAILY\nWORD", "SHARED PUZZLE", PosterCharcoal, PosterChalk, Modifier.weight(1f)) {
+                openByTitle("Daily Word")
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .background(PosterChalk)
+                .press("Signal Room") { openByTitle("Signal Room") }
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+        ) {
+            BasicText("SIGNAL ROOM", style = sans(900, 28.sp, PosterInk, tracking = (-1.2).sp), modifier = Modifier.align(Alignment.TopStart))
+            BasicText("Bayesian probability lab", style = sans(600, 12.sp, PosterInk.copy(alpha = 0.7f)), modifier = Modifier.align(Alignment.BottomStart))
+            Canvas(Modifier.align(Alignment.CenterEnd).size(64.dp)) {
+                val c = Offset(size.width * 0.55f, size.height * 0.5f)
+                drawCircle(PosterRed, 9.dp.toPx(), c, style = Stroke(4.dp.toPx()))
+                drawCircle(PosterInk, 20.dp.toPx(), c, style = Stroke(2.dp.toPx()))
+                drawCircle(PosterTeal, 30.dp.toPx(), c, style = Stroke(2.dp.toPx()))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PosterTile(
+    title: String,
+    sub: String,
+    bg: Color,
+    ink: Color,
+    modifier: Modifier,
+    onTap: () -> Unit,
+) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(bg)
+            .press(title, onTap)
+            .padding(16.dp),
+    ) {
+        BasicText(
+            title,
+            style = sans(900, 24.sp, ink, tracking = (-1.0).sp, line = 24.sp),
+            modifier = Modifier.align(Alignment.TopStart),
+        )
+        BasicText(
+            sub,
+            style = geo(700, 9.sp, ink.copy(alpha = 0.72f), tracking = 0.7.sp),
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
     }
 }

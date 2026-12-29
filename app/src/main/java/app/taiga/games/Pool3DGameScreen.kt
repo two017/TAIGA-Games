@@ -81,6 +81,7 @@ fun Pool3DGameScreen(
     who: String,
     onlineReady: Boolean,
     onRequestAuth: () -> Unit = {},
+    initialPosterLaunch: BilliardsLaunch? = null,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -330,6 +331,27 @@ fun Pool3DGameScreen(
         balls = if (newMode == PoolMode.FREE) Pool3D.presetBalls(newPreset) else Pool3DRules.startingBallsFor(nextMatch)
         camYawOffset = 0f
         haptic.performHapticFeedback(Hx.tick)
+    }
+
+    LaunchedEffect(initialPosterLaunch) {
+        val cfg = initialPosterLaunch ?: return@LaunchedEffect
+        val pm = when (cfg.mode) {
+            BilliardsPick.EIGHT -> PoolMode.EIGHT
+            BilliardsPick.NINE -> PoolMode.NINE
+            BilliardsPick.CUT -> PoolMode.CUT
+            BilliardsPick.SNOOKER -> PoolMode.SNOOKER
+            BilliardsPick.ROTATION -> PoolMode.ROTATION
+            BilliardsPick.KILLER -> PoolMode.KILLER
+        }
+        createMode = ruleModeFor(pm)
+        createTourney = cfg.tourney
+        createPlayers = (setOf(who) + cfg.opponents).take(5).toSet()
+        if (cfg.online) {
+            showOnline = true
+        } else {
+            showOnline = false
+            startLocalReset(pm, Pool3D.Preset.RACK, (cfg.opponents.size + 1).coerceIn(2, 5))
+        }
     }
 
     val cueConstraint = remember(balls, aimYaw, activeBallR, tipY) { Pool3D.cueConstraint(balls, aimYaw, activeBallR, tipY) }

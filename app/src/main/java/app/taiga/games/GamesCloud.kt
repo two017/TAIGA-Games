@@ -183,6 +183,7 @@ object GamesCloud {
     const val COL_LUDO_LIVE = "ludolive"
     const val COL_SOUNDS = "sounds"
     const val COL_CARROM = "carrom"
+    const val COL_CHAIN_RX = "chainrx"
 }
 
 /**

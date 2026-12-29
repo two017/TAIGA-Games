@@ -38,6 +38,7 @@ object LiveNav {
     var ludoRoomId by mutableStateOf<String?>(null)
     var marbleRoomId by mutableStateOf<String?>(null)
     var carromRoomId by mutableStateOf<String?>(null)
+    var chainRoomId by mutableStateOf<String?>(null)
 }
 
 private val QUICK_EMOJIS = listOf("👏", "🔥", "😅", "💀", "🎯", "🥀", "😂", "🖕")

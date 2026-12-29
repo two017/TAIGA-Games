@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class GameRoute { HOME, POOL3D, CARROM3D, MARBLE_RACE, HAND_CRICKET, LUDO, DOTS, DAILY_WORD, SIGNAL_ROOM }
+private enum class GameRoute { HOME, BILLIARDS_POSTER, POOL3D, CARROM3D, CHAIN_RX, MARBLE_RACE, HAND_CRICKET, LUDO, DOTS, DAILY_WORD, SIGNAL_ROOM }
 
 private data class GameTile(
     val route: GameRoute,
@@ -79,11 +79,19 @@ private data class GameTile(
 
 private val GAME_TILES = listOf(
     GameTile(
-        GameRoute.POOL3D,
+        GameRoute.BILLIARDS_POSTER,
         "pool",
         "Pool 3D",
         "OPENGL ES 3.0 · 3D",
         "8-Ball, 2v2, Cutthroat, 9-Ball, Snooker, Rotation, Killer & online round-robin tournaments.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.CHAIN_RX,
+        "duel",
+        "Chain Reaction",
+        "2–5P · VS BOT · ONLINE",
+        "Exploding orb cascades, color captures, eliminations, and live meme audio chaos.",
         highlight = true,
     ),
     GameTile(
@@ -198,11 +206,19 @@ fun TaigaGamesApp() {
     }
     LaunchedEffect(route) { Live.setGame(GAME_TILES.firstOrNull { it.route == route }?.title ?: "") }
 
+    var billiardsLaunch by remember { mutableStateOf<BilliardsLaunch?>(null) }
+
     fun openGameRoom(gameTitle: String, roomId: String) {
         val tile = GAME_TILES.firstOrNull { it.title == gameTitle } ?: return
         if (roomId.isNotBlank()) {
             when (tile.route) {
-                GameRoute.POOL3D -> LiveNav.poolRoomId = roomId
+                GameRoute.BILLIARDS_POSTER, GameRoute.POOL3D -> {
+                    LiveNav.poolRoomId = roomId
+                    billiardsLaunch = null
+                    route = GameRoute.POOL3D
+                    return
+                }
+                GameRoute.CHAIN_RX -> LiveNav.chainRoomId = roomId
                 GameRoute.CARROM3D -> LiveNav.carromRoomId = roomId
                 GameRoute.HAND_CRICKET -> HandLive.target = roomId
                 GameRoute.DOTS -> LiveNav.dotsRoomId = roomId
@@ -277,7 +293,27 @@ fun TaigaGamesApp() {
                 },
                 onSounds = { showSounds = true },
             )
+            GameRoute.BILLIARDS_POSTER -> BilliardsPoster(
+                who = who,
+                onlineReady = onlineReady,
+                onLaunchOffline = { opps, mode, tourney ->
+                    billiardsLaunch = BilliardsLaunch(mode, opps, online = false, tourney = tourney)
+                    route = GameRoute.POOL3D
+                },
+                onLaunchOnline = { opps, mode, tourney ->
+                    billiardsLaunch = BilliardsLaunch(mode, opps, online = true, tourney = tourney)
+                    route = GameRoute.POOL3D
+                },
+                onBack = { route = GameRoute.HOME },
+            )
             GameRoute.POOL3D -> Pool3DGameScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                initialPosterLaunch = billiardsLaunch,
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.CHAIN_RX -> ChainReactionScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
