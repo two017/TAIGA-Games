@@ -129,7 +129,7 @@ class PoolHudTest {
     @Test
     fun longPotTriggersOverEightyFiveCm() {
         val res = Pool3D.ShotResult(
-            frames = frames(objId = 7, objPath = listOf(-0.4f to 0f, 0.0f to 0f, 0.35f to 0f, 0.65f to 0f)),
+            frames = frames(objId = 7, objPath = listOf(-0.45f to 0f, 0.0f to 0f, 0.50f to 0f, 0.55f to 0f)),
             finalBalls = emptyList(),
             events = listOf(
                 Pool3D.ShotEvent.BallHit(7),
