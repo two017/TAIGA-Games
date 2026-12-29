@@ -27,12 +27,8 @@ import androidx.compose.ui.unit.sp
 class HomeItem(val title: String, val tag: String, val subtitle: String)
 
 private val Ink = Color(0xFF0B0B0B)
-private val Panel = Color(0xFF171717)
 private val Chalk = Color(0xFFEBECE6)
 private val Red = Color(0xFFF03222)
-private val Teal = Color(0xFF24555A)
-private val Peach = Color(0xFFEA935C)
-private val Mute = Color(0xFF8C8D88)
 
 private val Blurbs = listOf(
     "8-BALL · SNOOKER · 5 MORE", "3D · 5 MARBLES", "1V1 · 2V2 · CUPS", "ONLINE · ONE PHONE",
