@@ -111,7 +111,7 @@ object MemeAudio {
         mainHandler.post { releasePlayer() }
     }
 
-    fun setMuted(value: Boolean) {
+    fun mute(value: Boolean) {
         muted = value
         appCtx?.getSharedPreferences("meme_audio", Context.MODE_PRIVATE)
             ?.edit()?.putBoolean("muted", value)?.apply()

@@ -82,7 +82,7 @@ fun SoundPackDialog(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Pill(if (MemeAudio.muted) "MUTED" else "AUDIO ON", if (MemeAudio.muted) Panel else Mint, if (MemeAudio.muted) Paper else Black) {
-                        MemeAudio.setMuted(!MemeAudio.muted)
+                        MemeAudio.mute(!MemeAudio.muted)
                     }
                     Pill("CLOSE", Paper, Black, onTap = onDismiss)
                 }
