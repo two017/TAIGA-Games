@@ -65,6 +65,12 @@ object Live {
         val base = db ?: return
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
         me = name
+        if (name == "ANON") {
+            base.getReference("members/$uid").setValue(mapOf("name" to "ANON", "code" to "")).addOnSuccessListener {
+                if (me == name) listen(base, name, online)
+            }
+            return
+        }
         // The invite code this phone claimed its seat with proves membership to the database rules
         FirebaseFirestore.getInstance().collection("names").document(name).get().addOnSuccessListener { doc ->
             val code = doc.getString("code") ?: return@addOnSuccessListener

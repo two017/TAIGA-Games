@@ -43,13 +43,14 @@ import java.time.LocalDate
 val ORDER = listOf("ARYR", "ARYK", "NIKK", "AYUR")
 val PLAYERS = listOf("ARYR", "ARYK", "NIKK", "AYUR")
 val STAND = listOf("ARYR", "ARYK", "NIKK", "AYUR")
-val EXTENDED_PLAYERS = listOf("ARYR", "ARYK", "NIKK", "AYUR", "SOMI")
+val EXTENDED_PLAYERS = listOf("ARYR", "ARYK", "NIKK", "AYUR", "ANON")
 
 val PLAYER_NAMES = mapOf(
     "ARYR" to "Aryan R",
     "ARYK" to "Aryan K",
     "NIKK" to "Nikhil",
     "AYUR" to "Ayush",
+    "ANON" to "Guest",
 )
 
 val BrandBlack = Color(0xFF0B0B0B)
@@ -73,6 +74,7 @@ fun inkOf(name: String): Color = when (name) {
     "ARYR" -> Color(0xFF14D9C4) // teal
     "ARYK" -> Color(0xFFFF2D55) // red
     "NIKK" -> Paper
+    "ANON" -> Color(0xFFC4A1FF) // guest violet
     else -> Orange              // AYUR
 }
 

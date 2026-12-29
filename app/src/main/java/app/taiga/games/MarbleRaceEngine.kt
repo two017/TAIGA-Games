@@ -142,7 +142,7 @@ object MarbleRaceEngine {
         Triple("ARYK", floatArrayOf(0.16f, 0.62f, 0.96f), 1),
         Triple("NIKK", floatArrayOf(0.96f, 0.80f, 0.14f), 2),
         Triple("AYUR", floatArrayOf(0.98f, 0.56f, 0.16f), 3),
-        Triple("SOMI", floatArrayOf(0.76f, 0.42f, 0.98f), 4),
+        Triple("ANON", floatArrayOf(0.76f, 0.62f, 0.98f), 4),
     )
 
     const val FUNNEL_CENTER_S = 22.0f

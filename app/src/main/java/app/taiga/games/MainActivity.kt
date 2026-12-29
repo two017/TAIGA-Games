@@ -339,26 +339,40 @@ private fun SeatClaimDialog(
             }
             Spacer(Modifier.weight(1f))
             if (selected == null) {
-                ORDER.forEachIndexed { idx, name ->
+                EXTENDED_PLAYERS.forEachIndexed { idx, name ->
                     val active = name == current
+                    val isAnon = name == "ANON"
                     Spacer(Modifier.fillMaxWidth().height(1.dp).background(Paper.copy(alpha = 0.22f)))
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .press("pick_$name") { selected = name; code = ""; err = null }
-                            .padding(vertical = 14.dp),
+                            .press("pick_$name") {
+                                if (isAnon) {
+                                    busy = true
+                                    GamesCloud.joinAnon { msg ->
+                                        busy = false
+                                        if (msg == null) onClaimed("ANON") else err = msg
+                                    }
+                                } else {
+                                    selected = name; code = ""; err = null
+                                }
+                            }
+                            .padding(vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BasicText("0${idx + 1}", style = geo(700, 11.sp, if (active) Orange else Paper.copy(alpha = 0.45f)))
-                        BasicText(name, style = sans(if (active) 900 else 300, 52.sp, if (active) Orange else Paper, tracking = (-2).sp))
+                        Column {
+                            BasicText("0${idx + 1}", style = geo(700, 11.sp, if (active) Orange else if (isAnon) Mint else Paper.copy(alpha = 0.45f)))
+                            if (isAnon) BasicText("GUEST · NO CODE", style = geo(700, 9.sp, Mint, tracking = 0.8.sp))
+                        }
+                        BasicText(name, style = sans(if (active) 900 else 300, 46.sp, if (active) Orange else if (isAnon) Mint else Paper, tracking = (-2).sp))
                     }
                 }
                 Spacer(Modifier.fillMaxWidth().height(1.dp).background(Paper.copy(alpha = 0.22f)))
                 Spacer(Modifier.height(14.dp))
                 BasicText(
-                    "Uses your same TAIGA invite code. Claiming on a new phone flags the old phone automatically.",
-                    style = sans(500, 12.sp, Paper.copy(alpha = 0.62f), line = 17.sp),
+                    err ?: "Members use their TAIGA invite code. Anyone can tap ANON to join without a code.",
+                    style = sans(500, 12.sp, if (err != null) Orange else Paper.copy(alpha = 0.62f), line = 17.sp),
                 )
             } else {
                 BasicText(selected!!, style = sans(900, 52.sp, Paper, tracking = (-2).sp))

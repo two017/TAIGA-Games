@@ -5,7 +5,7 @@
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid",
-        ".validate": "newData.hasChildren(['name', 'code']) && newData.child('code').val() === root.child('codes/' + newData.child('name').val()).val()",
+        ".validate": "newData.hasChildren(['name', 'code']) && (newData.child('name').val() === 'ANON' || newData.child('code').val() === root.child('codes/' + newData.child('name').val()).val())",
         "name": { ".validate": "newData.isString()" },
         "code": { ".validate": "newData.isString()" },
         "$other": { ".validate": false }

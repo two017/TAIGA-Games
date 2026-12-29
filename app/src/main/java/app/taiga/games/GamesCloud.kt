@@ -108,6 +108,20 @@ object GamesCloud {
             }
     }
 
+    /** Signs in anonymously as the open guest seat `ANON` (no invite code required). */
+    fun joinAnon(done: (String?) -> Unit) = signIn { uid, authErr ->
+        if (uid == null) {
+            done(authErr ?: "Couldn't reach Firebase.")
+            return@signIn
+        }
+        val store = db
+        if (store != null) {
+            // Best-effort member write; if Firestore rules still require a code for ANON, guest mode stays active locally & in RTDB.
+            store.collection("members").document(uid).set(mapOf("name" to "ANON"))
+        }
+        done(null)
+    }
+
     fun listenCollection(
         collection: String,
         onError: (String) -> Unit = {},
