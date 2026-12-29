@@ -160,4 +160,17 @@ class PoolHudTest {
         )
         assertNull(findSmartReplay(res, winnerName = "ARYR"))
     }
+
+    @Test
+    fun poolRoomClosesWhenFinishedOrAbandoned() {
+        val t0 = 1_000_000L
+        val g = newOnlinePool3DGame(Pool3DRules.GameMode.EIGHT_BALL, listOf("ARYR", "ANON"), nowMs = t0)
+        assertEquals(true, g.isRoomAlive(t0 + 60_000L))
+        assertEquals(false, g.isRoomAlive(t0 + 95_000L))
+        val mid = g.copy(match = g.match.copy(shotCount = 3), seen = mapOf("ARYR" to t0 + 100_000L))
+        assertEquals(true, mid.isRoomAlive(t0 + 180_000L))
+        assertEquals(false, mid.isRoomAlive(t0 + 230_000L))
+        assertEquals(false, mid.copy(status = "closed").isRoomAlive(t0 + 110_000L))
+        assertEquals(false, mid.copy(match = mid.match.copy(winner = "ANON")).isRoomAlive(t0 + 110_000L))
+    }
 }

@@ -31,7 +31,22 @@ data class Pool3DOnlineGame(
     val balls: List<Pool3D.Ball>,
     val lastShot: Pool3DShotRecord? = null,
     val updatedAt: Long = 0L,
-)
+    val status: String = "play",
+    val seen: Map<String, Long> = emptyMap(),
+) {
+    /**
+     * Pool is played in sync — close rooms once finished or once everyone has left
+     * and nobody sends a heartbeat (90s idle on shot #0, 2m idle mid-match).
+     */
+    fun isRoomAlive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (status == "closed" || status == "done") return false
+        if (match.winner != null) return false
+        val lastSeen = seen.values.maxOrNull() ?: updatedAt
+        if (lastSeen <= 0L) return false
+        val ttl = if (match.shotCount == 0) 90_000L else 120_000L
+        return nowMs - lastSeen < ttl
+    }
+}
 
 fun newOnlinePool3DGame(
     mode: Pool3DRules.GameMode,
@@ -39,12 +54,15 @@ fun newOnlinePool3DGame(
     nowMs: Long = System.currentTimeMillis(),
 ): Pool3DOnlineGame {
     val m = Pool3DRules.startMatch(mode, players, starter = (0..7).random())
+    val host = players.firstOrNull()
     return Pool3DOnlineGame(
         id = "p3d_$nowMs",
         match = m,
         balls = Pool3DRules.startingBallsFor(m, nowMs),
         lastShot = null,
         updatedAt = nowMs,
+        status = "play",
+        seen = if (host != null) mapOf(host to nowMs) else emptyMap(),
     )
 }
 
@@ -72,6 +90,8 @@ fun applyOnlineShot(
         isBreak = shot.isBreak,
     ),
     updatedAt = nowMs,
+    status = if (nextMatch.winner != null) "done" else "play",
+    seen = game.seen + (shooter to nowMs),
 )
 
 private fun ballToMap(b: Pool3D.Ball): Map<String, Any> = mapOf(
@@ -127,6 +147,8 @@ fun pool3dOnlineToMap(g: Pool3DOnlineGame): Map<String, Any> {
         "lastFoul" to g.match.lastFoul,
         "shotCount" to g.match.shotCount,
         "updatedAt" to g.updatedAt,
+        "status" to if (g.match.winner != null) "done" else g.status,
+        "seen" to g.seen,
         "balls" to g.balls.map { ballToMap(it) },
     )
     g.lastShot?.let { s ->
@@ -237,12 +259,20 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
         lastFoul = d["lastFoul"] as? Boolean ?: false,
         shotCount = (d["shotCount"] as? Number)?.toInt() ?: 0,
     )
+    val status = d["status"]?.toString()?.takeIf { it.isNotBlank() } ?: if (winner != null) "done" else "play"
+    val seen = (d["seen"] as? Map<*, *>).orEmpty().entries.mapNotNull { (k, v) ->
+        val key = k?.toString() ?: return@mapNotNull null
+        val ts = (v as? Number)?.toLong() ?: return@mapNotNull null
+        key to ts
+    }.toMap()
     return Pool3DOnlineGame(
         id = id,
         match = match,
         balls = balls,
         lastShot = lastShot,
         updatedAt = (d["updatedAt"] as? Number)?.toLong() ?: 0L,
+        status = status,
+        seen = seen,
     )
 }
 

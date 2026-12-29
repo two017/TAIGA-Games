@@ -164,6 +164,15 @@ fun Pool3DGameScreen(
     LaunchedEffect(activeOnlineId) {
         Live.setRoom(activeOnlineId ?: "")
     }
+    LaunchedEffect(activeOnlineId, canOnline, who) {
+        val rid = activeOnlineId
+        if (rid == null || !canOnline) return@LaunchedEffect
+        while (true) {
+            RoomPresence.beat(GamesCloud.COL_POOL3D, rid, who)
+            kotlinx.coroutines.delay(RoomPresence.BEAT_MS)
+        }
+    }
+    val roomClock = rememberRoomClock()
     DisposableEffect(activeOnlineId, canOnline) {
         val rid = activeOnlineId
         val stopCue = if (rid != null && canOnline) {
@@ -558,23 +567,37 @@ fun Pool3DGameScreen(
         }
     }
 
-    // Exact physics-backed trajectory preview reusing Pool3D.simulate
+    val rcActive = if (showingRemoteCue) remoteCue else null
+    val effectiveAimYaw = rcActive?.yaw?.toDouble() ?: aimYaw
+    val effectiveCueElev = rcActive?.elev?.toDouble() ?: effectiveElevDeg
+    val effectiveCueTipX = rcActive?.tipX?.toDouble() ?: tipX
+    val effectiveCueTipY = rcActive?.tipY?.toDouble() ?: effectiveTipY
+    val effectiveCuePower = rcActive?.power ?: powerFrac
+    val effectiveBalls = remember(balls, rcActive?.bx, rcActive?.byBall, rcActive?.ballInHand) {
+        if (rcActive != null && rcActive.ballInHand) {
+            balls.map { if (it.id == 0) it.copy(x = rcActive.bx.toDouble(), y = rcActive.byBall.toDouble()) else it }
+        } else balls
+    }
+
+    // Exact physics-backed trajectory preview reusing Pool3D.simulate.
+    // Runs for waiting players and spectators too so their camera frames cue + target + pocket identically (the guide line itself stays hidden via showAimGuide).
     val aimPreview = remember(
         cueRender?.x, cueRender?.y, cueRender?.z,
-        aimYaw, effectiveElevDeg, tipX, effectiveTipY, powerFrac,
-        balls, activeBallR, activePocketR, activeMatch.isBreak,
-        shooting, striking, myTurn, isSpectator,
+        effectiveAimYaw, effectiveCueElev, effectiveCueTipX, effectiveCueTipY, effectiveCuePower,
+        effectiveBalls, activeBallR, activePocketR, activeMatch.isBreak,
+        shooting, striking, myTurn, isSpectator, showingRemoteCue,
     ) {
-        if (cueRender == null || shooting || striking || !myTurn || isSpectator) null
+        val viewerHasCue = (myTurn && !isSpectator) || showingRemoteCue
+        if (cueRender == null || shooting || striking || !viewerHasCue) null
         else {
             Pool3D.previewAim(
-                initial = balls,
+                initial = effectiveBalls,
                 rawShot = Pool3D.ShotInput(
-                    aimYaw = aimYaw,
-                    elevationDeg = effectiveElevDeg,
-                    tipX = tipX,
-                    tipY = effectiveTipY,
-                    power = powerFrac.coerceIn(0.05f, 1f).toDouble(),
+                    aimYaw = effectiveAimYaw,
+                    elevationDeg = effectiveCueElev,
+                    tipX = effectiveCueTipX,
+                    tipY = effectiveCueTipY,
+                    power = effectiveCuePower.coerceIn(0.05f, 1f).toDouble(),
                     isBreak = activeMatch.isBreak && (activeOnline != null || mode != PoolMode.FREE),
                 ),
                 ballR = activeBallR,
@@ -584,7 +607,8 @@ fun Pool3DGameScreen(
     }
 
     val curAimPreview by rememberUpdatedState(aimPreview)
-    val curSpectator by rememberUpdatedState(isSpectator)
+    val curEffectiveAimYaw by rememberUpdatedState(effectiveAimYaw)
+    val curEffectiveBalls by rememberUpdatedState(effectiveBalls)
     var camPan by remember { mutableStateOf(Offset.Zero) } // world metres
     var joy by remember { mutableStateOf(Offset.Zero) }    // stick deflection, -1..1
     LaunchedEffect(activeMatch.shotCount, activeOnlineId) {
@@ -592,21 +616,21 @@ fun Pool3DGameScreen(
         camDist = 1.88f
     }
 
-    // Frame the shot once aiming settles, not on every change
+    // Frame the shot once aiming settles, not on every change (shared across shooter, waiting player, and spectator)
     var framed by remember { mutableStateOf<OrbitCamera?>(null) }
-    LaunchedEffect(aimYaw, aimPreview?.hitBallId, balls, shooting, viewportAspect) {
+    LaunchedEffect(effectiveAimYaw, aimPreview?.hitBallId, effectiveBalls, shooting, viewportAspect, showingRemoteCue) {
         if (shooting) return@LaunchedEffect
-        if (framed != null) kotlinx.coroutines.delay(300)
+        if (framed != null) kotlinx.coroutines.delay(if (showingRemoteCue) 180 else 300)
         val preview = curAimPreview ?: return@LaunchedEffect
-        val cb = balls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE } ?: return@LaunchedEffect
-        val hit = balls.firstOrNull { it.id == preview.hitBallId && it.status == Pool3D.BallStatus.ON_TABLE }
+        val cb = curEffectiveBalls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE } ?: return@LaunchedEffect
+        val hit = curEffectiveBalls.firstOrNull { it.id == preview.hitBallId && it.status == Pool3D.BallStatus.ON_TABLE }
         val points = buildList {
             add(Vec3(cb.x.toFloat(), cb.y.toFloat(), cb.z.toFloat()))
             if (hit != null) add(Vec3(hit.x.toFloat(), hit.y.toFloat(), hit.z.toFloat()))
             (preview.pocketPos ?: preview.objPoints.lastOrNull() ?: preview.cuePoints.lastOrNull())
                 ?.let { add(Vec3(it.first, it.second, 0.02f)) }
         }
-        framed = CameraRig.frameShot(points, aimYaw.toFloat() + PI.toFloat() + camYawOffset, camPitch.coerceAtLeast(0.62f), 1f, viewportAspect)
+        framed = CameraRig.frameShot(points, curEffectiveAimYaw.toFloat() + PI.toFloat() + camYawOffset, camPitch.coerceAtLeast(0.62f), 1f, viewportAspect)
     }
     // Playback holds one steady view of every ball that moves
     val actionCam = remember(simResult, viewportAspect) {
@@ -672,22 +696,18 @@ fun Pool3DGameScreen(
                     }
                     else -> {
                         autoTimeScale = 1f
-                        val cb = balls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }
+                        val cb = curEffectiveBalls.firstOrNull { it.id == 0 && it.status == Pool3D.BallStatus.ON_TABLE }
                         val preview = curAimPreview
                         val fit = framed
-                        if (cb != null && preview != null && fit != null && !curSpectator && !shooting) {
+                        if (cb != null && preview != null && fit != null && !shooting) {
                             fit.copy(
-                                yawRad = aimYaw.toFloat() + PI.toFloat() + camYawOffset,
+                                yawRad = curEffectiveAimYaw.toFloat() + PI.toFloat() + camYawOffset,
                                 pitchRad = camPitch.coerceAtLeast(0.62f),
                                 distance = (fit.distance * camDist / 1.88f).coerceIn(0.95f, 6f),
                             )
                         } else {
-                            OrbitCamera(
-                                yawRad = (-PI / 2.0).toFloat() + camYawOffset,
-                                pitchRad = camPitch,
-                                distance = camDist,
-                                target = Vec3(0f, 0f, 0.03f),
-                            )
+                            // Full-table fit while waiting for the shooter's live cue signal so nothing is cropped out
+                            CameraRig.fitTable(viewportAspect).copy(yawRad = (-PI / 2.0).toFloat() + camYawOffset)
                         }
                     }
                 }
@@ -716,7 +736,6 @@ fun Pool3DGameScreen(
 
     val targets = if (mode == PoolMode.FREE && activeOnline == null) emptySet() else legalTargets(activeMatch, balls)
     val glowOn = targets.size == 1 || activeMatch.snookerNeedColor
-    val rcActive = if (showingRemoteCue) remoteCue else null
     val scene = Pool3DSceneState(
         halfW = Pool3D.HALF_W.toFloat(),
         halfH = Pool3D.HALF_H.toFloat(),
@@ -974,8 +993,7 @@ fun Pool3DGameScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(end = 12.dp, bottom = 74.dp)
-                    .widthIn(max = 240.dp),
+                    .padding(end = 12.dp, bottom = 80.dp),
             )
         }
 
@@ -1479,19 +1497,20 @@ fun Pool3DGameScreen(
                     }
 
                     Spacer(Modifier.height(4.dp))
+                    val liveMatches = onlineGames.filter { it.isRoomAlive(roomClock) }
                     BasicText("ACTIVE MATCHES", style = geo(700, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
-                    if (onlineGames.isEmpty()) {
+                    if (liveMatches.isEmpty()) {
                         BasicText("No active online matches.", style = sans(500, 13.sp, Paper.copy(alpha = 0.65f)))
                     } else {
-                        onlineGames.forEach { og ->
+                        liveMatches.forEach { og ->
                             val isMember = who in og.match.players
                             val isMyTurn = og.match.currentPlayer == who && og.match.winner == null
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isMyTurn) Orange.copy(alpha = 0.16f) else Paper.copy(alpha = 0.08f))
-                                    .border(1.dp, if (isMyTurn) Orange else Paper.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isMyTurn) Orange.copy(alpha = 0.16f) else Panel)
+                                    .border(1.dp, if (isMyTurn) Orange else Paper.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                                     .pointerInput(og.id) {
                                         detectTapGestures {
                                             activeOnlineId = og.id
@@ -1505,12 +1524,28 @@ fun Pool3DGameScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Column {
+                                Column(Modifier.weight(1f)) {
                                     BasicText("${og.match.mode.label} · ${og.match.players.joinToString(" · ")}", style = sans(800, 12.sp, Paper))
-                                    val sub = if (og.match.winner != null) "${og.match.winner} WON" else "Turn: ${og.match.currentPlayer} · Shot #${og.match.shotCount}"
-                                    BasicText(sub, style = geo(600, 10.sp, Paper.copy(alpha = 0.68f)))
+                                    val sub = "Turn: ${og.match.currentPlayer} · Shot #${og.match.shotCount}"
+                                    BasicText(sub, style = geo(600, 10.sp, Mute))
                                 }
-                                BasicText(if (isMyTurn) "YOUR TURN" else if (isMember) "OPEN" else "WATCH", style = geo(700, 10.sp, Orange, tracking = 0.8.sp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (isMember) {
+                                        BasicText(
+                                            "CLOSE",
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(Paper.copy(alpha = 0.08f))
+                                                .press("cls_${og.id}") {
+                                                    GamesCloud.updateDocument(GamesCloud.COL_POOL3D, og.id, mapOf("status" to "closed"))
+                                                    if (activeOnlineId == og.id) activeOnlineId = null
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            style = geo(700, 8.sp, Mute, tracking = 0.6.sp),
+                                        )
+                                    }
+                                    BasicText(if (isMyTurn) "YOUR TURN" else if (isMember) "OPEN" else "WATCH", style = geo(700, 10.sp, Orange, tracking = 0.8.sp))
+                                }
                             }
                         }
                     }
