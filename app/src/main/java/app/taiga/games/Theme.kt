@@ -52,16 +52,21 @@ val PLAYER_NAMES = mapOf(
     "AYUR" to "Ayush",
 )
 
-val BrandBlack = Color(0xFF000000)
-val BrandPaper = Color(0xFFF3F3EF)
+val BrandBlack = Color(0xFF0B0B0B)
+val BrandPaper = Color(0xFFEBECE6)
 val BrandOrange = Color(0xFFF03222)
-val BrandStone = Color(0xFF9C9A93)
+val BrandStone = Color(0xFF8C8D88)
 val FeltGreen = Color(0xFF0E5A3E)
 
 val Black = BrandBlack
+val Panel = Color(0xFF171717)
 val Paper = BrandPaper
 val Orange = BrandOrange
 val Stone = BrandStone
+val Mute = BrandStone
+val Teal = Color(0xFF24555A)
+val Peach = Color(0xFFEA935C)
+val Mint = Color(0xFF4FA38F)
 val OnAccent = BrandBlack
 
 fun inkOf(name: String): Color = when (name) {

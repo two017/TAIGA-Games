@@ -168,12 +168,36 @@ fun TaigaGamesApp() {
 
     val onlineReady = hasFirebase && verified && !seatTakenElsewhere
 
-    var online by remember { mutableStateOf(emptyMap<String, String>()) }
+    var online by remember { mutableStateOf(emptyMap<String, Live.PresenceEntry>()) }
+    var challenges by remember { mutableStateOf(emptyList<Live.Challenge>()) }
     DisposableEffect(who, onlineReady) {
-        if (onlineReady) Live.start(who) { online = it }
-        onDispose { Live.stop(); online = emptyMap() }
+        val stopCh = if (onlineReady) {
+            Live.startDetailed(who) { online = it }
+            Live.listenChallenges(who) { challenges = it }
+        } else ({})
+        onDispose {
+            stopCh()
+            Live.stop()
+            online = emptyMap()
+            challenges = emptyList()
+        }
     }
     LaunchedEffect(route) { Live.setGame(GAME_TILES.firstOrNull { it.route == route }?.title ?: "") }
+
+    fun openGameRoom(gameTitle: String, roomId: String) {
+        val tile = GAME_TILES.firstOrNull { it.title == gameTitle } ?: return
+        if (roomId.isNotBlank()) {
+            when (tile.route) {
+                GameRoute.POOL3D -> LiveNav.poolRoomId = roomId
+                GameRoute.HAND_CRICKET -> HandLive.target = roomId
+                GameRoute.DOTS -> LiveNav.dotsRoomId = roomId
+                GameRoute.LUDO -> LiveNav.ludoRoomId = roomId
+                GameRoute.MARBLE_RACE -> LiveNav.marbleRoomId = roomId
+                else -> {}
+            }
+        }
+        route = tile.route
+    }
     val matchRepo = remember {
         MatchRepo { match ->
             if (onlineReady) {
@@ -195,48 +219,75 @@ fun TaigaGamesApp() {
         }
     }
 
-    when (route) {
-        GameRoute.HOME -> HomeScreen(
-            who = who,
-            items = GAME_TILES.map { HomeItem(it.title, it.tag, it.subtitle) },
-            status = when {
-                !hasFirebase -> "OFFLINE"
-                authLoading -> "CHECKING…"
-                seatTakenElsewhere -> "SEAT TAKEN · CLAIM"
-                verified -> "ONLINE"
-                else -> "SIGN IN"
-            },
-            notice = when {
-                !hasFirebase -> null
-                seatTakenElsewhere -> "$who was claimed on another phone. Tap to re-verify your code."
-                authError != null -> "Auth issue: $authError"
-                !authLoading && !verified -> "Claim your TAIGA seat with your invite code to play online."
-                else -> null
-            },
-            onAuth = { if (hasFirebase) showClaim = true },
-            onPick = { p ->
-                if (hasFirebase) {
-                    showClaim = true
-                } else {
-                    who = p
-                    prefs.edit().putString("who", p).apply()
-                }
-            },
-            onOpen = { route = GAME_TILES[it].route },
-            online = online,
-        )
-        GameRoute.POOL3D -> Pool3DGameScreen(
-            who = who,
-            onlineReady = onlineReady,
-            onRequestAuth = { showClaim = true },
-            onBack = { route = GameRoute.HOME },
-        )
-        GameRoute.MARBLE_RACE -> MarbleRaceScreen(who) { route = GameRoute.HOME }
-        GameRoute.HAND_CRICKET -> HandCricketLive(who, matchRepo, onlineReady) { route = GameRoute.HOME }
-        GameRoute.LUDO -> LudoHub(who, matchRepo, onlineReady) { route = GameRoute.HOME }
-        GameRoute.DOTS -> DotsBoxesScreen(who, onlineReady) { route = GameRoute.HOME }
-        GameRoute.DAILY_WORD -> DailyWordScreen(who, onlineReady) { route = GameRoute.HOME }
-        GameRoute.SIGNAL_ROOM -> SignalRoomScreen { route = GameRoute.HOME }
+    Box(Modifier.fillMaxSize()) {
+        when (route) {
+            GameRoute.HOME -> HomeScreen(
+                who = who,
+                items = GAME_TILES.map { HomeItem(it.title, it.tag, it.subtitle) },
+                status = when {
+                    !hasFirebase -> "OFFLINE"
+                    authLoading -> "CHECKING…"
+                    seatTakenElsewhere -> "SEAT TAKEN · CLAIM"
+                    verified -> "ONLINE"
+                    else -> "SIGN IN"
+                },
+                notice = when {
+                    !hasFirebase -> null
+                    seatTakenElsewhere -> "$who was claimed on another phone. Tap to re-verify your code."
+                    authError != null -> "Auth issue: $authError"
+                    !authLoading && !verified -> "Claim your TAIGA seat with your invite code to play online."
+                    else -> null
+                },
+                onAuth = { if (hasFirebase) showClaim = true },
+                onPick = { p ->
+                    if (hasFirebase) {
+                        showClaim = true
+                    } else {
+                        who = p
+                        prefs.edit().putString("who", p).apply()
+                    }
+                },
+                onOpen = { route = GAME_TILES[it].route },
+                online = online,
+                onJoinFriend = { _, entry -> openGameRoom(entry.game, entry.room) },
+                challenges = challenges,
+                onAcceptChallenge = { c ->
+                    Live.clearChallenge(c.id)
+                    openGameRoom(c.game, c.room)
+                },
+                onDismissChallenge = { c -> Live.clearChallenge(c.id) },
+                onChallengeFriend = { friend, gameTitle ->
+                    Live.sendChallenge(friend, gameTitle)
+                    openGameRoom(gameTitle, "")
+                },
+            )
+            GameRoute.POOL3D -> Pool3DGameScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.MARBLE_RACE -> MarbleRaceScreen(who, onlineReady) { route = GameRoute.HOME }
+            GameRoute.HAND_CRICKET -> HandCricketLive(who, matchRepo, onlineReady) { route = GameRoute.HOME }
+            GameRoute.LUDO -> LudoHub(who, matchRepo, onlineReady) { route = GameRoute.HOME }
+            GameRoute.DOTS -> DotsBoxesScreen(who, onlineReady) { route = GameRoute.HOME }
+            GameRoute.DAILY_WORD -> DailyWordScreen(who, onlineReady) { route = GameRoute.HOME }
+            GameRoute.SIGNAL_ROOM -> SignalRoomScreen { route = GameRoute.HOME }
+        }
+        if (route != GameRoute.HOME && challenges.isNotEmpty()) {
+            ChallengeBanner(
+                challenges = challenges,
+                onAccept = { c ->
+                    Live.clearChallenge(c.id)
+                    openGameRoom(c.game, c.room)
+                },
+                onDismiss = { c -> Live.clearChallenge(c.id) },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
     }
 
     if (showClaim) {

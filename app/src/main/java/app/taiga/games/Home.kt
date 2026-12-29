@@ -133,7 +133,12 @@ fun HomeScreen(
     onAuth: () -> Unit,
     onPick: (String) -> Unit,
     onOpen: (Int) -> Unit,
-    online: Map<String, String> = emptyMap(),
+    online: Map<String, Live.PresenceEntry> = emptyMap(),
+    onJoinFriend: (String, Live.PresenceEntry) -> Unit = { _, _ -> },
+    challenges: List<Live.Challenge> = emptyList(),
+    onAcceptChallenge: (Live.Challenge) -> Unit = {},
+    onDismissChallenge: (Live.Challenge) -> Unit = {},
+    onChallengeFriend: (String, String) -> Unit = { _, _ -> },
 ) {
     Column(
         Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()
@@ -143,7 +148,7 @@ fun HomeScreen(
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Wordmark()
             Row(Modifier.press("auth", onAuth).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (status == "ONLINE") Color(0xFF4FA38F) else Red))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (status == "ONLINE") Mint else Red))
                 BasicText("  $status", style = geo(700, 10.sp, Mute, tracking = 1.sp))
             }
         }
@@ -155,18 +160,52 @@ fun HomeScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     BasicText(p, style = sans(800, 12.sp, if (on) Ink else Chalk))
-                    if (p in online) Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(7.dp).clip(CircleShape).background(Color(0xFF4FA38F)))
+                    if (p in online) Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(7.dp).clip(CircleShape).background(Mint))
                 }
             }
         }
-        // The dots show who is online; only someone inside a game earns a line
-        online.forEach { (name, game) ->
-            val index = items.indexOfFirst { it.title == game }
-            if (index >= 0) BasicText(
-                "$name is in $game  →",
-                Modifier.press("$name$game") { onOpen(index) }.padding(horizontal = 8.dp, vertical = 2.dp),
-                style = sans(700, 11.sp, Color(0xFF4FA38F)),
-            )
+        ChallengeBanner(
+            challenges = challenges,
+            onAccept = onAcceptChallenge,
+            onDismiss = onDismissChallenge,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // Presence rows: tap to join/watch a friend's active room, or challenge an idle friend
+        online.forEach { (name, entry) ->
+            val index = items.indexOfFirst { it.title == entry.game }
+            if (index >= 0) {
+                val action = if (entry.room.isNotBlank()) "JOIN / WATCH →" else "OPEN →"
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
+                        .press("$name${entry.game}${entry.room}") { onJoinFriend(name, entry) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText("$name is in ${entry.game}", style = sans(700, 11.sp, Mint))
+                    BasicText(action, style = geo(700, 9.sp, Chalk, tracking = 0.6.sp))
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText("$name is online", style = sans(600, 11.sp, Mute))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Pool 3D", "Hand Cricket").forEach { g ->
+                            BasicText(
+                                g.uppercase(),
+                                Modifier.clip(CircleShape).background(Ink)
+                                    .press("ch_${name}_$g") { onChallengeFriend(name, g) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = geo(700, 8.sp, Mint, tracking = 0.5.sp),
+                            )
+                        }
+                    }
+                }
+            }
         }
         if (notice != null) {
             BasicText(
