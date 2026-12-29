@@ -173,4 +173,30 @@ class PoolHudTest {
         assertEquals(false, mid.copy(status = "closed").isRoomAlive(t0 + 110_000L))
         assertEquals(false, mid.copy(match = mid.match.copy(winner = "ANON")).isRoomAlive(t0 + 110_000L))
     }
+
+    @Test
+    fun smartReplayEndsShortlyAfterPot() {
+        val longFrames = (0..400).map { i ->
+            val objStatus = if (i >= 40) Pool3D.BallStatus.POCKETED else Pool3D.BallStatus.ON_TABLE
+            listOf(
+                snap(0, -0.5f + i * 0.001f, 0f),
+                snap(5, (i * 0.01f).coerceAtMost(0.4f), 0f, status = objStatus),
+            )
+        }
+        val res = Pool3D.ShotResult(
+            frames = longFrames,
+            finalBalls = emptyList(),
+            events = listOf(
+                Pool3D.ShotEvent.BallHit(5),
+                Pool3D.ShotEvent.RailHit(5),
+                Pool3D.ShotEvent.Pocketed(5, 1),
+            ),
+            maxCueHeight = 0.0285,
+            clearedIds = emptySet(),
+            firstHitId = 5,
+        )
+        val r = findSmartReplay(res)
+        assertNotNull(r)
+        assertEquals(64, r!!.to)
+    }
 }

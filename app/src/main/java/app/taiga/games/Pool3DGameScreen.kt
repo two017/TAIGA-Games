@@ -421,22 +421,35 @@ fun Pool3DGameScreen(
     }
     var smart by remember(simResult) { mutableStateOf(false) }
     var smartShown by remember(simResult) { mutableStateOf(false) }
+    var smartEndFrame by remember(simResult) { mutableIntStateOf(-1) }
     LaunchedEffect(isReplay) { if (!isReplay) smart = false }
 
     LaunchedEffect(shooting, simResult, isReplay) {
         val res = simResult ?: return@LaunchedEffect
         if (!shooting) return@LaunchedEffect
+        val isSmartRun = smart
+        val endFrame = if (isSmartRun && smartEndFrame >= 0) {
+            smartEndFrame.coerceIn(0, res.frames.lastIndex)
+        } else {
+            res.frames.lastIndex
+        }
+        val startedMs = android.os.SystemClock.uptimeMillis()
         var prev = 0L
         var lastSoundIdx = -1
         var pocketedSeen = res.frames.firstOrNull()?.count { it.status == Pool3D.BallStatus.POCKETED } ?: 0
-        while (shooting && simFloatFrame < res.frames.size - 1) {
+        while (shooting && simFloatFrame < endFrame) {
+            if (isSmartRun && !replayPaused && android.os.SystemClock.uptimeMillis() - startedMs > 4_500L) break
             withFrameNanos { ns ->
                 if (prev == 0L) prev = ns
                 val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.05f)
                 prev = ns
                 if (!isReplay || !replayPaused) {
-                    val speedScale = (if (isReplay) replaySpeed else 1.0f) * (if (smart) 0.24f else autoTimeScale)
-                    simFloatFrame = (simFloatFrame + dt * 60f * speedScale).coerceAtMost((res.frames.size - 1).toFloat())
+                    val speedScale = when {
+                        isSmartRun -> 0.45f
+                        isReplay -> replaySpeed.coerceIn(0.5f, 2.0f)
+                        else -> autoTimeScale
+                    }
+                    simFloatFrame = (simFloatFrame + dt * 60f * speedScale).coerceAtMost(endFrame.toFloat())
                 }
                 val idx = simFloatFrame.roundToInt().coerceIn(0, res.frames.size - 1)
                 if (idx > lastSoundIdx && idx > 0) {
@@ -464,21 +477,27 @@ fun Pool3DGameScreen(
                 balls = nextPair.second
             }
         }
+        val wasSmart = isSmartRun
         shooting = false
         isReplay = false
-        val highlight = findSmartReplay(res, postWinner)
-        if (highlight != null && !smartShown) {
-            smartShown = true
-            smart = true
-            simFloatFrame = (highlight.from - 12).coerceAtLeast(0).toFloat()
-            replayPaused = false
-            isReplay = true
-            shooting = true
-        }
+        smart = false
+        smartEndFrame = -1
         replayPaused = false
         autoTimeScale = 1f
         cuePull = 0f
         cueAlpha = 1f
+        if (!wasSmart && !smartShown) {
+            val highlight = findSmartReplay(res, postWinner)
+            if (highlight != null) {
+                smartShown = true
+                smart = true
+                smartEndFrame = highlight.to.coerceIn(0, res.frames.lastIndex)
+                simFloatFrame = (highlight.from - 10).coerceAtLeast(0).toFloat()
+                replaySpeed = 1.0f
+                isReplay = true
+                shooting = true
+            }
+        }
     }
 
     val curFrameIdx = if (simResult != null && simResult!!.frames.isNotEmpty()) {
@@ -870,6 +889,11 @@ fun Pool3DGameScreen(
                             autoTimeScale = 1f
                             simFloatFrame = 0f
                             camYawOffset = 0f
+                            smart = false
+                            smartShown = true
+                            smartEndFrame = -1
+                            replayPaused = false
+                            replaySpeed = 1.0f
                             isReplay = true
                             shooting = true
                         }
@@ -963,7 +987,13 @@ fun Pool3DGameScreen(
                         }
                     }
                 }
-                    Pill("SKIP", Paper, Black) { shooting = false; isReplay = false }
+                    Pill("SKIP", Paper, Black) {
+                        shooting = false
+                        isReplay = false
+                        smart = false
+                        smartEndFrame = -1
+                        replayPaused = false
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))

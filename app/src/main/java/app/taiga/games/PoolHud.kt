@@ -55,7 +55,7 @@ fun PoolScoreboard(match: Pool3DRules.MatchState, balls: List<Pool3D.Ball>, note
     }
 }
 
-class Jump(val from: Int, val arc: List<Vec3>, val camera: OrbitCamera, val distanceCm: Int, val heightMm: Int)
+class Jump(val from: Int, val to: Int, val arc: List<Vec3>, val camera: OrbitCamera, val distanceCm: Int, val heightMm: Int)
 
 enum class ReplayKind(val title: String) {
     WIN("WINNING SHOT"),
@@ -69,6 +69,7 @@ enum class ReplayKind(val title: String) {
 class SmartReplay(
     val kind: ReplayKind,
     val from: Int,
+    val to: Int,
     val camera: OrbitCamera,
     val title: String,
     val subtitle: String,
@@ -93,7 +94,7 @@ fun findJump(res: Pool3D.ShotResult?): Jump? {
         yawRad = atan2(dx, -dy), pitchRad = 0.34f,
         distance = 1.1f + hypot(dx, dy) * 1.6f, target = Vec3((a.x + b.x) / 2f, (a.y + b.y) / 2f, 0.06f),
     )
-    return Jump(from, (from..to).map { Vec3(cue[it].x, cue[it].y, cue[it].z) }, camera,
+    return Jump(from, to, (from..to).map { Vec3(cue[it].x, cue[it].y, cue[it].z) }, camera,
         (hypot(dx, dy) * 100).toInt(), ((cue[top].z - cue[0].z) * 1000).toInt())
 }
 
@@ -106,6 +107,7 @@ fun findSmartReplay(
     winnerName: String? = null,
 ): SmartReplay? {
     if (res == null || res.frames.size < 4) return null
+    val lastIdx = res.frames.lastIndex
     val pottedObj = res.events.filterIsInstance<Pool3D.ShotEvent.Pocketed>().map { it.ballId }.filter { it != 0 }.distinct()
     val cueScratch = res.events.any { it is Pool3D.ShotEvent.Pocketed && it.ballId == 0 }
     val firstBallHitIdx = res.events.indexOfFirst { it is Pool3D.ShotEvent.BallHit }
@@ -126,7 +128,7 @@ fun findSmartReplay(
         return total
     }
 
-    fun focusCamera(ballId: Int): Pair<Int, OrbitCamera> {
+    fun focusClip(ballId: Int): Triple<Int, Int, OrbitCamera> {
         val frames = res.frames
         val startB = frames.first().firstOrNull { it.id == ballId }
         val firstMove = frames.indexOfFirst { f ->
@@ -148,21 +150,27 @@ fun findSmartReplay(
             distance = (1.35f + dist * 0.95f).coerceIn(1.35f, 2.35f),
             target = Vec3((sx + ex) * 0.5f, (sy + ey) * 0.5f, 0.03f),
         )
-        return firstMove to cam
+        // Stop ~0.4s (24 frames) after the pot so highlights end crisply right after the action
+        val endFrame = (dropIdx + 24).coerceAtMost(lastIdx)
+        val startFrame = firstMove.coerceAtLeast((endFrame - 120).coerceAtLeast(0))
+        return Triple(startFrame, endFrame, cam)
     }
 
     // 1. Winning shot
     if (!winnerName.isNullOrBlank() && pottedObj.isNotEmpty() && !cueScratch) {
-        val (from, cam) = focusCamera(pottedObj.last())
-        return SmartReplay(ReplayKind.WIN, from, cam, "WINNING SHOT", "$winnerName · #${pottedObj.last()}")
+        val (from, to, cam) = focusClip(pottedObj.last())
+        return SmartReplay(ReplayKind.WIN, from, to, cam, "WINNING SHOT", "$winnerName · #${pottedObj.last()}")
     }
 
     // 2. Jump clearance
     val jump = findJump(res)
     if (jump != null) {
+        val endFrame = (jump.to + 24).coerceAtMost(lastIdx)
+        val startFrame = jump.from.coerceAtLeast((endFrame - 120).coerceAtLeast(0))
         return SmartReplay(
             ReplayKind.JUMP,
-            jump.from,
+            startFrame,
+            endFrame,
             jump.camera,
             "FLEW ${jump.distanceCm} CM",
             "PEAK ${jump.heightMm} MM",
@@ -179,29 +187,29 @@ fun findSmartReplay(
         rIdx >= 0 && pIdx > rIdx
     }
     if (bankBall != null) {
-        val (from, cam) = focusCamera(bankBall)
-        return SmartReplay(ReplayKind.BANK, from, cam, "BANK POT", "BALL #$bankBall")
+        val (from, to, cam) = focusClip(bankBall)
+        return SmartReplay(ReplayKind.BANK, from, to, cam, "BANK POT", "BALL #$bankBall")
     }
 
     // 4. Kick shot (cue hit rail before first ball contact, then potted)
     if (isKick) {
-        val (from, cam) = focusCamera(pottedObj.first())
-        return SmartReplay(ReplayKind.KICK, from, cam, "KICK SHOT", "BALL #${pottedObj.first()}")
+        val (from, to, cam) = focusClip(pottedObj.first())
+        return SmartReplay(ReplayKind.KICK, from, to, cam, "KICK SHOT", "BALL #${pottedObj.first()}")
     }
 
     // 5. Combo / carom pot (potted ball was not the first ball struck)
     val comboBall = pottedObj.firstOrNull { res.firstHitId != null && it != res.firstHitId }
     if (comboBall != null) {
-        val (from, cam) = focusCamera(comboBall)
-        return SmartReplay(ReplayKind.COMBO, from, cam, "COMBO POT", "#${res.firstHitId} → #$comboBall")
+        val (from, to, cam) = focusClip(comboBall)
+        return SmartReplay(ReplayKind.COMBO, from, to, cam, "COMBO POT", "#${res.firstHitId} → #$comboBall")
     }
 
     // 6. Long pot (object ball traveled >= 85 cm before dropping)
     val longBall = pottedObj.maxByOrNull { ballPathLen(it) }
     val longDist = longBall?.let { ballPathLen(it) } ?: 0f
     if (longBall != null && longDist >= 0.85f) {
-        val (from, cam) = focusCamera(longBall)
-        return SmartReplay(ReplayKind.LONG, from, cam, "LONG POT", "${(longDist * 100).toInt()} CM · #$longBall")
+        val (from, to, cam) = focusClip(longBall)
+        return SmartReplay(ReplayKind.LONG, from, to, cam, "LONG POT", "${(longDist * 100).toInt()} CM · #$longBall")
     }
 
     return null
