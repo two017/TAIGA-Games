@@ -151,6 +151,19 @@
           "$other": { ".validate": false }
         }
       }
+    },
+    "carromCue": {
+      "$room": {
+        ".read": "auth != null && root.child('members/' + auth.uid).exists()",
+        ".write": "auth != null && root.child('members/' + auth.uid).exists() && (!newData.exists() || newData.child('by').val() === root.child('members/' + auth.uid + '/name').val())",
+        ".validate": "newData.hasChildren(['by', 'pos', 'yaw', 'power', 'at'])",
+        "by": { ".validate": "newData.isString() && newData.val().length <= 16" },
+        "pos": { ".validate": "newData.isNumber() && newData.val() >= -0.25 && newData.val() <= 0.25" },
+        "yaw": { ".validate": "newData.isNumber()" },
+        "power": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1" },
+        "at": { ".validate": "newData.isNumber()" },
+        "$other": { ".validate": false }
+      }
     }
   }
 }

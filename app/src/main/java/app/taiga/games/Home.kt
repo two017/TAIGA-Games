@@ -31,10 +31,10 @@ private val Chalk = Color(0xFFEBECE6)
 private val Red = Color(0xFFF03222)
 
 private val Blurbs = listOf(
-    "8-BALL · SNOOKER · 5 MORE", "3D · 5 MARBLES", "1V1 · 2V2 · CUPS", "ONLINE · ONE PHONE",
+    "8-BALL · SNOOKER · 5 MORE", "3D · QUEEN · 1V1 & 2V2", "3D · 5 MARBLES", "1V1 · 2V2 · CUPS", "ONLINE · ONE PHONE",
     "TAKE TURNS ANYTIME", "ONE PUZZLE A DAY", "PROBABILITY LAB",
 )
-private val Grounds = listOf(Chalk, Panel, Red, Panel, Teal, Chalk, Panel)
+private val Grounds = listOf(Chalk, Color(0xFFD8AE6E), Panel, Red, Panel, Teal, Chalk, Panel)
 
 /** A small drawing that says what each game is; x is measured from the right edge. */
 private fun DrawScope.art(index: Int, bg: Color) {
@@ -51,22 +51,35 @@ private fun DrawScope.art(index: Int, bg: Color) {
             drawCircle(Color(0xFF0B0B0B), 5f * d, Offset(w - 92f * d, 110.5f * d), style = Stroke(2.5f * d))
         }
         1 -> {
+            // Iconic Carrom board corner: dark pocket + rosewood frame + compass ring + crimson Queen + ivory/ebony coins
+            drawRect(Color(0xFF4A2A18), Offset(w - 134f * d, 0f), Size(134f * d, 10f * d))
+            drawRect(Color(0xFF4A2A18), Offset(w - 10f * d, 0f), Size(10f * d, size.height))
+            drawCircle(Color(0xFF14100E), 16f * d, Offset(w - 22f * d, 22f * d))
+            drawCircle(Color(0xFF221812), 42f * d, Offset(w - 78f * d, 86f * d), style = Stroke(2.5f * d))
+            drawCircle(Color(0xFFC62228), 14f * d, Offset(w - 78f * d, 86f * d))
+            drawCircle(Color(0xFFF2CA70), 8f * d, Offset(w - 78f * d, 86f * d), style = Stroke(2f * d))
+            drawCircle(Color(0xFF221E20), 12f * d, Offset(w - 104f * d, 72f * d))
+            drawCircle(Color(0xFFF2E4C6), 12f * d, Offset(w - 54f * d, 100f * d))
+            drawCircle(Color(0xFFF6C676), 17f * d, Offset(w - 128f * d, 126f * d))
+            drawCircle(Color(0xFFD64E24), 11f * d, Offset(w - 128f * d, 126f * d), style = Stroke(2.5f * d))
+        }
+        2 -> {
             drawCircle(Color(0xFFEA935C), 9f * d, Offset(w - 86f * d, 26f * d))
             drawCircle(Color(0xFF24555A), 13f * d, Offset(w - 62f * d, 42f * d))
             drawCircle(Color(0xFFF03222), 19f * d, Offset(w - 30f * d, 62f * d))
         }
-        2 -> {
+        3 -> {
             drawCircle(Color(0xFFEBECE6), 26f * d, Offset(w - 40f * d, 40f * d))
             drawLine(Color(0xFFF03222), Offset(w - 54f * d, 18f * d), Offset(w - 26f * d, 62f * d), 2f * d)
             drawLine(Color(0xFFF03222), Offset(w - 60f * d, 23f * d), Offset(w - 32f * d, 67f * d), 2f * d)
         }
-        3 -> {
+        4 -> {
             drawCircle(Color(0xFFF03222), 13f * d, Offset(w - 56f * d, 30f * d))
             drawCircle(Color(0xFF2F7D57), 13f * d, Offset(w - 28f * d, 30f * d))
             drawCircle(Color(0xFFE8B93B), 13f * d, Offset(w - 56f * d, 58f * d))
             drawCircle(Color(0xFF3D6FB6), 13f * d, Offset(w - 28f * d, 58f * d))
         }
-        4 -> {
+        5 -> {
             drawRoundRect(Color(0xFFEA935C), Offset(w - 51f * d, 27f * d), Size(24f * d, 24f * d), CornerRadius(4f * d))
             drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 75f * d, 27f * d))
             drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 75f * d, 51f * d))
@@ -78,14 +91,14 @@ private fun DrawScope.art(index: Int, bg: Color) {
             drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 27f * d, 51f * d))
             drawCircle(Color(0xFFEBECE6), 3f * d, Offset(w - 27f * d, 75f * d))
         }
-        5 -> {
+        6 -> {
             drawRoundRect(Color(0xFF24555A), Offset(w - 94f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
             drawRoundRect(Color(0xFF24555A), Offset(w - 76f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
             drawRoundRect(Color(0xFFF03222), Offset(w - 58f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
             drawRoundRect(Color(0xFF24555A), Offset(w - 40f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
             drawRoundRect(Color(0xFF24555A), Offset(w - 22f * d, 22f * d), Size(14f * d, 14f * d), CornerRadius(3f * d))
         }
-        6 -> {
+        7 -> {
             drawCircle(Color(0xFFF03222), 9f * d, Offset(w - 34f * d, 36f * d), style = Stroke(4f * d))
             drawCircle(Color(0xFFEA935C), 22f * d, Offset(w - 34f * d, 36f * d), style = Stroke(2f * d))
             drawCircle(Color(0xFF24555A), 36f * d, Offset(w - 34f * d, 36f * d), style = Stroke(2f * d))
@@ -96,12 +109,12 @@ private fun DrawScope.art(index: Int, bg: Color) {
 @Composable
 private fun GameCard(index: Int, title: String, modifier: Modifier, onOpen: () -> Unit) {
     val bg = Grounds.getOrElse(index) { Panel }
-    val ink = if (bg == Chalk || bg == Red) Ink else Chalk
-    val big = index == 0
-    Box(modifier.height(if (big) 170.dp else 120.dp).clip(RoundedCornerShape(22.dp)).background(bg).press(title, onOpen)) {
+    val ink = if (bg == Chalk || bg == Red || index == 1) Ink else Chalk
+    val big = index == 0 || index == 1
+    Box(modifier.height(if (index == 0) 170.dp else if (index == 1) 144.dp else 120.dp).clip(RoundedCornerShape(22.dp)).background(bg).press(title, onOpen)) {
         Canvas(Modifier.matchParentSize()) { art(index, bg) }
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-            BasicText(title, style = sans(900, if (big) 34.sp else 20.sp, ink, tracking = (-0.5).sp), maxLines = 1, softWrap = false)
+            BasicText(title, style = sans(900, if (big) 32.sp else 20.sp, ink, tracking = (-0.5).sp), maxLines = 1, softWrap = false)
             BasicText(Blurbs.getOrElse(index) { "" }, style = geo(700, 9.sp, if (bg == Panel) Mute else ink, tracking = 0.5.sp), maxLines = 1)
         }
     }
@@ -220,8 +233,9 @@ fun HomeScreen(
                 style = sans(700, 13.sp, Ink),
             )
         }
-        items.firstOrNull()?.let { GameCard(0, it.title, Modifier.fillMaxWidth()) { onOpen(0) } }
-        items.indices.drop(1).chunked(2).forEach { pair ->
+        items.getOrNull(0)?.let { GameCard(0, it.title, Modifier.fillMaxWidth()) { onOpen(0) } }
+        items.getOrNull(1)?.let { GameCard(1, it.title, Modifier.fillMaxWidth()) { onOpen(1) } }
+        items.indices.drop(2).chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { i -> GameCard(i, items[i].title, Modifier.weight(1f)) { onOpen(i) } }
             }

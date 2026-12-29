@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class GameRoute { HOME, POOL3D, MARBLE_RACE, HAND_CRICKET, LUDO, DOTS, DAILY_WORD, SIGNAL_ROOM }
+private enum class GameRoute { HOME, POOL3D, CARROM3D, MARBLE_RACE, HAND_CRICKET, LUDO, DOTS, DAILY_WORD, SIGNAL_ROOM }
 
 private data class GameTile(
     val route: GameRoute,
@@ -84,6 +84,14 @@ private val GAME_TILES = listOf(
         "Pool 3D",
         "OPENGL ES 3.0 · 3D",
         "8-Ball, 2v2, Cutthroat, 9-Ball, Snooker, Rotation, Killer & online round-robin tournaments.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.CARROM3D,
+        "pool",
+        "Carrom 3D",
+        "OPENGL ES 3.0 · 3D",
+        "ICF rules with Queen cover, due penalty, 1v1 & 2v2 online boards, and live RTDB striker sync.",
         highlight = true,
     ),
     GameTile(
@@ -195,6 +203,7 @@ fun TaigaGamesApp() {
         if (roomId.isNotBlank()) {
             when (tile.route) {
                 GameRoute.POOL3D -> LiveNav.poolRoomId = roomId
+                GameRoute.CARROM3D -> LiveNav.carromRoomId = roomId
                 GameRoute.HAND_CRICKET -> HandLive.target = roomId
                 GameRoute.DOTS -> LiveNav.dotsRoomId = roomId
                 GameRoute.LUDO -> LiveNav.ludoRoomId = roomId
@@ -269,6 +278,12 @@ fun TaigaGamesApp() {
                 onSounds = { showSounds = true },
             )
             GameRoute.POOL3D -> Pool3DGameScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { route = GameRoute.HOME },
+            )
+            GameRoute.CARROM3D -> Carrom3DScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },

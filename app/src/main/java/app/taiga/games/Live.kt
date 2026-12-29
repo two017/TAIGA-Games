@@ -539,4 +539,52 @@ object Live {
         ref.addValueEventListener(l)
         return { ref.removeEventListener(l) }
     }
+
+    // ───────── Carrom 3D live striker position & aim preview (~6 Hz) ─────────
+
+    data class CarromCue(val by: String, val pos: Float, val yaw: Float, val power: Float, val at: Long)
+
+    fun publishCarromCue(roomId: String, pos: Float, yaw: Float, power: Float) {
+        val by = me ?: return
+        if (roomId.isBlank()) return
+        val ref = db?.getReference("carromCue/$roomId") ?: return
+        ref.onDisconnect().removeValue()
+        ref.setValue(
+            mapOf(
+                "by" to by,
+                "pos" to pos.toDouble().coerceIn(-0.25, 0.25),
+                "yaw" to yaw.toDouble(),
+                "power" to power.toDouble().coerceIn(0.0, 1.0),
+                "at" to ServerValue.TIMESTAMP,
+            ),
+        )
+    }
+
+    fun clearCarromCue(roomId: String) {
+        if (roomId.isBlank()) return
+        db?.getReference("carromCue/$roomId")?.removeValue()
+    }
+
+    fun listenCarromCue(roomId: String, onChange: (CarromCue?) -> Unit): () -> Unit {
+        if (roomId.isBlank()) return {}
+        val ref = db?.getReference("carromCue/$roomId") ?: return {}
+        val l = object : ValueEventListener {
+            override fun onDataChange(s: DataSnapshot) {
+                if (!s.exists()) { onChange(null); return }
+                val by = s.child("by").getValue(String::class.java) ?: run { onChange(null); return }
+                onChange(
+                    CarromCue(
+                        by = by,
+                        pos = (s.child("pos").getValue(Double::class.java) ?: 0.0).toFloat(),
+                        yaw = (s.child("yaw").getValue(Double::class.java) ?: 0.0).toFloat(),
+                        power = (s.child("power").getValue(Double::class.java) ?: 0.5).toFloat(),
+                        at = s.child("at").getValue(Long::class.java) ?: 0L,
+                    ),
+                )
+            }
+            override fun onCancelled(e: DatabaseError) {}
+        }
+        ref.addValueEventListener(l)
+        return { ref.removeEventListener(l) }
+    }
 }
