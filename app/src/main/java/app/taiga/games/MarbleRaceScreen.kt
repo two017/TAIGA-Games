@@ -4,17 +4,14 @@ import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,7 +19,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,10 +49,19 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.ceil
 
+private enum class MarbleView { SETUP, PLAY }
+
 private enum class MarbleCamMode(val label: String) {
-    LEAD("LEAD"),
-    PACK("PACK"),
-    ORBIT("ORBIT"),
+    LEAD("Lead"),
+    PACK("Pack"),
+    ORBIT("Orbit"),
+}
+
+private fun MarbleRaceEngine.TrackPreset.shortLabel(): String = when (this) {
+    MarbleRaceEngine.TrackPreset.HAIRPIN -> "Hairpin"
+    MarbleRaceEngine.TrackPreset.SPLIT_CANYON -> "Canyon"
+    MarbleRaceEngine.TrackPreset.PINBALL -> "Pinball"
+    MarbleRaceEngine.TrackPreset.SPIRAL -> "Spiral"
 }
 
 @Composable
@@ -65,8 +70,7 @@ fun MarbleRaceScreen(
     onlineReady: Boolean = false,
     onBack: () -> Unit,
 ) {
-    BackHandler(onBack = onBack)
-
+    var view by remember { mutableStateOf(MarbleView.SETUP) }
     var preset by remember { mutableStateOf(MarbleRaceEngine.TrackPreset.HAIRPIN) }
     var seed by remember { mutableLongStateOf(2026L) }
     var race by remember { mutableStateOf(MarbleRaceEngine.startRace(seed, preset)) }
@@ -74,6 +78,7 @@ fun MarbleRaceScreen(
     var camMode by remember { mutableStateOf(MarbleCamMode.LEAD) }
     var orbitYaw by remember { mutableFloatStateOf(PI.toFloat()) }
     var orbitPitch by remember { mutableFloatStateOf(0.55f) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     // Shared RTDB room for synchronized countdown & marble picks
     var roomId by remember { mutableStateOf<String?>(null) }
@@ -86,11 +91,15 @@ fun MarbleRaceScreen(
         if (!nav.isNullOrBlank()) {
             roomId = nav
             LiveNav.marbleRoomId = null
+            view = MarbleView.PLAY
         }
     }
 
     LaunchedEffect(roomId) {
         Live.setRoom(roomId ?: "")
+    }
+    DisposableEffect(Unit) {
+        onDispose { Live.setRoom("") }
     }
 
     DisposableEffect(roomId, onlineReady) {
@@ -134,6 +143,61 @@ fun MarbleRaceScreen(
             countdownLeft = 0
         }
     }
+
+    if (view == MarbleView.SETUP) {
+        BackHandler(onBack = onBack)
+        SetupPoster(
+            who = who,
+            word = "MARBLE RACE",
+            players = EXTENDED_PLAYERS.filter { it != who }.map { p ->
+                Choice(p, true) {}
+            },
+            modes = MarbleRaceEngine.TrackPreset.entries.map { tp ->
+                Choice(tp.shortLabel(), tp == preset) {
+                    preset = tp
+                    race = MarbleRaceEngine.startRace(seed, tp)
+                }
+            },
+            settings = emptyList(),
+            onBack = onBack,
+            offline = {
+                roomId = null
+                marbleRoom = null
+                countdownLeft = 0
+                running = false
+                menuOpen = false
+                race = MarbleRaceEngine.startRace(seed, preset)
+                view = MarbleView.PLAY
+            },
+            online = if (!onlineReady) null else ({
+                val rid = "mr_${System.currentTimeMillis()}"
+                roomId = rid
+                running = false
+                menuOpen = false
+                race = MarbleRaceEngine.startRace(seed, preset)
+                Live.publishMarbleRoom(rid, who, preset.name, seed, "lobby", 0L)
+                view = MarbleView.PLAY
+            }),
+            note = if (!onlineReady) "Claim seat to host a shared room." else "",
+            look = CharcoalLook,
+            action = "Seed #$seed" to {
+                seed += 7L
+                race = MarbleRaceEngine.startRace(seed, preset)
+            },
+        )
+        return
+    }
+
+    fun leaveToSetup() {
+        running = false
+        roomId = null
+        marbleRoom = null
+        countdownLeft = 0
+        menuOpen = false
+        view = MarbleView.SETUP
+    }
+
+    BackHandler { leaveToSetup() }
 
     val isHost = roomId == null || marbleRoom == null || marbleRoom?.host == who || marbleRoom?.host.isNullOrBlank()
     val picksByMarble = remember(marbleRoom?.picks) {
@@ -230,7 +294,7 @@ fun MarbleRaceScreen(
 
     val board = remember(race) { MarbleRaceEngine.leaderboard(race) }
 
-    Box(Modifier.fillMaxSize().background(Black)) {
+    Box(Modifier.fillMaxSize().background(Brand.Black)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -259,150 +323,144 @@ fun MarbleRaceScreen(
             },
         )
 
-        // Top HUD
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Pill("BACK", Paper, Black, onTap = onBack)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (onlineReady) {
-                        Pill(if (roomId == null) "ROOM" else "LEAVE", if (roomId != null) Mint else Panel, if (roomId != null) Black else Paper) {
-                            if (roomId == null) {
-                                val rid = "mr_${System.currentTimeMillis()}"
-                                roomId = rid
-                                Live.publishMarbleRoom(rid, who, preset.name, seed, "lobby", 0L)
-                            } else {
-                                roomId = null
-                                marbleRoom = null
-                                countdownLeft = 0
-                            }
-                        }
-                    }
-                    val nextCam = when (camMode) {
-                        MarbleCamMode.LEAD -> MarbleCamMode.PACK
-                        MarbleCamMode.PACK -> MarbleCamMode.ORBIT
-                        MarbleCamMode.ORBIT -> MarbleCamMode.LEAD
-                    }
-                    Pill(camMode.label, Orange, Black) { camMode = nextCam }
-                    Pill("SEED #$seed", Panel, Paper) {
-                        if (!isHost) return@Pill
-                        seed += 7L
-                        race = MarbleRaceEngine.startRace(seed, preset)
-                        running = false
-                        roomId?.let { rid ->
-                            Live.publishMarbleRoom(rid, marbleRoom?.host ?: who, preset.name, seed, "lobby", 0L)
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            // Track preset selector strip
+        // Flat top HUD bar (no title, no nav arrows, back lives in Menu pill)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Brand.Black)
+                .statusBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                MarbleRaceEngine.TrackPreset.entries.forEach { tp ->
-                    val on = tp == preset
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (on) Orange else Panel.copy(alpha = 0.85f))
-                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.16f), RoundedCornerShape(50))
-                            .pointerInput(tp, isHost, roomId) {
-                                detectTapGestures {
-                                    if (!isHost) return@detectTapGestures
-                                    preset = tp
-                                    race = MarbleRaceEngine.startRace(seed, tp)
-                                    running = false
-                                    roomId?.let { rid ->
-                                        Live.publishMarbleRoom(rid, marbleRoom?.host ?: who, tp.name, seed, "lobby", 0L)
-                                    }
+                val nextCam = when (camMode) {
+                    MarbleCamMode.LEAD -> MarbleCamMode.PACK
+                    MarbleCamMode.PACK -> MarbleCamMode.ORBIT
+                    MarbleCamMode.ORBIT -> MarbleCamMode.LEAD
+                }
+                BrandPill(camMode.label, fill = Brand.Orange, ink = Brand.Black) { camMode = nextCam }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (menuOpen) {
+                        if (isHost) {
+                            BrandPill("Seed #$seed", fill = Brand.Charcoal, ink = Brand.White) {
+                                seed += 7L
+                                race = MarbleRaceEngine.startRace(seed, preset)
+                                running = false
+                                roomId?.let { rid ->
+                                    Live.publishMarbleRoom(rid, marbleRoom?.host ?: who, preset.name, seed, "lobby", 0L)
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        BasicText(tp.label, style = sans(800, 10.sp, if (on) Black else Paper, tracking = 0.8.sp))
+                        }
+                        if (onlineReady) {
+                            BrandPill(
+                                label = if (roomId == null) "Open room" else "Exit room",
+                                fill = Brand.Charcoal,
+                                ink = Brand.White,
+                            ) {
+                                if (roomId == null) {
+                                    val rid = "mr_${System.currentTimeMillis()}"
+                                    roomId = rid
+                                    Live.publishMarbleRoom(rid, who, preset.name, seed, "lobby", 0L)
+                                } else {
+                                    roomId = null
+                                    marbleRoom = null
+                                    countdownLeft = 0
+                                }
+                                menuOpen = false
+                            }
+                        }
+                        BrandPill("Leave", fill = Brand.Charcoal, ink = Brand.White) { leaveToSetup() }
                     }
+                    BrandPill("Menu", fill = Brand.Charcoal, ink = Brand.White) { menuOpen = !menuOpen }
                 }
             }
-            val rid = roomId
-            if (rid != null && onlineReady) {
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LiveBadge("SHARED ROOM")
-                    EXTENDED_PLAYERS.filter { it != who }.forEach { friend ->
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Panel.copy(alpha = 0.9f))
-                                .border(1.dp, Mint.copy(alpha = 0.4f), CircleShape)
-                                .press("mr_ch_$friend") { Live.sendChallenge(friend, "Marble Race", rid) }
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                        ) { BasicText("INVITE $friend", style = geo(700, 8.sp, Paper, tracking = 0.6.sp)) }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            // Compact live leaderboard (tap any row inside a shared room to pick that marble)
-            Column(
-                Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Panel.copy(alpha = 0.84f))
-                    .border(1.dp, Paper.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+
+            // Bare live standings strip directly on flat black bar (tap any marble in a shared room to pick)
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (roomId != null) {
-                    BasicText("TAP A MARBLE TO PICK", style = geo(700, 8.sp, Mute, tracking = 0.8.sp))
-                }
                 board.forEachIndexed { idx, m ->
                     val backers = picksByMarble[m.name].orEmpty()
                     val myPick = who in backers
                     Row(
                         Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (myPick) Mint.copy(alpha = 0.18f) else Color.Transparent)
-                            .pointerInput(roomId, m.name) {
+                            .pointerInput(roomId, marbleRoom?.host, m.name) {
                                 detectTapGestures {
                                     roomId?.let { Live.pickMarble(it, m.name) }
                                 }
                             }
-                            .padding(horizontal = if (myPick) 6.dp else 0.dp, vertical = 2.dp),
+                            .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        BasicText("${idx + 1}", style = geo(700, 10.sp, if (idx == 0) Orange else Mute))
+                        BasicText(
+                            "${idx + 1}",
+                            style = brandType(900, 13.sp, if (idx == 0) Brand.Orange else Brand.White),
+                            maxLines = 1,
+                        )
                         Box(Modifier.size(9.dp).clip(CircleShape).background(Color(m.r, m.g, m.b)))
-                        BasicText(m.name, style = sans(800, 11.sp, if (m.name == who || myPick) Mint else Paper))
+                        BasicText(
+                            m.name,
+                            style = brandType(
+                                if (myPick || m.name == who) 900 else 700,
+                                13.sp,
+                                if (myPick || m.name == who) Brand.Orange else Brand.White,
+                            ),
+                            maxLines = 1,
+                        )
                         if (backers.isNotEmpty()) {
-                            BasicText("← ${backers.joinToString(",")}", style = geo(700, 8.sp, Mint.copy(alpha = 0.88f)))
+                            BasicText(
+                                "(${backers.joinToString(",")})",
+                                style = brandType(500, 12.sp, Brand.White),
+                                maxLines = 1,
+                            )
                         }
                         if (m.finishTime != null) {
-                            BasicText(String.format("%.2fs", m.finishTime), style = geo(600, 9.sp, Mute))
+                            BasicText(
+                                String.format("%.2fs", m.finishTime),
+                                style = brandType(500, 12.sp, Brand.White),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val rid = roomId
+            if (rid != null && onlineReady && menuOpen) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    EXTENDED_PLAYERS.filter { it != who }.forEach { friend ->
+                        BrandPill("Invite $friend", fill = Brand.Charcoal, ink = Brand.White) {
+                            Live.sendChallenge(friend, "Marble Race", rid)
                         }
                     }
                 }
             }
         }
 
-        // Synchronized 3-2-1 countdown overlay
+        // Synchronized 3-2-1 countdown band (flat black, bare 128sp numeral)
         if (countdownLeft > 0) {
-            Box(
+            Column(
                 Modifier
                     .align(Alignment.Center)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Panel.copy(alpha = 0.94f))
-                    .border(2.dp, Mint, RoundedCornerShape(24.dp))
-                    .padding(horizontal = 36.dp, vertical = 22.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .background(Brand.Black)
+                    .padding(vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    BasicText("STARTING TOGETHER", style = geo(700, 10.sp, Mint, tracking = 1.2.sp))
-                    BasicText("$countdownLeft", style = sans(900, 72.sp, Paper, tracking = (-2).sp))
-                }
+                BasicText("STARTING TOGETHER", style = brandType(900, 13.sp, Brand.White), maxLines = 1)
+                BasicText("$countdownLeft", style = brandType(900, 128.sp, Brand.Orange), maxLines = 1)
             }
         }
 
@@ -414,70 +472,69 @@ fun MarbleRaceScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(end = 14.dp, bottom = 72.dp)
+                    .padding(end = 14.dp, bottom = 78.dp)
                     .widthIn(max = 260.dp),
             )
         }
 
-        // Bottom control bar
+        // Flat bottom control bar
         Row(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .background(Brand.Black)
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 24.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Panel.copy(alpha = 0.88f))
-                    .border(1.dp, Paper.copy(alpha = 0.14f), RoundedCornerShape(50))
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-            ) {
-                BasicText(
-                    when {
-                        countdownLeft > 0 -> "STARTING IN $countdownLeft"
-                        race.finished -> "WINNER · ${race.winner ?: "-"}"
-                        running -> String.format("RACING · %.1fs", race.time)
-                        else -> "${preset.label} · READY"
-                    },
-                    style = geo(700, 11.sp, if (race.finished) Orange else if (countdownLeft > 0) Mint else Paper, tracking = 0.8.sp),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (running) {
-                    if (roomId == null) Pill("PAUSE", Paper, Black) { running = false }
-                } else {
-                    val btnLabel = when {
-                        roomId != null && !isHost -> "WAITING"
-                        roomId != null -> if (race.finished) "RACE AGAIN" else "START FOR ALL"
-                        race.finished -> "RACE AGAIN"
-                        else -> "START RACE"
-                    }
-                    Pill(btnLabel, if (roomId != null && isHost) Mint else Orange, Black) {
-                        val rid = roomId
-                        if (rid != null) {
-                            if (!isHost) return@Pill
-                            val nextSeed = if (race.finished) seed + 1L else seed
-                            seed = nextSeed
-                            race = MarbleRaceEngine.startRace(nextSeed, preset)
-                            Live.publishMarbleRoom(
-                                rid,
-                                marbleRoom?.host ?: who,
-                                preset.name,
-                                nextSeed,
-                                "countdown",
-                                System.currentTimeMillis() + 3500L,
-                            )
-                        } else {
-                            if (race.finished) {
-                                seed += 1L
-                                race = MarbleRaceEngine.startRace(seed, preset)
-                            }
-                            running = true
+            BasicText(
+                when {
+                    countdownLeft > 0 -> "STARTING IN $countdownLeft"
+                    race.finished -> "WINNER ${race.winner ?: "-"}"
+                    running -> String.format("RACING %.1fs", race.time)
+                    else -> "${preset.shortLabel().uppercase()} READY"
+                },
+                style = brandType(900, 13.sp, if (race.finished) Brand.Orange else Brand.White),
+                maxLines = 1,
+            )
+            if (running) {
+                if (roomId == null) {
+                    BrandPill("Pause", fill = Brand.White, ink = Brand.Black) { running = false }
+                }
+            } else {
+                val btnLabel = when {
+                    roomId != null && !isHost -> "Waiting"
+                    roomId != null -> if (race.finished) "Race again" else "Start for all"
+                    race.finished -> "Race again"
+                    else -> "Start race"
+                }
+                val canStart = roomId == null || isHost
+                BrandPill(
+                    label = btnLabel,
+                    fill = if (canStart) Brand.Orange else Brand.Charcoal,
+                    ink = if (canStart) Brand.Black else Brand.White,
+                ) {
+                    val rid = roomId
+                    if (rid != null) {
+                        if (!isHost) return@BrandPill
+                        val nextSeed = if (race.finished) seed + 1L else seed
+                        seed = nextSeed
+                        race = MarbleRaceEngine.startRace(nextSeed, preset)
+                        Live.publishMarbleRoom(
+                            rid,
+                            marbleRoom?.host ?: who,
+                            preset.name,
+                            nextSeed,
+                            "countdown",
+                            System.currentTimeMillis() + 3500L,
+                        )
+                    } else {
+                        if (race.finished) {
+                            seed += 1L
+                            race = MarbleRaceEngine.startRace(seed, preset)
                         }
+                        running = true
                     }
                 }
             }

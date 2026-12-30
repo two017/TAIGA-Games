@@ -2,8 +2,8 @@ package app.taiga.games
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -28,11 +28,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private val SignalSecondaryPill = Color(0xFF2E2E2E)
+private val SignalMutedInk = Color(0xFF767676)
 
 /**
  * Signal Room — Bayesian updating reasoning game & lab powered by SignalModel.
@@ -54,100 +60,143 @@ fun SignalRoomScreen(onBack: () -> Unit) {
         dist[0]
     }
 
-    Box(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }) {
+    Box(Modifier.fillMaxSize().background(Brand.Black).pointerInput(Unit) { detectTapGestures { } }) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .verticalScroll(rememberScrollState()).padding(18.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                BasicText("SIGNAL ROOM", style = sans(800, 13.sp, Orange, tracking = 1.sp))
-                Pill("BACK", Paper, Black, onTap = onBack)
-            }
-            Spacer(Modifier.height(14.dp))
-            BasicText("Bayesian Lab", style = sans(900, 44.sp, Paper, tracking = (-1.6).sp))
-            Spacer(Modifier.height(8.dp))
-            BasicText(
-                "Feed positive or negative evidence and watch the posterior probability update in real time.",
-                style = sans(500, 14.sp, Paper.copy(alpha = 0.72f), line = 20.sp),
-            )
-            Spacer(Modifier.height(22.dp))
-
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                    .background(Orange).padding(22.dp),
-            ) {
-                Column {
-                    BasicText("POSTERIOR BELIEF", style = geo(700, 10.sp, Black.copy(alpha = 0.72f), tracking = 1.2.sp))
-                    BasicText("${(curPosterior * 100.0).roundToInt()}%", style = sans(900, 64.sp, Black, tracking = (-2.4).sp))
-                    BasicText("Prior ${(prior * 100).roundToInt()}% · $hits positive / $obsCount total", style = geo(600, 11.sp, Black.copy(alpha = 0.8f)))
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-            BasicText("PRIOR", style = geo(700, 10.sp, Mute, tracking = 1.sp))
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0.1, 0.25, 0.5, 0.75, 0.9).forEach { v ->
-                    val on = kotlin.math.abs(prior - v) < 0.01
-                    Box(
-                        Modifier.clip(RoundedCornerShape(12.dp))
-                            .background(if (on) Orange else Panel)
-                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                            .pointerInput(v) { detectTapGestures { prior = v } }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                    ) { BasicText("${(v * 100).toInt()}%", style = geo(700, 11.sp, if (on) Black else Paper)) }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            BasicText("ADD EVIDENCE", style = geo(700, 10.sp, Mute, tracking = 1.sp))
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Pill("+ POSITIVE", Mint, Black) {
-                    obsCount += 1; hits += 1
-                    history = (listOf("POS" to curPosterior) + history).take(12)
-                }
-                Pill("− NEGATIVE", Paper, Black) {
-                    obsCount += 1
-                    history = (listOf("NEG" to curPosterior) + history).take(12)
-                }
-                Pill("RESET", Panel, Paper) {
-                    obsCount = 0; hits = 0; history = emptyList()
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            BasicText("LIKELIHOOD RATIO · ${(trueRate / falseAlarm.coerceAtLeast(0.01)).let { "%.2f".format(it) }}×", style = geo(700, 10.sp, Mute))
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0.6 to 0.4, 0.75 to 0.25, 0.85 to 0.15, 0.95 to 0.05).forEach { (tr, fa) ->
-                    val on = kotlin.math.abs(trueRate - tr) < 0.01
-                    Box(
-                        Modifier.clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                            .background(if (on) Orange.copy(alpha = 0.18f) else Panel)
-                            .pointerInput(tr) { detectTapGestures { trueRate = tr; falseAlarm = fa } }
-                            .padding(horizontal = 11.dp, vertical = 8.dp),
-                    ) { BasicText("${(tr * 100).toInt()}/${(fa * 100).toInt()}", style = geo(700, 10.sp, if (on) Orange else Paper)) }
-                }
-            }
-
-            if (history.isNotEmpty()) {
-                Spacer(Modifier.height(20.dp))
-                BasicText("LOG", style = geo(700, 10.sp, Mute, tracking = 1.sp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                BasicText("Signal Room", style = brandType(900, 36.sp, Brand.White))
                 Spacer(Modifier.height(6.dp))
-                history.forEach { (kind, prob) ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Panel)
-                            .border(1.dp, Paper.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        BasicText(kind, style = geo(700, 11.sp, if (kind == "POS") Mint else Peach))
-                        BasicText("${(prob * 100).roundToInt()}%", style = geo(700, 11.sp, Paper))
+                BasicText(
+                    "Feed positive or negative evidence and watch the posterior belief update.",
+                    style = brandType(500, 14.sp, SignalMutedInk),
+                )
+                Spacer(Modifier.height(22.dp))
+
+                // Posterior belief straight on the ground (no rounded card spam)
+                BasicText("POSTERIOR BELIEF", style = brandType(700, 13.sp, Brand.White))
+                BasicText(
+                    "${(curPosterior * 100.0).roundToInt()}%",
+                    style = brandType(900, 88.sp, Brand.Orange),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.fillMaxWidth().height(8.dp).background(Brand.Charcoal)) {
+                    Box(
+                        Modifier.fillMaxWidth(curPosterior.toFloat().coerceIn(0f, 1f))
+                            .height(8.dp)
+                            .background(Brand.Orange),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                BasicText(
+                    "Prior ${(prior * 100).roundToInt()}%   $hits pos / $obsCount total",
+                    style = brandType(700, 13.sp, SignalMutedInk),
+                )
+
+                Spacer(Modifier.height(24.dp))
+                BasicText("PRIOR", style = brandType(700, 13.sp, SignalMutedInk))
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(0.1, 0.25, 0.5, 0.75, 0.9).forEach { v ->
+                        val on = abs(prior - v) < 0.01
+                        Row(
+                            Modifier.press("prior_$v") { prior = v },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BasicText(
+                                "${(v * 100).toInt()}%",
+                                style = brandType(900, 22.sp, if (on) Brand.Orange else Brand.White),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            if (on) Asterisk(Modifier.padding(start = 4.dp).size(11.dp), Brand.Orange)
+                        }
                     }
+                }
+
+                Spacer(Modifier.height(22.dp))
+                BasicText("ADD EVIDENCE", style = brandType(700, 13.sp, SignalMutedInk))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    BrandPill("POSITIVE", fill = Brand.Orange, ink = Brand.Black) {
+                        obsCount += 1; hits += 1
+                        history = (listOf("POS" to curPosterior) + history).take(12)
+                    }
+                    BrandPill("NEGATIVE", fill = Brand.White, ink = Brand.Black) {
+                        obsCount += 1
+                        history = (listOf("NEG" to curPosterior) + history).take(12)
+                    }
+                    BrandPill("RESET", fill = SignalSecondaryPill, ink = Brand.White) {
+                        obsCount = 0; hits = 0; history = emptyList()
+                    }
+                }
+
+                Spacer(Modifier.height(22.dp))
+                BasicText(
+                    "LIKELIHOOD RATIO  ${(trueRate / falseAlarm.coerceAtLeast(0.01)).let { "%.2f".format(it) }}x",
+                    style = brandType(700, 13.sp, SignalMutedInk),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(0.6 to 0.4, 0.75 to 0.25, 0.85 to 0.15, 0.95 to 0.05).forEach { (tr, fa) ->
+                        val on = abs(trueRate - tr) < 0.01
+                        Row(
+                            Modifier.press("lr_$tr") { trueRate = tr; falseAlarm = fa },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BasicText(
+                                "${(tr * 100).toInt()}/${(fa * 100).toInt()}",
+                                style = brandType(900, 20.sp, if (on) Brand.Orange else Brand.White),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            if (on) Asterisk(Modifier.padding(start = 4.dp).size(11.dp), Brand.Orange)
+                        }
+                    }
+                }
+
+                if (history.isNotEmpty()) {
+                    Spacer(Modifier.height(24.dp))
+                    BasicText("LOG", style = brandType(700, 13.sp, SignalMutedInk))
+                    Spacer(Modifier.height(8.dp))
+                    history.forEach { (kind, prob) ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BasicText(
+                                kind,
+                                style = brandType(900, 14.sp, if (kind == "POS") Brand.Orange else Brand.White),
+                            )
+                            BasicText(
+                                "${(prob * 100).roundToInt()}%",
+                                style = brandType(900, 14.sp, Brand.White),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Start) {
+                Box(
+                    Modifier.size(68.dp).press("Back") { onBack() }.semantics { contentDescription = "Back" },
+                ) {
+                    ArrowGlyph(68.dp, Brand.White, forward = false)
                 }
             }
         }

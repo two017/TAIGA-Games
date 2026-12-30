@@ -3,9 +3,7 @@ package app.taiga.games
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,14 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -52,9 +49,10 @@ import kotlin.math.min
 import kotlin.math.sin
 
 private const val UTTT_COLLECTION = "uttt"
-private val UtttTargetGold = Color(0xFFFFD60A)
-private val UtttXColor = Orange
-private val UtttOColor = Mint
+private val UtttXColor = Brand.Orange
+private val UtttOColor = Brand.White
+private val UtttTargetColor = Brand.Orange
+private val UtttPillMuted = Color(0xFF2E2E2E)
 
 private enum class UtttView { LOBBY, PLAY }
 
@@ -135,7 +133,7 @@ fun UltimateTttScreen(
     val haptic = LocalHapticFeedback.current
 
     var view by remember { mutableStateOf(UtttView.LOBBY) }
-    val opponentChoices = remember(who) { EXTENDED_PLAYERS.filter { it != who }.ifEmpty { listOf("ARYK") } }
+    val opponentChoices = remember(who) { EXTENDED_PLAYERS.filter { it != who }.ifEmpty { listOf("ARYK") } + "BOT" }
     var opponentPick by remember(who) { mutableStateOf(opponentChoices.first()) }
     var rooms by remember { mutableStateOf<List<UtttRoom>>(emptyList()) }
     var activeRoomId by remember { mutableStateOf<String?>(null) }
@@ -159,204 +157,65 @@ fun UltimateTttScreen(
 
     val activeRoom = rooms.firstOrNull { it.id == activeRoomId }
 
+    // ───────────────────────── LOBBY VIEW (SetupPoster) ─────────────────────────
     if (view == UtttView.LOBBY) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(Black)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // Swiss brutalist full-bleed header slab
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(UtttXColor)
-                    .padding(horizontal = 20.dp, vertical = 22.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicText(
-                        "9×9 FRACTAL · 2 PLAYERS",
-                        style = geo(700, 10.sp, Black, tracking = 1.sp),
-                    )
-                    BasicText(
-                        "BACK",
-                        Modifier
-                            .background(Black)
-                            .press("uttt_back", onBack)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = geo(700, 10.sp, UtttXColor, tracking = 1.sp),
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                BasicText(
-                    "ULTIMATE",
-                    style = sans(900, 52.sp, Black, tracking = (-2.4).sp, line = 46.sp),
-                )
-                BasicText(
-                    "TIC·TAC·TOE",
-                    style = sans(900, 44.sp, Black, tracking = (-2.0).sp, line = 40.sp),
-                )
-            }
-
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                // Crisp rule strip
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Panel)
-                        .border(1.dp, Paper.copy(alpha = 0.14f))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    MiniFractalIcon(Modifier.size(44.dp))
-                    BasicText(
-                        "Your cell sends your rival to the matching sub-board. Take 3 boards in a row to win.",
-                        Modifier.weight(1f),
-                        style = sans(600, 12.sp, Paper.copy(alpha = 0.88f), line = 16.sp),
-                    )
-                }
-
-                // Opponent picker
-                BasicText("OPPONENT (YOU PLAY X)", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    opponentChoices.forEach { p ->
-                        val on = p == opponentPick
-                        Box(
-                            Modifier
-                                .background(if (on) UtttOColor else Panel)
-                                .border(1.dp, if (on) UtttOColor else Paper.copy(alpha = 0.18f))
-                                .press("uttt_opp_$p") { opponentPick = p }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            BasicText(
-                                PLAYER_NAMES[p]?.uppercase() ?: p,
-                                style = sans(900, 12.sp, if (on) Black else Paper, tracking = 0.4.sp),
-                            )
-                        }
-                    }
-                }
-
-                // Local modes
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(Paper)
-                            .press("uttt_local") {
-                                activeRoomId = null
-                                localMatch = UltimateTttEngine.newMatch(listOf(who, opponentPick), vsBot = false)
-                                view = UtttView.PLAY
-                            }
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("↙ PASS & PLAY", style = sans(900, 13.sp, Black, tracking = 0.4.sp))
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(UtttOColor)
-                            .press("uttt_bot") {
-                                activeRoomId = null
-                                localMatch = UltimateTttEngine.newMatch(listOf(who, "BOT"), vsBot = true)
-                                view = UtttView.PLAY
-                            }
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("VS BOT", style = sans(900, 13.sp, Black, tracking = 0.4.sp))
-                    }
-                }
-
-                // Online host button
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(UtttXColor)
-                        .press("uttt_online") {
-                            if (!onlineReady) {
-                                onRequestAuth()
-                                return@press
-                            }
-                            if (busyCreate) return@press
-                            busyCreate = true
-                            val m = UltimateTttEngine.newMatch(listOf(who, opponentPick), vsBot = false)
-                            val id = "uttt_${System.currentTimeMillis()}"
-                            GamesCloud.setDocument(UTTT_COLLECTION, id, utttToDoc(who, m)) { err ->
-                                busyCreate = false
-                                if (err == null) {
-                                    activeRoomId = id
-                                    view = UtttView.PLAY
-                                }
-                            }
-                        }
-                        .padding(vertical = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(
-                        if (!onlineReady) "SIGN IN FOR ONLINE ↗"
-                        else if (busyCreate) "OPENING…"
-                        else "HOST ONLINE ↗",
-                        style = sans(900, 14.sp, Black, tracking = 0.6.sp),
-                    )
-                }
-
-                // Live rooms
-                if (rooms.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    BasicText("LIVE ROOMS (${rooms.size})", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                    rooms.forEach { r ->
-                        val isPlayer = who in r.match.players
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Panel)
-                                .border(1.dp, Paper.copy(alpha = 0.14f))
-                                .press("uttt_join_${r.id}") {
-                                    activeRoomId = r.id
-                                    view = UtttView.PLAY
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                BasicText(
-                                    r.match.players.joinToString("  ×  "),
-                                    style = sans(800, 14.sp, Paper),
-                                )
-                                BasicText(
-                                    "${r.match.xCount}–${r.match.oCount} · ${r.match.lastNote.ifBlank { "${r.match.currentPlayer}'S TURN" }}",
-                                    style = geo(700, 9.sp, if (r.match.winner != UltimateTttEngine.OPEN) UtttTargetGold else UtttOColor),
-                                    maxLines = 1,
-                                )
-                            }
-                            BasicText(
-                                if (isPlayer) "JOIN ↗" else "WATCH",
-                                style = geo(700, 10.sp, UtttXColor, tracking = 0.6.sp),
-                            )
-                        }
-                    }
-                }
-            }
+        val vsBot = opponentPick == "BOT"
+        val setupNote = when {
+            busyCreate -> "Opening..."
+            vsBot -> "Solo against BOT. You play X."
+            !onlineReady -> "Sign in on Home to play online."
+            else -> ""
         }
+        SetupPoster(
+            who = who,
+            word = "ULTIMATE TTT",
+            look = BlackLook,
+            players = opponentChoices.map { p ->
+                Choice(p, p == opponentPick) { opponentPick = p }
+            },
+            modes = listOf(Choice("CLASSIC", true) {}),
+            settings = emptyList(),
+            note = setupNote,
+            onBack = onBack,
+            offline = {
+                activeRoomId = null
+                localMatch = UltimateTttEngine.newMatch(
+                    players = listOf(who, opponentPick),
+                    vsBot = vsBot,
+                )
+                view = UtttView.PLAY
+            },
+            online = if (vsBot) null else ({
+                if (!onlineReady) {
+                    onRequestAuth()
+                } else if (!busyCreate) {
+                    busyCreate = true
+                    val m = UltimateTttEngine.newMatch(listOf(who, opponentPick), vsBot = false)
+                    val id = "uttt_${System.currentTimeMillis()}"
+                    GamesCloud.setDocument(UTTT_COLLECTION, id, utttToDoc(who, m)) { err ->
+                        busyCreate = false
+                        if (err == null) {
+                            activeRoomId = id
+                            view = UtttView.PLAY
+                        }
+                    }
+                }
+            }),
+            rooms = rooms.map { r ->
+                val state = when {
+                    r.match.winner == UltimateTttEngine.DRAW -> "draw"
+                    r.match.winner != UltimateTttEngine.OPEN -> "${r.match.winnerName ?: ""} won"
+                    else -> "${r.match.currentPlayer}'s turn"
+                }
+                SetupRoom(
+                    "${r.match.players.joinToString(" v ")} · ${r.match.xCount}-${r.match.oCount} · $state",
+                    if (who in r.match.players) "JOIN" else "WATCH",
+                ) {
+                    activeRoomId = r.id
+                    view = UtttView.PLAY
+                }
+            },
+        )
         return
     }
 
@@ -367,7 +226,7 @@ fun UltimateTttScreen(
     val activeColor = when (match.winner) {
         UltimateTttEngine.X -> UtttXColor
         UltimateTttEngine.O -> UtttOColor
-        UltimateTttEngine.DRAW -> Mute
+        UltimateTttEngine.DRAW -> Brand.White
         else -> if (match.turn == UltimateTttEngine.X) UtttXColor else UtttOColor
     }
 
@@ -377,6 +236,13 @@ fun UltimateTttScreen(
     var popClaimAt by remember { mutableFloatStateOf(-10f) }
     var seenMoveCount by remember(activeRoomId) { mutableIntStateOf(activeRoom?.match?.moveCount ?: 0) }
     var botThinking by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    fun leaveToLobby() {
+        menuOpen = false
+        activeRoomId = null
+        view = UtttView.LOBBY
+    }
 
     LaunchedEffect(Unit) {
         var prev = 0L
@@ -480,29 +346,21 @@ fun UltimateTttScreen(
         }
     }
 
-    val headerText = when {
-        match.winner == UltimateTttEngine.X || match.winner == UltimateTttEngine.O ->
-            "${match.winnerName ?: ""} WINS!"
-        match.winner == UltimateTttEngine.DRAW -> "MACRO DRAW"
-        match.activeBoard == UltimateTttEngine.FREE_BOARD -> "FREE CHOICE"
-        else -> "BOARD #${match.activeBoard + 1}"
-    }
-
     val subHint = when {
         match.winner == UltimateTttEngine.X || match.winner == UltimateTttEngine.O ->
-            "MATCH COMPLETE · ${match.xCount}–${match.oCount} SUB-BOARDS"
+            "${match.winnerName ?: ""} wins · ${match.xCount}-${match.oCount}"
         match.winner == UltimateTttEngine.DRAW ->
-            "ALL 9 SUB-BOARDS RESOLVED · ${match.xCount}–${match.oCount}"
-        botThinking -> "BOT IS CALCULATING…"
-        !myTurn -> "WAITING FOR ${match.currentPlayer}…"
-        match.activeBoard == UltimateTttEngine.FREE_BOARD -> "PLAY ANY OPEN SUB-BOARD"
-        else -> "TAP A CELL IN GLOWING BOARD #${match.activeBoard + 1}"
+            "Macro draw · ${match.xCount}-${match.oCount}"
+        botThinking -> "BOT is thinking..."
+        !myTurn -> "Waiting for ${match.currentPlayer}..."
+        match.activeBoard == UltimateTttEngine.FREE_BOARD -> "Free choice · play any open board"
+        else -> "Board #${match.activeBoard + 1} · tap a glowing cell"
     }
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Black)
+            .background(Brand.Black)
             .graphicsLayer {
                 translationX = sin(clock * 70f) * shakePx
                 translationY = cos(clock * 58f) * shakePx * 0.65f
@@ -513,85 +371,57 @@ fun UltimateTttScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Top bar
+            // Bare scoreboard straight on ground (no title, no back/nav arrows)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlayerStatBare(
+                    label = match.players.getOrNull(0) ?: "X",
+                    mark = UltimateTttEngine.X,
+                    boardsWon = match.xCount,
+                    lit = (match.winner == UltimateTttEngine.OPEN && match.turn == UltimateTttEngine.X) ||
+                        match.winner == UltimateTttEngine.X,
+                    alignEnd = false,
+                )
+                PlayerStatBare(
+                    label = match.players.getOrNull(1) ?: "O",
+                    mark = UltimateTttEngine.O,
+                    boardsWon = match.oCount,
+                    lit = (match.winner == UltimateTttEngine.OPEN && match.turn == UltimateTttEngine.O) ||
+                        match.winner == UltimateTttEngine.O,
+                    alignEnd = true,
+                )
+            }
+
+            // Bare status + move count line straight on ground
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicText(
-                    "BACK",
-                    Modifier
-                        .background(Panel)
-                        .border(1.dp, Paper.copy(alpha = 0.2f))
-                        .press("uttt_exit") {
-                            activeRoomId = null
-                            view = UtttView.LOBBY
-                        }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    style = geo(700, 9.sp, Paper, tracking = 1.sp),
-                )
-                BasicText(
-                    headerText,
-                    style = geo(700, 11.sp, if (match.winner != UltimateTttEngine.OPEN) UtttTargetGold else activeColor, tracking = 0.8.sp),
+                    subHint,
+                    Modifier.weight(1f),
+                    style = brandType(700, 14.sp, if (match.winner != UltimateTttEngine.OPEN) Brand.Orange else Brand.White),
                     maxLines = 1,
                 )
-                val roomNow = activeRoom
-                if (roomNow != null && who in match.players) {
-                    BasicText(
-                        "CLOSE",
-                        Modifier
-                            .background(UtttXColor)
-                            .press("uttt_close") {
-                                GamesCloud.updateDocument(
-                                    UTTT_COLLECTION,
-                                    roomNow.id,
-                                    mapOf("status" to "closed", "at" to System.currentTimeMillis()),
-                                )
-                                activeRoomId = null
-                                view = UtttView.LOBBY
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        style = geo(700, 9.sp, Black, tracking = 0.8.sp),
-                    )
-                } else {
-                    BasicText(
-                        "MOVE ${match.moveCount}",
-                        style = geo(700, 9.sp, Mute, tracking = 0.8.sp),
-                    )
-                }
-            }
-
-            // Scoreboard strip (X vs O)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlayerStripCard(
-                    label = match.players.getOrNull(0) ?: "X",
-                    mark = UltimateTttEngine.X,
-                    boardsWon = match.xCount,
-                    isActive = match.winner == UltimateTttEngine.OPEN && match.turn == UltimateTttEngine.X,
-                    isWinner = match.winner == UltimateTttEngine.X,
-                    accent = UtttXColor,
-                    modifier = Modifier.weight(1f),
-                )
-                PlayerStripCard(
-                    label = match.players.getOrNull(1) ?: "O",
-                    mark = UltimateTttEngine.O,
-                    boardsWon = match.oCount,
-                    isActive = match.winner == UltimateTttEngine.OPEN && match.turn == UltimateTttEngine.O,
-                    isWinner = match.winner == UltimateTttEngine.O,
-                    accent = UtttOColor,
-                    modifier = Modifier.weight(1f),
+                BasicText(
+                    "MOVE ${match.moveCount}",
+                    style = brandType(700, 13.sp, Brand.White),
+                    maxLines = 1,
                 )
             }
 
-            // Center-aligned 9x9 fractal board
+            Spacer(Modifier.weight(1f))
+
+            // Center-aligned 9x9 fractal board (board art retains crisp lines & target glow)
             Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
                 val pulse = 0.5f + 0.5f * sin(clock * 5.2f)
@@ -603,8 +433,8 @@ fun UltimateTttScreen(
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .background(Panel)
-                        .border(2.dp, Paper.copy(alpha = 0.85f))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brand.Charcoal)
                         .pointerInput(activeRoomId, activeRoom?.id, match.activeBoard, match.turn, match.winner, match.moveCount, myTurn, botThinking) {
                             detectTapGestures { offset ->
                                 val boardW = size.width / 3f
@@ -644,25 +474,28 @@ fun UltimateTttScreen(
                         val isTarget = match.isPlayableBoard(b)
                         val isForcedSingle = isTarget && match.activeBoard == b
 
-                        // Background tint
                         val bgColor = when {
                             status == UltimateTttEngine.X -> UtttXColor.copy(alpha = 0.14f)
-                            status == UltimateTttEngine.O -> UtttOColor.copy(alpha = 0.14f)
-                            status == UltimateTttEngine.DRAW -> Black.copy(alpha = 0.55f)
-                            isForcedSingle -> UtttTargetGold.copy(alpha = 0.07f + 0.06f * pulse)
+                            status == UltimateTttEngine.O -> UtttOColor.copy(alpha = 0.12f)
+                            status == UltimateTttEngine.DRAW -> Brand.Black.copy(alpha = 0.6f)
+                            isForcedSingle -> UtttTargetColor.copy(alpha = 0.08f + 0.06f * pulse)
                             isTarget -> activeColor.copy(alpha = 0.04f + 0.03f * pulse)
-                            else -> Black.copy(alpha = 0.35f)
+                            else -> Brand.Black.copy(alpha = 0.35f)
                         }
                         drawRect(bgColor, Offset(bx, by), Size(subSize, subSize))
 
-                        // Subtle inner cell grid lines
+                        // Crisp inner cell grid lines
                         val gridAlpha = when {
-                            status != UltimateTttEngine.OPEN -> 0.10f
-                            isForcedSingle -> 0.34f
+                            status != UltimateTttEngine.OPEN -> 0.12f
+                            isForcedSingle -> 0.38f
                             isTarget -> 0.24f
-                            else -> 0.12f
+                            else -> 0.14f
                         }
-                        val gridCol = if (isForcedSingle) UtttTargetGold.copy(alpha = gridAlpha) else Paper.copy(alpha = gridAlpha)
+                        val gridCol = if (isForcedSingle) {
+                            UtttTargetColor.copy(alpha = gridAlpha)
+                        } else {
+                            Brand.White.copy(alpha = gridAlpha)
+                        }
                         for (k in 1..2) {
                             val gx = bx + innerPad + k * innerCell
                             drawLine(gridCol, Offset(gx, by + innerPad), Offset(gx, by + innerPad + playableSub), strokeWidth = 1.6f)
@@ -675,7 +508,7 @@ fun UltimateTttScreen(
                         val markAlpha = when {
                             status != UltimateTttEngine.OPEN -> 0.28f
                             isTarget -> 1.0f
-                            else -> 0.52f
+                            else -> 0.55f
                         }
                         for (c in 0 until 9) {
                             val valMark = subCells[c]
@@ -737,11 +570,10 @@ fun UltimateTttScreen(
                             val stampPad = subSize * (0.14f + (1f - stampPop) * 0.10f)
                             when (status) {
                                 UltimateTttEngine.X -> {
-                                    // Crisp dark halo under stamp for unmistakable contrast
                                     drawBoldX(
                                         topLeft = Offset(bx + stampPad, by + stampPad),
                                         boxSize = subSize - stampPad * 2f,
-                                        color = Black.copy(alpha = 0.55f),
+                                        color = Brand.Black.copy(alpha = 0.65f),
                                         stroke = subSize * 0.16f,
                                     )
                                     drawBoldX(
@@ -756,7 +588,7 @@ fun UltimateTttScreen(
                                     drawBoldO(
                                         center = Offset(bx + subSize / 2f, by + subSize / 2f),
                                         radius = rad,
-                                        color = Black.copy(alpha = 0.55f),
+                                        color = Brand.Black.copy(alpha = 0.65f),
                                         stroke = subSize * 0.155f,
                                     )
                                     drawBoldO(
@@ -768,16 +600,15 @@ fun UltimateTttScreen(
                                 }
                                 UltimateTttEngine.DRAW -> {
                                     val s = subSize * 0.24f
-                                    // Bold brutalist diagonal hatch + center bar
                                     drawLine(
-                                        Mute.copy(alpha = 0.45f),
+                                        Brand.White.copy(alpha = 0.35f),
                                         Offset(bx + s, by + subSize - s),
                                         Offset(bx + subSize - s, by + s),
                                         strokeWidth = subSize * 0.06f,
                                         cap = StrokeCap.Square,
                                     )
                                     drawLine(
-                                        Mute.copy(alpha = 0.85f),
+                                        Brand.White.copy(alpha = 0.72f),
                                         Offset(bx + s, by + subSize / 2f),
                                         Offset(bx + subSize - s, by + subSize / 2f),
                                         strokeWidth = subSize * 0.085f,
@@ -788,15 +619,15 @@ fun UltimateTttScreen(
                         }
                     }
 
-                    // 2. Heavy brutalist macro-board dividers
+                    // 2. Heavy macro-board dividers
                     for (k in 1..2) {
                         val vx = ox + k * subSize
-                        drawLine(Paper.copy(alpha = 0.88f), Offset(vx, oy), Offset(vx, oy + total), strokeWidth = 5.5f)
+                        drawLine(Brand.White.copy(alpha = 0.85f), Offset(vx, oy), Offset(vx, oy + total), strokeWidth = 5.5f)
                         val hy = oy + k * subSize
-                        drawLine(Paper.copy(alpha = 0.88f), Offset(ox, hy), Offset(ox + total, hy), strokeWidth = 5.5f)
+                        drawLine(Brand.White.copy(alpha = 0.85f), Offset(ox, hy), Offset(ox + total, hy), strokeWidth = 5.5f)
                     }
 
-                    // 3. Bright glowing target outline(s) drawn ABOVE macro dividers
+                    // 3. Target outline(s) drawn ABOVE macro dividers
                     for (b in 0 until 9) {
                         if (!match.isPlayableBoard(b)) continue
                         val mr = b / 3
@@ -804,30 +635,27 @@ fun UltimateTttScreen(
                         val bx = ox + mc * subSize
                         val by = oy + mr * subSize
                         val isForced = match.activeBoard == b
-                        val rimColor = if (isForced) UtttTargetGold else activeColor
+                        val rimColor = if (isForced) UtttTargetColor else activeColor
                         val haloAlpha = if (isForced) 0.34f + 0.30f * pulse else 0.16f + 0.16f * pulse
                         val strokeW = if (isForced) 5.5f else 3.2f
                         val inset = strokeW * 0.65f
 
-                        // Outer soft glow ring
                         drawRect(
                             rimColor.copy(alpha = haloAlpha),
                             Offset(bx + inset, by + inset),
                             Size(subSize - inset * 2f, subSize - inset * 2f),
                             style = Stroke(width = if (isForced) 14f else 7f),
                         )
-                        // Sharp bright core rim
                         drawRect(
                             rimColor.copy(alpha = if (isForced) 0.96f else 0.72f + 0.2f * pulse),
                             Offset(bx + inset, by + inset),
                             Size(subSize - inset * 2f, subSize - inset * 2f),
                             style = Stroke(width = strokeW),
                         )
-                        // Corner bracket ticks on forced target board
                         if (isForced) {
                             val tick = subSize * 0.13f
                             val bw = 7f
-                            val c = Paper
+                            val c = Brand.White
                             drawLine(c, Offset(bx + inset, by + inset), Offset(bx + inset + tick, by + inset), bw, StrokeCap.Square)
                             drawLine(c, Offset(bx + inset, by + inset), Offset(bx + inset, by + inset + tick), bw, StrokeCap.Square)
                             drawLine(c, Offset(bx + subSize - inset, by + inset), Offset(bx + subSize - inset - tick, by + inset), bw, StrokeCap.Square)
@@ -844,14 +672,14 @@ fun UltimateTttScreen(
                         val p0 = cellCenter(ox, oy, subSize, macroWinLine[0])
                         val p2 = cellCenter(ox, oy, subSize, macroWinLine[2])
                         drawLine(
-                            Black.copy(alpha = 0.7f),
+                            Brand.Black.copy(alpha = 0.75f),
                             p0,
                             p2,
                             strokeWidth = subSize * 0.18f,
                             cap = StrokeCap.Square,
                         )
                         drawLine(
-                            UtttTargetGold,
+                            UtttTargetColor,
                             p0,
                             p2,
                             strokeWidth = subSize * 0.11f,
@@ -861,138 +689,94 @@ fun UltimateTttScreen(
                 }
             }
 
-            // Bottom instruction strip
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Panel)
-                    .border(1.dp, if (match.winner != UltimateTttEngine.OPEN) UtttTargetGold.copy(alpha = 0.8f) else activeColor.copy(alpha = 0.55f))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    subHint,
-                    style = geo(700, 10.sp, if (match.winner != UltimateTttEngine.OPEN) UtttTargetGold else Paper, tracking = 0.8.sp),
-                    maxLines = 1,
-                )
-            }
+            Spacer(Modifier.weight(1f))
 
-            if (match.winner != UltimateTttEngine.OPEN) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(UtttOColor)
-                            .press("uttt_rematch") {
-                                val next = UltimateTttEngine.newMatch(match.players, match.vsBot)
-                                val roomNow = activeRoom
-                                if (roomNow != null) {
-                                    val id = "uttt_${System.currentTimeMillis()}"
-                                    GamesCloud.setDocument(UTTT_COLLECTION, id, utttToDoc(who, next)) { err ->
-                                        if (err == null) activeRoomId = id
-                                    }
-                                } else {
-                                    localMatch = next
-                                }
+            // Back and close live in the menu pill.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (match.winner != UltimateTttEngine.OPEN) {
+                    BrandPill("Play again", fill = Brand.Orange, ink = Brand.Black) {
+                        val next = UltimateTttEngine.newMatch(match.players, match.vsBot)
+                        val roomNow = activeRoom
+                        if (roomNow != null) {
+                            val id = "uttt_${System.currentTimeMillis()}"
+                            GamesCloud.setDocument(UTTT_COLLECTION, id, utttToDoc(who, next)) { err ->
+                                if (err == null) activeRoomId = id
                             }
-                            .padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("PLAY AGAIN", style = sans(900, 13.sp, Black, tracking = 0.5.sp))
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(Paper)
-                            .press("uttt_lobby") {
-                                activeRoomId = null
-                                view = UtttView.LOBBY
-                            }
-                            .padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("LOBBY", style = sans(900, 13.sp, Black, tracking = 0.5.sp))
+                        } else {
+                            localMatch = next
+                        }
                     }
                 }
-            } else {
-                Spacer(Modifier.height(2.dp))
+                if (menuOpen) {
+                    val roomNow = activeRoom
+                    if (roomNow != null && who in match.players) {
+                        BrandPill("Close match", fill = UtttPillMuted, ink = Brand.White) {
+                            GamesCloud.updateDocument(
+                                UTTT_COLLECTION,
+                                roomNow.id,
+                                mapOf("status" to "closed", "at" to System.currentTimeMillis()),
+                            )
+                            leaveToLobby()
+                        }
+                    }
+                    BrandPill("Leave", fill = UtttPillMuted, ink = Brand.White) { leaveToLobby() }
+                }
+                BrandPill("Menu", fill = UtttPillMuted, ink = Brand.White) { menuOpen = !menuOpen }
             }
         }
 
         val roomKey = activeRoomId
-        if (roomKey != null) {
+        if (roomKey != null && !menuOpen) {
             LiveReactionsHost(
                 roomKey = roomKey,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(end = 12.dp, bottom = 14.dp),
+                    .padding(start = 24.dp, bottom = 16.dp),
             )
         }
     }
 }
 
 @Composable
-private fun PlayerStripCard(
+private fun PlayerStatBare(
     label: String,
     mark: Int,
     boardsWon: Int,
-    isActive: Boolean,
-    isWinner: Boolean,
-    accent: Color,
-    modifier: Modifier = Modifier,
+    lit: Boolean,
+    alignEnd: Boolean,
 ) {
-    val fill = when {
-        isWinner -> UtttTargetGold
-        isActive -> accent
-        else -> Panel
-    }
-    val fg = if (isActive || isWinner) Black else Paper
-    val glyphColor = if (isActive || isWinner) Black else accent
+    val nameColor = if (lit) Brand.Orange else Brand.White
+    val glyphColor = if (mark == UltimateTttEngine.X) UtttXColor else UtttOColor
     Row(
-        modifier
-            .background(fill)
-            .border(1.5.dp, if (isWinner) UtttTargetGold else accent.copy(alpha = if (isActive) 1f else 0.55f))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Canvas(Modifier.size(18.dp)) {
-            if (mark == UltimateTttEngine.X) {
-                drawBoldX(Offset(2f, 2f), size.minDimension - 4f, glyphColor, stroke = 4.2f)
-            } else {
-                drawBoldO(Offset(size.width / 2f, size.height / 2f), size.minDimension / 2f - 2.5f, glyphColor, stroke = 3.8f)
+        if (!alignEnd) {
+            Canvas(Modifier.size(16.dp)) {
+                if (mark == UltimateTttEngine.X) {
+                    drawBoldX(Offset(1f, 1f), size.minDimension - 2f, glyphColor, stroke = 4.2f)
+                } else {
+                    drawBoldO(Offset(size.width / 2f, size.height / 2f), size.minDimension / 2f - 2.5f, glyphColor, stroke = 3.8f)
+                }
+            }
+            BasicText(label, style = brandType(900, 24.sp, nameColor), maxLines = 1)
+            BasicText("$boardsWon", style = brandType(900, 28.sp, nameColor), maxLines = 1)
+        } else {
+            BasicText("$boardsWon", style = brandType(900, 28.sp, nameColor), maxLines = 1)
+            BasicText(label, style = brandType(900, 24.sp, nameColor), maxLines = 1)
+            Canvas(Modifier.size(16.dp)) {
+                if (mark == UltimateTttEngine.X) {
+                    drawBoldX(Offset(1f, 1f), size.minDimension - 2f, glyphColor, stroke = 4.2f)
+                } else {
+                    drawBoldO(Offset(size.width / 2f, size.height / 2f), size.minDimension / 2f - 2.5f, glyphColor, stroke = 3.8f)
+                }
             }
         }
-        Column(Modifier.weight(1f)) {
-            BasicText(label, style = sans(900, 12.sp, fg), maxLines = 1)
-            BasicText(
-                if (isWinner) "WINNER" else if (isActive) "YOUR TURN" else "WAITING",
-                style = geo(700, 8.sp, fg.copy(alpha = 0.72f), tracking = 0.7.sp),
-                maxLines = 1,
-            )
-        }
-        BasicText(
-            "$boardsWon",
-            style = sans(900, 20.sp, fg),
-        )
-    }
-}
-
-@Composable
-private fun MiniFractalIcon(modifier: Modifier = Modifier) {
-    Canvas(modifier.background(Black).border(1.dp, Paper.copy(alpha = 0.35f))) {
-        val step = size.minDimension / 3f
-        for (k in 1..2) {
-            drawLine(Paper.copy(alpha = 0.7f), Offset(k * step, 0f), Offset(k * step, size.height), strokeWidth = 2f)
-            drawLine(Paper.copy(alpha = 0.7f), Offset(0f, k * step), Offset(size.width, k * step), strokeWidth = 2f)
-        }
-        // Highlight center sub-board
-        drawRect(UtttTargetGold.copy(alpha = 0.25f), Offset(step, step), Size(step, step))
-        drawRect(UtttTargetGold, Offset(step + 1.5f, step + 1.5f), Size(step - 3f, step - 3f), style = Stroke(2.5f))
-        // Mini X and O stamps
-        drawBoldX(Offset(step * 0.22f, step * 0.22f), step * 0.56f, UtttXColor, stroke = 3.2f)
-        drawBoldO(Offset(step * 2.5f, step * 2.5f), step * 0.28f, UtttOColor, stroke = 3f)
     }
 }
 

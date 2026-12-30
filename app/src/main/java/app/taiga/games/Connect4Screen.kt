@@ -1,6 +1,9 @@
 package app.taiga.games
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
@@ -60,9 +63,9 @@ private const val COL_CONNECT4 = "connect4"
 
 private enum class Connect4View { LOBBY, PLAY }
 
-private val C4_GOLD = Color(0xFFFFD60A)
-private val C4_BOARD_BG = Color(0xFF101012)
-private val C4_SLOT_BG = Color(0xFF050506)
+private val C4_GOLD = Brand.White
+private val C4_BOARD_BG = Brand.Charcoal
+private val C4_SLOT_BG = Brand.Black
 
 private fun c4DiscColor(idx: Int): Color = when (idx) {
     0 -> Orange
@@ -205,247 +208,59 @@ fun Connect4Screen(
     val activeRoom = rooms.firstOrNull { it.id == activeRoomId }
 
     if (view == Connect4View.LOBBY) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(Black)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // Swiss brutalist full-bleed poster slab
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Orange)
-                    .padding(horizontal = 20.dp, vertical = 22.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+        val vsBot = opponentPick == "BOT"
+        SetupPoster(
+            who = who,
+            word = "CONNECT 4",
+            players = (EXTENDED_PLAYERS.filter { it != who } + "BOT").map { p ->
+                Choice(p, p == opponentPick) { opponentPick = p }
+            },
+            modes = Connect4Engine.Mode.entries.map { m -> Choice(m.label, m == modePick) { modePick = m } },
+            settings = emptyList(),
+            levels = if (vsBot) {
+                Connect4Engine.BotLevel.entries.map { l -> Choice(l.label, l == botLevelPick) { botLevelPick = l } }
+            } else {
+                emptyList()
+            },
+            onBack = onBack,
+            offline = {
+                activeRoomId = null
+                localMatch = Connect4Engine.newMatch(
+                    mode = modePick,
+                    players = listOf(who, opponentPick),
+                    vsBot = vsBot,
+                    botLevel = botLevelPick,
+                )
+                view = Connect4View.PLAY
+            },
+            online = if (vsBot) null else ({
+                if (!onlineReady) {
+                    onRequestAuth()
+                } else if (!busyCreate) {
+                    busyCreate = true
+                    val m = Connect4Engine.newMatch(modePick, listOf(who, opponentPick))
+                    val id = "c4_${System.currentTimeMillis()}"
+                    GamesCloud.setDocument(COL_CONNECT4, id, c4ToDoc(who, m)) { err ->
+                        busyCreate = false
+                        if (err == null) {
+                            activeRoomId = id
+                            view = Connect4View.PLAY
+                        }
+                    }
+                }
+            }),
+            note = if (busyCreate) "Opening…" else "",
+            rooms = rooms.map { r ->
+                val state = if (r.match.isOver) "finished" else "${r.match.currentPlayer}'s turn"
+                SetupRoom(
+                    "${r.match.players.joinToString(" v ")} · ${r.match.mode.label} · $state",
+                    if (who in r.match.players) "JOIN" else "WATCH",
                 ) {
-                    BasicText("2 PLAYERS · 7×6 GRID", style = geo(700, 10.sp, Black, tracking = 1.sp))
-                    BasicText(
-                        "BACK",
-                        Modifier
-                            .background(Black)
-                            .press("c4_back", onBack)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = geo(700, 10.sp, Orange, tracking = 1.sp),
-                    )
+                    activeRoomId = r.id
+                    view = Connect4View.PLAY
                 }
-                Spacer(Modifier.height(14.dp))
-                BasicText("CONNECT", style = sans(900, 54.sp, Black, tracking = (-2.5).sp, line = 46.sp))
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BasicText("FOUR", style = sans(900, 54.sp, Black, tracking = (-2.5).sp, line = 46.sp))
-                    // Crisp mini graphic disc stack accent
-                    Row(
-                        Modifier.padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(Modifier.size(16.dp).background(Black))
-                        Box(Modifier.size(16.dp).background(C4_GOLD))
-                        Box(Modifier.size(16.dp).background(Paper))
-                        Box(Modifier.size(16.dp).background(Black))
-                    }
-                }
-            }
-
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                // Mode selector
-                BasicText("MODE", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Connect4Engine.Mode.entries.forEach { md ->
-                        val on = md == modePick
-                        val fill = if (on) (if (md == Connect4Engine.Mode.POPOUT) C4_GOLD else Orange) else Panel
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .background(fill)
-                                .border(1.dp, if (on) fill else Paper.copy(alpha = 0.16f))
-                                .press("c4_mode_${md.name}") { modePick = md }
-                                .padding(horizontal = 12.dp, vertical = 14.dp),
-                        ) {
-                            BasicText(
-                                md.label,
-                                style = sans(900, 15.sp, if (on) Black else Paper, tracking = 0.4.sp),
-                            )
-                            BasicText(
-                                md.subtitle,
-                                style = geo(700, 9.sp, if (on) Black.copy(alpha = 0.7f) else Mute, tracking = 0.8.sp),
-                            )
-                        }
-                    }
-                }
-
-                if (modePick == Connect4Engine.Mode.POPOUT) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Panel)
-                            .border(1.dp, C4_GOLD.copy(alpha = 0.55f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            "POP-OUT: On your turn, drop a disc OR pop one of your own bottom discs to collapse the column. Simultaneous 4-in-a-row goes to the popper!",
-                            style = sans(600, 12.sp, Paper.copy(alpha = 0.88f), line = 16.sp),
-                        )
-                    }
-                }
-
-                // Opponent picker
-                BasicText("OPPONENT ($who VS $opponentPick)", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    EXTENDED_PLAYERS.filter { it != who }.forEach { p ->
-                        val on = p == opponentPick
-                        Box(
-                            Modifier
-                                .background(if (on) Paper else Panel)
-                                .border(1.dp, if (on) Paper else Paper.copy(alpha = 0.18f))
-                                .press("c4_op_$p") { opponentPick = p }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            BasicText(p, style = sans(900, 13.sp, if (on) Black else Paper))
-                        }
-                    }
-                }
-
-                // Bot strength picker
-                BasicText("BOT LEVEL", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Connect4Engine.BotLevel.entries.forEach { lvl ->
-                        val on = lvl == botLevelPick
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .background(if (on) Mint else Panel)
-                                .border(1.dp, if (on) Mint else Paper.copy(alpha = 0.16f))
-                                .press("c4_lvl_${lvl.name}") { botLevelPick = lvl }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BasicText(
-                                lvl.label,
-                                style = geo(700, 10.sp, if (on) Black else Paper, tracking = 0.8.sp),
-                            )
-                        }
-                    }
-                }
-
-                // Play action slabs
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(Paper)
-                            .press("c4_local") {
-                                activeRoomId = null
-                                localMatch = Connect4Engine.newMatch(modePick, listOf(who, opponentPick), vsBot = false)
-                                view = Connect4View.PLAY
-                            }
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("↙ PASS & PLAY", style = sans(900, 13.sp, Black, tracking = 0.4.sp))
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(C4_GOLD)
-                            .press("c4_bot") {
-                                activeRoomId = null
-                                localMatch = Connect4Engine.newMatch(
-                                    mode = modePick,
-                                    players = listOf(who, "BOT"),
-                                    vsBot = true,
-                                    botLevel = botLevelPick,
-                                )
-                                view = Connect4View.PLAY
-                            }
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("VS BOT", style = sans(900, 13.sp, Black, tracking = 0.4.sp))
-                    }
-                }
-
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Orange)
-                        .press("c4_online") {
-                            if (!onlineReady) {
-                                onRequestAuth()
-                                return@press
-                            }
-                            if (busyCreate) return@press
-                            busyCreate = true
-                            val m = Connect4Engine.newMatch(modePick, listOf(who, opponentPick))
-                            val id = "c4_${System.currentTimeMillis()}"
-                            GamesCloud.setDocument(COL_CONNECT4, id, c4ToDoc(who, m)) { err ->
-                                busyCreate = false
-                                if (err == null) {
-                                    activeRoomId = id
-                                    view = Connect4View.PLAY
-                                }
-                            }
-                        }
-                        .padding(vertical = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(
-                        if (!onlineReady) "SIGN IN FOR ONLINE ↗" else if (busyCreate) "OPENING…" else "HOST ONLINE ↗",
-                        style = sans(900, 14.sp, Black, tracking = 0.6.sp),
-                    )
-                }
-
-                if (rooms.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    BasicText("LIVE ROOMS (${rooms.size})", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                    rooms.forEach { r ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Panel)
-                                .border(1.dp, Paper.copy(alpha = 0.14f))
-                                .press("c4j_${r.id}") {
-                                    activeRoomId = r.id
-                                    view = Connect4View.PLAY
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                BasicText(
-                                    r.match.players.joinToString(" VS "),
-                                    style = sans(800, 14.sp, Paper),
-                                )
-                                BasicText(
-                                    "${r.match.mode.label} · ${if (r.match.isOver) "FINISHED" else "${r.match.currentPlayer}'S TURN"}",
-                                    style = geo(700, 9.sp, if (r.match.mode == Connect4Engine.Mode.POPOUT) C4_GOLD else Mint),
-                                )
-                            }
-                            BasicText(
-                                if (who in r.match.players) "JOIN ↗" else "WATCH",
-                                style = geo(700, 10.sp, Orange),
-                            )
-                        }
-                    }
-                }
-            }
-        }
+            },
+        )
         return
     }
 
@@ -586,10 +401,16 @@ fun Connect4Screen(
         else -> c4DiscColor(match.turnIdx)
     }
 
+    var menuOpen by remember { mutableStateOf(false) }
+    fun leave() {
+        activeRoomId = null
+        view = Connect4View.LOBBY
+    }
+
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF070708))
+            .background(Brand.Black)
             .graphicsLayer {
                 translationX = sin(clock * 70f) * shakePx
                 translationY = cos(clock * 55f) * shakePx * 0.65f
@@ -600,141 +421,35 @@ fun Connect4Screen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Header bar
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(
-                    "BACK",
-                    Modifier
-                        .background(Panel)
-                        .border(1.dp, Paper.copy(alpha = 0.2f))
-                        .press("c4_exit") {
-                            activeRoomId = null
-                            view = Connect4View.LOBBY
-                        }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    style = geo(700, 9.sp, Paper, tracking = 1.sp),
-                )
-                BasicText(
-                    flashBanner ?: match.lastNote,
-                    style = geo(
-                        700,
-                        10.sp,
-                        if (match.winnerIdx != null || flashBanner != null) C4_GOLD else activeColor,
-                        tracking = 0.7.sp,
-                    ),
-                    maxLines = 1,
-                )
-                if (activeRoom != null && who in match.players) {
-                    BasicText(
-                        "CLOSE",
-                        Modifier
-                            .background(Orange)
-                            .press("c4_close") {
-                                GamesCloud.updateDocument(
-                                    COL_CONNECT4,
-                                    activeRoom.id,
-                                    mapOf("status" to "closed", "at" to System.currentTimeMillis()),
-                                )
-                                activeRoomId = null
-                                view = Connect4View.LOBBY
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        style = geo(700, 9.sp, Black, tracking = 0.8.sp),
-                    )
-                } else {
-                    BasicText(
-                        match.mode.label,
-                        Modifier
-                            .background(Panel)
-                            .border(1.dp, Paper.copy(alpha = 0.14f))
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        style = geo(700, 9.sp, if (match.mode == Connect4Engine.Mode.POPOUT) C4_GOLD else Mute, tracking = 0.8.sp),
-                    )
-                }
-            }
-
-            // Player scoreboard slabs
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Whose turn: their name is orange.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 match.players.forEachIndexed { idx, p ->
-                    val isNow = idx == match.turnIdx && !match.isOver
-                    val isWinner = idx == match.winnerIdx
-                    val col = c4DiscColor(idx)
-                    val filled = isNow || isWinner
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .background(if (filled) col else Panel)
-                            .border(
-                                width = if (filled) 2.dp else 1.dp,
-                                color = if (filled) col else Paper.copy(alpha = 0.16f),
-                            )
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(12.dp)
-                                    .background(if (filled) Black else col),
-                            )
-                            Column {
-                                BasicText(
-                                    p,
-                                    style = sans(900, 14.sp, if (filled) Black else Paper),
-                                    maxLines = 1,
-                                )
-                                BasicText(
-                                    when {
-                                        isWinner -> "WINNER"
-                                        isNow && isOnline && p != who -> "THINKING"
-                                        isNow -> "TO MOVE"
-                                        else -> "WAIT"
-                                    },
-                                    style = geo(700, 8.sp, if (filled) Black.copy(alpha = 0.7f) else Mute, tracking = 0.8.sp),
-                                )
-                            }
-                        }
-                        BasicText(
-                            "${match.discCount(idx)}",
-                            style = sans(900, 20.sp, if (filled) Black else col),
-                        )
+                    val lit = (idx == match.turnIdx && !match.isOver) || idx == match.winnerIdx
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(c4DiscColor(idx)))
+                        BasicText(p, style = brandType(900, 28.sp, if (lit) Brand.Orange else Brand.White), maxLines = 1)
                     }
                 }
             }
+            BasicText(flashBanner ?: match.lastNote, style = brandType(700, 14.sp, Brand.White), maxLines = 2)
 
-            Spacer(Modifier.weight(0.5f))
+            Spacer(Modifier.weight(1f))
 
-            // Top column drop indicator rail
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp),
-            ) {
+            // Column drop rail
+            Row(Modifier.fillMaxWidth()) {
                 for (c in 0 until Connect4Engine.COLS) {
                     val legal = !match.isOver && myTurn && !animating && Connect4Engine.canDrop(match, c)
-                    val isPreview = c == previewCol && legal
                     Box(
-                        Modifier
-                            .weight(1f)
-                            .height(28.dp)
-                            .press("c4_top_$c") {
-                                if (legal) executeMove(Connect4Engine.Move(c, isPop = false))
-                            },
+                        Modifier.weight(1f).height(32.dp).press("c4_top_$c") {
+                            if (legal) executeMove(Connect4Engine.Move(c, isPop = false))
+                        },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (isPreview) {
-                            Canvas(Modifier.size(20.dp)) {
+                        if (c == previewCol && legal) {
+                            Canvas(Modifier.size(24.dp)) {
                                 drawConnect4Disc(
                                     center = Offset(size.width / 2f, size.height / 2f),
                                     radius = size.minDimension * 0.44f,
@@ -742,8 +457,6 @@ fun Connect4Screen(
                                     highlight = true,
                                 )
                             }
-                        } else if (legal) {
-                            BasicText("▼", style = geo(700, 9.sp, activeColor.copy(alpha = 0.45f)))
                         }
                     }
                 }
@@ -754,15 +467,8 @@ fun Connect4Screen(
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(Connect4Engine.COLS.toFloat() / Connect4Engine.ROWS.toFloat())
-                    .background(C4_BOARD_BG)
-                    .border(
-                        width = 2.dp,
-                        color = when {
-                            match.winnerIdx != null -> C4_GOLD
-                            match.isDraw -> Mute
-                            else -> activeColor.copy(alpha = 0.85f)
-                        },
-                    ),
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(C4_BOARD_BG),
             ) {
                 val activeDrop = dropAnim
                 val activePop = popAnim
@@ -914,92 +620,61 @@ fun Connect4Screen(
                 }
             }
 
-            // Pop-Out bottom ejector rail
             if (match.mode == Connect4Engine.Mode.POPOUT) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (c in 0 until Connect4Engine.COLS) {
                         val poppable = !match.isOver && myTurn && !animating && Connect4Engine.canPop(match, c)
-                        val fill = if (poppable) activeColor else Panel
-                        val fg = if (poppable) Black else Mute.copy(alpha = 0.35f)
                         Box(
                             Modifier
                                 .weight(1f)
-                                .background(fill)
-                                .border(1.dp, if (poppable) activeColor else Paper.copy(alpha = 0.12f))
-                                .press("c4_pop_$c") {
-                                    if (poppable) executeMove(Connect4Engine.Move(c, isPop = true))
-                                }
+                                .clip(CircleShape)
+                                .background(if (poppable) Brand.White else Brand.Charcoal)
+                                .press("c4_pop_$c") { if (poppable) executeMove(Connect4Engine.Move(c, isPop = true)) }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            BasicText("POP", style = geo(700, 8.sp, fg, tracking = 0.5.sp), maxLines = 1)
+                            BasicText("Pop", style = brandType(900, 11.sp, Brand.Black), maxLines = 1)
                         }
                     }
                 }
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Panel)
-                        .border(1.dp, Paper.copy(alpha = 0.1f))
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val tip = when {
-                        match.isOver -> "MATCH COMPLETE"
-                        !myTurn -> "WAITING FOR ${match.currentPlayer}…"
-                        else -> "TAP ANY COLUMN TO DROP"
-                    }
-                    BasicText(tip, style = geo(700, 9.sp, Mute, tracking = 1.sp))
-                }
             }
 
-            Spacer(Modifier.weight(0.5f))
+            Spacer(Modifier.weight(1f))
 
-            if (match.isOver) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(if (match.winnerIdx != null) c4DiscColor(match.winnerIdx) else Mint)
-                            .press("c4_rematch") {
-                                val next = Connect4Engine.newMatch(
-                                    mode = match.mode,
-                                    players = match.players,
-                                    vsBot = match.vsBot,
-                                    botLevel = match.botLevel,
-                                )
-                                if (activeRoom != null) {
-                                    val id = "c4_${System.currentTimeMillis()}"
-                                    GamesCloud.setDocument(COL_CONNECT4, id, c4ToDoc(who, next)) { err ->
-                                        if (err == null) activeRoomId = id
-                                    }
-                                } else {
-                                    localMatch = next
-                                }
+            // Back and close live in the menu.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                if (match.isOver) {
+                    BrandPill("Play again", fill = Brand.Orange, ink = Brand.Black) {
+                        val next = Connect4Engine.newMatch(
+                            mode = match.mode,
+                            players = match.players,
+                            vsBot = match.vsBot,
+                            botLevel = match.botLevel,
+                        )
+                        if (activeRoom != null) {
+                            val id = "c4_${System.currentTimeMillis()}"
+                            GamesCloud.setDocument(COL_CONNECT4, id, c4ToDoc(who, next)) { err ->
+                                if (err == null) activeRoomId = id
                             }
-                            .padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("PLAY AGAIN", style = sans(900, 13.sp, Black))
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(Paper)
-                            .press("c4_lobby") {
-                                activeRoomId = null
-                                view = Connect4View.LOBBY
-                            }
-                            .padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("LOBBY", style = sans(900, 13.sp, Black))
+                        } else {
+                            localMatch = next
+                        }
                     }
                 }
+                if (menuOpen) {
+                    if (activeRoom != null && who in match.players) {
+                        BrandPill("Close match", fill = Brand.Charcoal) {
+                            GamesCloud.updateDocument(
+                                COL_CONNECT4,
+                                activeRoom.id,
+                                mapOf("status" to "closed", "at" to System.currentTimeMillis()),
+                            )
+                            leave()
+                        }
+                    }
+                    BrandPill("Leave", fill = Brand.Charcoal) { leave() }
+                }
+                BrandPill("Menu", fill = Brand.Charcoal) { menuOpen = !menuOpen }
             }
         }
 
@@ -1008,9 +683,9 @@ fun Connect4Screen(
             LiveReactionsHost(
                 roomKey = roomKey,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(end = 12.dp, bottom = 14.dp),
+                    .padding(start = 12.dp, bottom = 14.dp),
             )
         }
     }

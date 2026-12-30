@@ -2,8 +2,8 @@ package app.taiga.games
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +37,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+
+private val WordSecondaryPill = Color(0xFF2E2E2E)
+private val WordMutedInk = Color(0xFF767676)
 
 private val DAILY_WORDS = listOf(
     "CHALK", "BREAK", "SLATE", "CATCH", "STUMP", "BOARD", "DICEY", "FRAME",
@@ -68,7 +71,6 @@ private fun evalGuess(guess: String, answer: String): List<TileState> {
 
 @Composable
 fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
     val ctx = LocalContext.current
     val dayKey = remember { LocalDate.now().toString() }
     val answer = remember(dayKey) {
@@ -78,8 +80,26 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
     var guesses by remember { mutableStateOf<List<String>>(emptyList()) }
     var current by remember { mutableStateOf("") }
     var friendProgress by remember { mutableStateOf<Map<String, Live.WordProgress>>(emptyMap()) }
+    var menuOpen by remember { mutableStateOf(false) }
     val won = guesses.any { it == answer }
     val lost = !won && guesses.size >= 6
+
+    BackHandler {
+        if (menuOpen) menuOpen = false else onBack()
+    }
+
+    // Track best known state per key for clean visual feedback.
+    val keyStates = remember(guesses, answer) {
+        val best = mutableMapOf<Char, TileState>()
+        guesses.forEach { g ->
+            evalGuess(g, answer).forEachIndexed { i, st ->
+                val ch = g[i]
+                val prev = best[ch]
+                if (prev == null || st.ordinal > prev.ordinal) best[ch] = st
+            }
+        }
+        best
+    }
 
     // Live guess counts only — never sends or receives letters.
     DisposableEffect(dayKey, onlineReady) {
@@ -114,52 +134,79 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }) {
+    Box(Modifier.fillMaxSize().background(Brand.Black).pointerInput(Unit) { detectTapGestures { } }) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(18.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    BasicText("DAILY WORD", style = sans(800, 12.sp, Orange, tracking = 1.2.sp))
-                    BasicText(dayKey, style = geo(600, 10.sp, Mute))
+            // In play: no game title, no navigation arrows. Back lives in the menu pill.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BasicText(
+                        "${guesses.size}/6",
+                        style = brandType(900, 22.sp, if (won) Brand.Orange else Brand.White),
+                    )
+                    BasicText(dayKey, style = brandType(700, 13.sp, WordMutedInk))
                 }
-                Pill("BACK", Paper, Black, onTap = onBack)
+                BrandPill(
+                    label = if (menuOpen) "CLOSE" else "MENU",
+                    fill = if (menuOpen) Brand.Orange else WordSecondaryPill,
+                    ink = if (menuOpen) Brand.Black else Brand.White,
+                ) { menuOpen = !menuOpen }
             }
+            if (menuOpen) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth().background(Brand.Charcoal).padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BrandPill("RESUME", fill = Brand.Orange, ink = Brand.Black) { menuOpen = false }
+                    BrandPill("BACK", fill = Brand.Black, ink = Brand.White) { onBack() }
+                }
+            }
+
             val others = friendProgress.entries.filter { it.key != who }.sortedBy { it.key }
             if (others.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     others.forEach { (name, wp) ->
                         val label = when {
-                            wp.won -> "$name ✓${wp.count}"
-                            wp.done -> "$name ×6"
+                            wp.won -> "$name ${wp.count}/6"
+                            wp.done -> "$name OUT"
                             else -> "$name ${wp.count}/6"
                         }
                         val accent = when {
-                            wp.won -> Mint
-                            wp.done -> Orange
-                            else -> Mute
+                            wp.won -> Brand.Orange
+                            wp.done -> WordMutedInk
+                            else -> Brand.White
                         }
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Panel)
-                                .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            BasicText(label, style = geo(700, 9.sp, accent, tracking = 0.5.sp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            BasicText(label, style = brandType(700, 13.sp, accent))
+                            if (!wp.done) {
+                                Spacer(Modifier.width(5.dp))
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(Brand.Orange))
+                            }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
 
-            // 6x5 grid
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(0.86f)) {
+            // 6x5 flat board (strictly Orange / White / Charcoal / Black)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(0.88f)) {
                 for (r in 0 until 6) {
                     val word = when {
                         r < guesses.size -> guesses[r]
@@ -170,53 +217,56 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         for (c in 0 until 5) {
                             val ch = word.getOrNull(c)?.toString() ?: ""
-                            val bg = when (states[c]) {
-                                TileState.CORRECT -> Mint
-                                TileState.PRESENT -> Peach
-                                TileState.ABSENT -> Color(0xFF282826)
-                                TileState.EMPTY -> Panel
+                            val st = states[c]
+                            val bg = when (st) {
+                                TileState.CORRECT -> Brand.Orange
+                                TileState.PRESENT -> Brand.White
+                                TileState.ABSENT -> Brand.Charcoal
+                                TileState.EMPTY -> Brand.Black
                             }
-                            val fg = when (states[c]) {
-                                TileState.CORRECT, TileState.PRESENT -> Black
-                                else -> Paper
+                            val fg = when (st) {
+                                TileState.CORRECT, TileState.PRESENT -> Brand.Black
+                                TileState.ABSENT -> WordMutedInk
+                                TileState.EMPTY -> Brand.White
                             }
                             Box(
-                                Modifier.weight(1f).aspectRatio(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(bg)
-                                    .border(
-                                        1.dp,
-                                        if (ch.isNotEmpty() && states[c] == TileState.EMPTY) Paper.copy(alpha = 0.55f)
-                                        else Paper.copy(alpha = 0.12f),
-                                        RoundedCornerShape(10.dp),
-                                    ),
+                                Modifier.weight(1f).aspectRatio(1f).background(bg),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                BasicText(ch, style = sans(900, 24.sp, fg))
+                                BasicText(ch, style = brandType(900, 26.sp, fg))
+                                if (st == TileState.EMPTY) {
+                                    Box(
+                                        Modifier.align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(if (ch.isNotEmpty()) 3.dp else 2.dp)
+                                            .background(if (ch.isNotEmpty()) Brand.White else WordSecondaryPill),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             if (won || lost) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Panel)
-                        .border(1.dp, if (won) Mint else Orange, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                BasicText(
+                    if (won) "Solved in ${guesses.size}." else "Answer: $answer",
+                    style = brandType(900, 26.sp, if (won) Brand.Orange else Brand.White),
+                )
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText(
-                        if (won) "Solved in ${guesses.size}." else "Answer: $answer",
-                        style = sans(800, 15.sp, if (won) Mint else Orange),
-                    )
+                    LegendDot(Brand.Orange, "EXACT")
+                    LegendDot(Brand.White, "IN WORD")
+                    LegendDot(Brand.Charcoal, "MISS")
                 }
             }
             Spacer(Modifier.weight(1f))
 
-            // On-screen keyboard
+            // On-screen keyboard: fully rounded pills only
             val rows = listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")
             rows.forEachIndexed { rIdx, row ->
                 Row(
@@ -225,32 +275,51 @@ fun DailyWordScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                 ) {
                     if (rIdx == 2) {
                         Box(
-                            Modifier.weight(1.4f).height(46.dp).clip(RoundedCornerShape(10.dp)).background(Orange)
+                            Modifier.weight(1.45f).height(46.dp).clip(CircleShape).background(Brand.Orange)
                                 .pointerInput(Unit) { detectTapGestures { submit() } },
                             contentAlignment = Alignment.Center,
-                        ) { BasicText("GO", style = sans(800, 11.sp, Black)) }
+                        ) { BasicText("GO", style = brandType(900, 13.sp, Brand.Black), maxLines = 1, softWrap = false) }
                     }
                     row.forEach { ch ->
+                        val ks = keyStates[ch]
+                        val kBg = when (ks) {
+                            TileState.CORRECT -> Brand.Orange
+                            TileState.PRESENT -> Brand.White
+                            TileState.ABSENT -> Brand.Charcoal
+                            else -> WordSecondaryPill
+                        }
+                        val kFg = when (ks) {
+                            TileState.CORRECT, TileState.PRESENT -> Brand.Black
+                            TileState.ABSENT -> WordMutedInk
+                            else -> Brand.White
+                        }
                         Box(
-                            Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(10.dp)).background(Panel)
-                                .border(1.dp, Paper.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+                            Modifier.weight(1f).height(46.dp).clip(CircleShape).background(kBg)
                                 .pointerInput(ch) {
                                     detectTapGestures {
                                         if (!won && !lost && current.length < 5) current += ch
                                     }
                                 },
                             contentAlignment = Alignment.Center,
-                        ) { BasicText(ch.toString(), style = sans(800, 13.sp, Paper)) }
+                        ) { BasicText(ch.toString(), style = brandType(900, 13.sp, kFg), maxLines = 1, softWrap = false) }
                     }
                     if (rIdx == 2) {
                         Box(
-                            Modifier.weight(1.4f).height(46.dp).clip(RoundedCornerShape(10.dp)).background(Paper.copy(alpha = 0.2f))
+                            Modifier.weight(1.45f).height(46.dp).clip(CircleShape).background(Brand.White)
                                 .pointerInput(Unit) { detectTapGestures { if (current.isNotEmpty()) current = current.dropLast(1) } },
                             contentAlignment = Alignment.Center,
-                        ) { BasicText("DEL", style = sans(800, 11.sp, Paper)) }
+                        ) { BasicText("DEL", style = brandType(900, 13.sp, Brand.Black), maxLines = 1, softWrap = false) }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        BasicText(label, style = brandType(700, 13.sp, WordMutedInk))
     }
 }

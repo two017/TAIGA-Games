@@ -59,10 +59,10 @@ val BrandOrange = Color(0xFFF03222)
 val BrandStone = Color(0xFF8C8D88)
 val FeltGreen = Color(0xFF0E5A3E)
 
-val Black = BrandBlack
-val Panel = Color(0xFF171717)
-val Paper = BrandPaper
-val Orange = BrandOrange
+val Black = Brand.Black
+val Panel = Brand.Charcoal
+val Paper = Brand.White
+val Orange = Brand.Orange
 val Stone = BrandStone
 val Mute = BrandStone
 val Teal = Color(0xFF24555A)
@@ -164,15 +164,13 @@ fun Pill(
 ) {
     val haptic = LocalHapticFeedback.current
     val isAccent = fill == Orange
-    val bg = if (isAccent) Black.copy(alpha = 0.80f) else fill.copy(alpha = 0.90f)
-    val fg = if (isAccent) Paper else ink
-    val edge = if (isAccent) Orange.copy(alpha = 0.85f) else Black.copy(alpha = 0.18f)
+    val bg = fill
+    val fg = if (isAccent) Black else ink
     Box(
         modifier
             .height(44.dp)
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .border(1.dp, edge, RoundedCornerShape(50))
             .pointerInput(onTap) {
                 detectTapGestures {
                     haptic.performHapticFeedback(Hx.tick)
@@ -182,7 +180,7 @@ fun Pill(
             .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(label, style = sans(800, 11.sp, fg, tracking = 1.1.sp), maxLines = 1, softWrap = false)
+        BasicText(label, style = brandType(900, 12.sp, fg), maxLines = 1, softWrap = false)
     }
 }
 

@@ -25,12 +25,12 @@ import kotlin.math.hypot
 
 @Composable
 fun PoolScoreboard(match: Pool3DRules.MatchState, balls: List<Pool3D.Ball>, note: String) {
-    val shape = RoundedCornerShape(14.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         match.players.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 row.forEach { p ->
                     val turn = p == match.currentPlayer && match.winner == null
+                    val ink = if (turn) Orange else Paper
                     val left = balls.filter { b ->
                         b.status == Pool3D.BallStatus.ON_TABLE && when (match.groups[p]) {
                             Pool3DRules.Group.SOLIDS -> b.id in 1..7
@@ -38,20 +38,15 @@ fun PoolScoreboard(match: Pool3DRules.MatchState, balls: List<Pool3D.Ball>, note
                             else -> b.id in match.assignedBalls[p].orEmpty()
                         }
                     }.map { it.id }.sorted()
-                    Column(
-                        Modifier.weight(1f).clip(shape)
-                            .background(Panel.copy(alpha = if (turn) 0.90f else 0.68f))
-                            .border(if (turn) 2.dp else 1.dp, if (turn) Orange else Paper.copy(alpha = 0.16f), shape)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        BasicText(p, style = sans(800, 12.sp, if (turn) Orange else Paper), maxLines = 1)
-                        BasicText(Pool3DRules.labelForPlayer(match, p), style = geo(700, 10.sp, Paper), maxLines = 1)
-                        if (left.isNotEmpty()) BasicText(left.joinToString(" "), style = geo(700, 9.sp, Mute), maxLines = 1)
+                    Column {
+                        BasicText(p, style = brandType(900, 24.sp, ink), maxLines = 1)
+                        BasicText(Pool3DRules.labelForPlayer(match, p), style = brandType(700, 11.sp, ink), maxLines = 1)
+                        if (left.isNotEmpty()) BasicText(left.joinToString("  "), style = brandType(700, 11.sp, Paper), maxLines = 1)
                     }
                 }
             }
         }
-        if (note.isNotEmpty()) BasicText(note, style = geo(700, 10.sp, if ("AIMING" in note) Mint else Paper, tracking = 0.6.sp))
+        if (note.isNotEmpty()) BasicText(note, style = brandType(700, 13.sp, Paper))
     }
 }
 
