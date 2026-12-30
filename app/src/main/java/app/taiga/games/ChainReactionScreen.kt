@@ -168,164 +168,56 @@ fun ChainReactionScreen(
     val activeRoom = rooms.firstOrNull { it.id == activeRoomId }
 
     if (view == ChainView.LOBBY) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(Color(0xFF000000))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // Brutalist full-bleed header slab matching user's poster language
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF28E09B))
-                    .padding(horizontal = 20.dp, vertical = 22.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    BasicText("2–5 PLAYERS · CHAOS", style = geo(700, 10.sp, Color(0xFF0B0B0B), tracking = 1.sp))
-                    BasicText(
-                        "BACK",
-                        Modifier.background(Color(0xFF0B0B0B)).press("cr_back", onBack).padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = geo(700, 10.sp, Color(0xFF28E09B), tracking = 1.sp),
-                    )
+        val vsBot = "BOT" in selectedSeats
+        val seats = (listOf(who) + selectedSeats.filter { it != who }).take(5)
+        SetupPoster(
+            who = who,
+            word = "CHAIN",
+            players = (EXTENDED_PLAYERS.filter { it != who } + "BOT").map { p ->
+                Choice(p, p in selectedSeats) {
+                    selectedSeats = when {
+                        p == "BOT" -> setOf(who, "BOT")
+                        p !in selectedSeats -> selectedSeats - "BOT" + p
+                        selectedSeats.size > 2 -> selectedSeats - p
+                        else -> selectedSeats
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
-                BasicText("CHAIN", style = sans(900, 54.sp, Color(0xFF0B0B0B), tracking = (-2.5).sp, line = 46.sp))
-                BasicText("REACTION", style = sans(900, 54.sp, Color(0xFF0B0B0B), tracking = (-2.5).sp, line = 46.sp))
-            }
-
-            // Grid size selector slab
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                BasicText("GRID", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChainReactionEngine.BoardSize.entries.forEach { sz ->
-                        val on = sz == sizePick
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .background(if (on) Color(0xFF28E09B) else Panel)
-                                .border(1.dp, if (on) Color(0xFF28E09B) else Paper.copy(alpha = 0.16f))
-                                .press("sz_${sz.name}") { sizePick = sz }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BasicText("${sz.name}  ${sz.label}", style = geo(700, 10.sp, if (on) Color(0xFF0B0B0B) else Paper, tracking = 0.6.sp))
+            },
+            modes = ChainReactionEngine.BoardSize.entries.map { z -> Choice("${z.name} ${z.label}", z == sizePick) { sizePick = z } },
+            settings = emptyList(),
+            onBack = onBack,
+            offline = {
+                activeRoomId = null
+                localMatch = ChainReactionEngine.newMatch(sizePick, seats, vsBot = vsBot)
+                view = ChainView.PLAY
+            },
+            online = if (vsBot) null else ({
+                if (!onlineReady) {
+                    onRequestAuth()
+                } else if (!busyCreate) {
+                    busyCreate = true
+                    val m = ChainReactionEngine.newMatch(sizePick, seats)
+                    val id = "cr_${System.currentTimeMillis()}"
+                    GamesCloud.setDocument(GamesCloud.COL_CHAIN_RX, id, chainToDoc(who, m)) { err ->
+                        busyCreate = false
+                        if (err == null) {
+                            activeRoomId = id
+                            view = ChainView.PLAY
                         }
                     }
                 }
-
-                BasicText("WHO'S IN (${selectedSeats.size}/5)", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EXTENDED_PLAYERS.forEach { p ->
-                        val on = p in selectedSeats
-                        val idx = selectedSeats.indexOf(p)
-                        val accent = if (on) chainColor(idx) else Panel
-                        Box(
-                            Modifier
-                                .background(if (on) accent else Panel)
-                                .border(1.dp, if (on) accent else Paper.copy(alpha = 0.2f))
-                                .press("cp_$p") {
-                                    selectedSeats = if (on) {
-                                        if (selectedSeats.size > 2) selectedSeats - p else selectedSeats
-                                    } else {
-                                        selectedSeats + p
-                                    }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            BasicText(p, style = sans(900, 13.sp, if (on) Color(0xFF0B0B0B) else Paper))
-                        }
-                    }
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(Paper)
-                            .press("cr_local") {
-                                activeRoomId = null
-                                localMatch = ChainReactionEngine.newMatch(sizePick, selectedSeats.toList(), vsBot = false)
-                                view = ChainView.PLAY
-                            }
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("↙ PASS & PLAY", style = sans(900, 13.sp, Color(0xFF0B0B0B), tracking = 0.4.sp))
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(Color(0xFFFF4D00))
-                            .press("cr_bot") {
-                                activeRoomId = null
-                                localMatch = ChainReactionEngine.newMatch(sizePick, listOf(who, "BOT"), vsBot = true)
-                                view = ChainView.PLAY
-                            }
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("VS BOT", style = sans(900, 13.sp, Color(0xFF0B0B0B), tracking = 0.4.sp))
-                    }
-                }
-
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF28E09B))
-                        .press("cr_online") {
-                            if (!onlineReady) { onRequestAuth(); return@press }
-                            if (busyCreate) return@press
-                            busyCreate = true
-                            val list = (listOf(who) + selectedSeats.filter { it != who }).take(5)
-                            val m = ChainReactionEngine.newMatch(sizePick, list)
-                            val id = "cr_${System.currentTimeMillis()}"
-                            GamesCloud.setDocument(GamesCloud.COL_CHAIN_RX, id, chainToDoc(who, m)) { err ->
-                                busyCreate = false
-                                if (err == null) {
-                                    activeRoomId = id
-                                    view = ChainView.PLAY
-                                }
-                            }
-                        }
-                        .padding(vertical = 16.dp),
-                    contentAlignment = Alignment.Center,
+            }),
+            note = if (busyCreate) "Opening…" else "",
+            rooms = rooms.map { r ->
+                SetupRoom(
+                    "${r.match.players.joinToString(" v ")} · ${r.match.currentPlayer}'s turn",
+                    if (who in r.match.players) "JOIN" else "WATCH",
                 ) {
-                    BasicText(
-                        if (!onlineReady) "SIGN IN FOR ONLINE ↗" else if (busyCreate) "OPENING…" else "HOST ONLINE ↗",
-                        style = sans(900, 14.sp, Color(0xFF0B0B0B), tracking = 0.6.sp),
-                    )
+                    activeRoomId = r.id
+                    view = ChainView.PLAY
                 }
-
-                if (rooms.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    BasicText("LIVE ROOMS (${rooms.size})", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                    rooms.forEach { r ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Panel)
-                                .border(1.dp, Paper.copy(alpha = 0.12f))
-                                .press("crj_${r.id}") {
-                                    activeRoomId = r.id
-                                    view = ChainView.PLAY
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                BasicText(r.match.players.joinToString(" · "), style = sans(800, 14.sp, Paper))
-                                BasicText("${r.match.size.label} · ${r.match.currentPlayer}'S TURN", style = geo(700, 9.sp, Color(0xFF28E09B)))
-                            }
-                            BasicText(if (who in r.match.players) "JOIN ↗" else "WATCH", style = geo(700, 10.sp, Color(0xFFFF4D00)))
-                        }
-                    }
-                }
-            }
-        }
+            },
+        )
         return
     }
 
@@ -416,13 +308,14 @@ fun ChainReactionScreen(
         }
     }
 
+    var menuOpen by remember { mutableStateOf(false) }
     val drawGrid = animGrid ?: match.grid
     val activeColor = chainColor(match.turnIdx)
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF070708))
+            .background(Brand.Black)
             .graphicsLayer {
                 translationX = sin(clock * 68f) * shakePx
                 translationY = cos(clock * 54f) * shakePx * 0.7f
@@ -436,67 +329,33 @@ fun ChainReactionScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Header row
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    "BACK",
-                    Modifier.background(Panel).border(1.dp, Paper.copy(alpha = 0.2f)).press("cr_exit") {
-                        activeRoomId = null
-                        view = ChainView.LOBBY
-                    }.padding(horizontal = 12.dp, vertical = 7.dp),
-                    style = geo(700, 9.sp, Paper, tracking = 1.sp),
-                )
-                BasicText(
-                    if (match.winnerIdx != null) "${match.players[match.winnerIdx]} WINS!" else match.lastNote,
-                    style = geo(700, 10.sp, if (match.winnerIdx != null) Color(0xFFFFD60A) else activeColor, tracking = 0.6.sp),
-                    maxLines = 1,
-                )
-                if (activeRoom != null && who in match.players) {
-                    BasicText(
-                        "CLOSE",
-                        Modifier.background(Color(0xFFFF4D00)).press("cr_close") {
-                            GamesCloud.updateDocument(GamesCloud.COL_CHAIN_RX, activeRoom.id, mapOf("status" to "closed", "at" to System.currentTimeMillis()))
-                            activeRoomId = null
-                            view = ChainView.LOBBY
-                        }.padding(horizontal = 10.dp, vertical = 7.dp),
-                        style = geo(700, 9.sp, Color(0xFF0B0B0B), tracking = 0.8.sp),
-                    )
-                } else {
-                    Spacer(Modifier.size(40.dp))
-                }
-            }
-
-            // Player orb counter strip
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                match.players.forEachIndexed { idx, p ->
-                    val alive = idx !in match.eliminated
-                    val isNow = idx == match.turnIdx && match.winnerIdx == null
-                    val col = chainColor(idx)
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .background(if (isNow) col else Panel)
-                            .border(1.dp, if (alive) col.copy(alpha = 0.7f) else Paper.copy(alpha = 0.1f))
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicText(p, style = sans(900, 10.sp, if (isNow) Color(0xFF0B0B0B) else if (alive) col else Mute), maxLines = 1)
-                        BasicText(
-                            if (alive) "${match.orbCount(idx)}" else "×",
-                            style = geo(700, 10.sp, if (isNow) Color(0xFF0B0B0B) else if (alive) Paper else Mute),
-                        )
+            // Whose turn: their name is orange.
+            match.players.chunked(3).forEachIndexed { line, names ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    names.forEachIndexed { i, p ->
+                        val idx = line * 3 + i
+                        val alive = idx !in match.eliminated
+                        val lit = (idx == match.turnIdx && match.winnerIdx == null) || idx == match.winnerIdx
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(chainColor(idx)))
+                            BasicText(p, style = brandType(900, 22.sp, if (lit) Brand.Orange else if (alive) Brand.White else Mute), maxLines = 1)
+                        }
                     }
                 }
             }
+            BasicText(
+                if (match.winnerIdx != null) "${match.players[match.winnerIdx]} wins!" else match.lastNote,
+                style = brandType(700, 13.sp),
+                maxLines = 1,
+            )
 
             // Interactive animated grid Canvas
             Box(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(Color(0xFF0B0B0C))
-                    .border(2.dp, if (match.winnerIdx != null) Color(0xFFFFD60A) else activeColor.copy(alpha = 0.85f)),
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Brand.Charcoal),
             ) {
                 val sz = match.size
                 Canvas(
@@ -597,34 +456,35 @@ fun ChainReactionScreen(
                 }
             }
 
-            if (match.winnerIdx != null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier.weight(1f).background(Color(0xFF28E09B)).press("cr_rematch") {
-                            val next = ChainReactionEngine.newMatch(match.size, match.players, match.vsBot)
-                            if (activeRoom != null) {
-                                val id = "cr_${System.currentTimeMillis()}"
-                                GamesCloud.setDocument(GamesCloud.COL_CHAIN_RX, id, chainToDoc(who, next)) { err ->
-                                    if (err == null) activeRoomId = id
-                                }
-                            } else {
-                                localMatch = next
+            // Back and close live in the menu.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                if (match.winnerIdx != null) {
+                    BrandPill("Play again", fill = Brand.Orange, ink = Brand.Black) {
+                        val next = ChainReactionEngine.newMatch(match.size, match.players, match.vsBot)
+                        if (activeRoom != null) {
+                            val id = "cr_${System.currentTimeMillis()}"
+                            GamesCloud.setDocument(GamesCloud.COL_CHAIN_RX, id, chainToDoc(who, next)) { err ->
+                                if (err == null) activeRoomId = id
                             }
-                        }.padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("PLAY AGAIN", style = sans(900, 13.sp, Color(0xFF0B0B0B)))
-                    }
-                    Box(
-                        Modifier.weight(1f).background(Paper).press("cr_lobby") {
-                            activeRoomId = null
-                            view = ChainView.LOBBY
-                        }.padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("LOBBY", style = sans(900, 13.sp, Color(0xFF0B0B0B)))
+                        } else {
+                            localMatch = next
+                        }
                     }
                 }
+                if (menuOpen) {
+                    if (activeRoom != null && who in match.players) {
+                        BrandPill("Close match", fill = Brand.Charcoal) {
+                            GamesCloud.updateDocument(GamesCloud.COL_CHAIN_RX, activeRoom.id, mapOf("status" to "closed", "at" to System.currentTimeMillis()))
+                            activeRoomId = null
+                            view = ChainView.LOBBY
+                        }
+                    }
+                    BrandPill("Leave", fill = Brand.Charcoal) {
+                        activeRoomId = null
+                        view = ChainView.LOBBY
+                    }
+                }
+                BrandPill("Menu", fill = Brand.Charcoal) { menuOpen = !menuOpen }
             }
         }
 
@@ -632,7 +492,7 @@ fun ChainReactionScreen(
         if (roomKey != null) {
             LiveReactionsHost(
                 roomKey = roomKey,
-                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 12.dp, bottom = 14.dp),
+                modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 12.dp, bottom = 14.dp),
             )
         }
     }
