@@ -368,21 +368,38 @@ class Carrom3DGLRenderer : GLSurfaceView.Renderer {
             val sh = GLES30.glCreateShader(type)
             GLES30.glShaderSource(sh, src)
             GLES30.glCompileShader(sh)
+            val status = IntArray(1)
+            GLES30.glGetShaderiv(sh, GLES30.GL_COMPILE_STATUS, status, 0)
+            if (status[0] == 0) {
+                android.util.Log.e("Carrom3DGL", "Shader compile failed: " + GLES30.glGetShaderInfoLog(sh))
+                GLES30.glDeleteShader(sh)
+                return 0
+            }
             return sh
         }
         val vs = compile(GLES30.GL_VERTEX_SHADER, vSrc)
         val fs = compile(GLES30.GL_FRAGMENT_SHADER, fSrc)
+        if (vs == 0 || fs == 0) return 0
         val prog = GLES30.glCreateProgram()
         GLES30.glAttachShader(prog, vs)
         GLES30.glAttachShader(prog, fs)
         GLES30.glLinkProgram(prog)
+        val link = IntArray(1)
+        GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, link, 0)
+        if (link[0] == 0) {
+            android.util.Log.e("Carrom3DGL", "Program link failed: " + GLES30.glGetProgramInfoLog(prog))
+            GLES30.glDeleteProgram(prog)
+            GLES30.glDeleteShader(vs)
+            GLES30.glDeleteShader(fs)
+            return 0
+        }
         GLES30.glDeleteShader(vs)
         GLES30.glDeleteShader(fs)
         return prog
     }
 
     companion object {
-        private const val VERT_SRC = """
+        private val VERT_SRC = """
             #version 300 es
             layout(location = 0) in vec3 aPos;
             layout(location = 1) in vec3 aNorm;
@@ -399,9 +416,9 @@ class Carrom3DGLRenderer : GLSurfaceView.Renderer {
                 vUv = aUv;
                 gl_Position = uMvp * vec4(aPos, 1.0);
             }
-        """
+        """.trimIndent()
 
-        private const val FRAG_SRC = """
+        private val FRAG_SRC = """
             #version 300 es
             precision mediump float;
             in vec3 vPos;
@@ -429,7 +446,7 @@ class Carrom3DGLRenderer : GLSurfaceView.Renderer {
                 col = mix(col, vec3(0.055, 0.048, 0.042), distFog * 0.45);
                 fragColor = vec4(col, uAlpha);
             }
-        """
+        """.trimIndent()
     }
 }
 

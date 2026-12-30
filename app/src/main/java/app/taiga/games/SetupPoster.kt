@@ -43,11 +43,13 @@ import androidx.compose.ui.unit.sp
 /** One item in a list. Selected is black, available is white. */
 class Choice(val label: String, val selected: Boolean, val onPick: () -> Unit)
 
-/** The ground and the three inks on it: joining words, the picked item, the rest. */
-class Look(val ground: Color, val text: Color, val on: Color, val off: Color)
+/** The ground and the three inks on it: joining words, the picked item, the rest, and arrows. */
+class Look(val ground: Color, val text: Color, val on: Color, val off: Color, val arrow: Color = Brand.White)
 
-val OrangeLook = Look(Brand.Orange, Brand.Black, Brand.Black, Brand.White)
-val CharcoalLook = Look(Brand.Charcoal, Brand.White, Brand.Orange, Brand.White)
+val OrangeLook = Look(Brand.Orange, Brand.Black, Brand.Black, Brand.White, Brand.White)
+val CharcoalLook = Look(Brand.Charcoal, Brand.White, Brand.Orange, Brand.White, Brand.White)
+val WhiteLook = Look(Brand.White, Brand.Black, Brand.Black, Color(0xFF767676), Brand.Black)
+val BlackLook = Look(Brand.Black, Brand.White, Brand.Orange, Brand.White, Brand.White)
 
 class SetupRoom(val text: String, val action: String, val onOpen: () -> Unit)
 
@@ -126,11 +128,11 @@ fun SetupPoster(
                     BasicText(note, Modifier.padding(bottom = 6.dp), style = brandType(700, 13.sp, look.text))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    ArrowButton("Back", forward = false) { if (browsing) browsing = false else onBack() }
+                    ArrowButton("Back", forward = false, color = look.arrow) { if (browsing) browsing = false else onBack() }
                     if (!browsing) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (offline != null) ArrowButton("Play offline", forward = false, mirrored = true, onTap = offline)
-                            if (online != null) ArrowButton("Play online", forward = true, onTap = online)
+                            if (offline != null) ArrowButton("Play offline", forward = false, mirrored = true, color = look.arrow, onTap = offline)
+                            if (online != null) ArrowButton("Play online", forward = true, color = look.arrow, onTap = online)
                         }
                     }
                 }
@@ -184,9 +186,9 @@ private fun Linked(left: List<Choice>, right: List<Choice>, look: Look, mark: Bo
 
 /** No label: left is back, down-right is offline, up-right is online. [name] is for screen readers. */
 @Composable
-private fun ArrowButton(name: String, forward: Boolean, mirrored: Boolean = false, onTap: () -> Unit) {
+private fun ArrowButton(name: String, forward: Boolean, mirrored: Boolean = false, color: Color = Brand.White, onTap: () -> Unit) {
     Box(Modifier.size(68.dp).press(name) { onTap() }.semantics { contentDescription = name }) {
-        ArrowGlyph(68.dp, Brand.White, forward, Modifier.graphicsLayer { scaleX = if (mirrored) -1f else 1f })
+        ArrowGlyph(68.dp, color, forward, Modifier.graphicsLayer { scaleX = if (mirrored) -1f else 1f })
     }
 }
 
