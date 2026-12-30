@@ -39,6 +39,7 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 | Glyph | Job |
 |---|---|
 | Arrow | Navigation |
+| Dot after a name | Online now |
 | Plus | A person who is in |
 | Asterisk | A setting's marker (default) |
 | 3-oval blob | Connector between two choices |

@@ -85,9 +85,9 @@ fun HomeScreen(
                 BasicText("?", style = brandType(900, 40.sp))
             }
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp).press("live_cta") {
+                Modifier.fillMaxWidth().padding(top = 8.dp).launchTap("live_cta") { from ->
                     if (firstOnline == null) {
-                        open("Pool 3D", Offset.Zero)
+                        open("Pool 3D", from)
                     } else if (firstOnline.value.game.isNotBlank()) {
                         onJoinFriend(firstOnline.key, firstOnline.value)
                     } else {
