@@ -928,7 +928,6 @@ fun Pool3DGameScreen(
         var menuOpen by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Pill("BACK", Paper, Black, onTap = onBack)
                 Row(
                     Modifier.weight(1f).padding(start = 6.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
@@ -968,6 +967,7 @@ fun Pool3DGameScreen(
             if (menuOpen) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("LEAVE", Black, Paper, onTap = onBack)
                     Pill(if (audioMuted) "MUTE" else "SFX", if (audioMuted) Black else Paper, if (audioMuted) Paper else Black) {
                         audioMuted = !audioMuted
                         PoolAudio.muted = audioMuted
