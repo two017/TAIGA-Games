@@ -359,7 +359,7 @@ fun TaigaGamesApp() {
                 onOpen = { index, from ->
                     val next = GAME_TILES[index].route
                     val color = when (next) {
-                        GameRoute.BILLIARDS_POSTER -> Brand.Orange
+                        GameRoute.BILLIARDS_POSTER, GameRoute.CONNECT4, GameRoute.CHAIN_RX, GameRoute.BATTLESHIP -> Brand.Orange
                         GameRoute.HAND_CRICKET -> Brand.Charcoal
                         GameRoute.CARROM3D -> Brand.White
                         else -> Brand.Black
