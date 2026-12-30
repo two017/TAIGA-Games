@@ -1,6 +1,17 @@
 package app.taiga.games
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -162,28 +173,143 @@ object HandTourLive {
     }
 }
 
-private fun playoffText(cfg: TCfg) = when (cfg.po) {
-    "final" -> "The top two play the final and the other two play for third."
-    "semis" -> "First plays fourth and second plays third. The winners meet in the final."
-    "ipl" -> "First and second play Qualifier 1, and its winner goes straight to the final. Third and fourth play the eliminator, and the loser is out. The loser of Qualifier 1 meets the winner of the eliminator in Qualifier 2, and its winner takes the other place in the final."
-    else -> "No playoffs. Whoever leads the league wins."
+/** One setting: its name, its value, and a chevron that turns down to show the choices. */
+@Composable
+private fun TourRow(title: String, value: String, open: Boolean, onToggle: () -> Unit, choices: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().press(title) { onToggle() }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BasicText(title, style = brandType(500, 26.sp))
+        if (value.isNotEmpty()) BasicText(value, style = brandType(900, 26.sp))
+        Canvas(Modifier.size(22.dp)) {
+            drawCircle(Brand.White)
+            val u = size.width / 10f
+            rotate(if (open) 90f else 0f) {
+                drawLine(Brand.Charcoal, Offset(4f * u, 3f * u), Offset(6.4f * u, 5f * u), u)
+                drawLine(Brand.Charcoal, Offset(6.4f * u, 5f * u), Offset(4f * u, 7f * u), u)
+            }
+        }
+    }
+    if (open) choices()
+}
+
+/** A choice inside an opened row. The asterisk marks the chosen one. */
+@Composable
+private fun TourPick(label: String, on: Boolean, enabled: Boolean, onPick: () -> Unit) {
+    Row(Modifier.then(if (enabled) Modifier.press(label) { onPick() } else Modifier).padding(vertical = 4.dp)) {
+        BasicText(label, style = brandType(900, 20.sp, if (on) Brand.Orange else Brand.White), maxLines = 1)
+        if (on) Asterisk(Modifier.padding(start = 4.dp).size(13.dp), Brand.Orange)
+    }
 }
 
 @Composable
-private fun TourChip(label: String, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.then(if (enabled) Modifier.press(label) { onClick() } else Modifier)
-            .background(if (on) Orange else Color.Transparent).border(1.5.dp, if (on) Orange else Paper.copy(alpha = if (enabled) 0.5f else 0.2f))
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-    ) { BasicText(label, style = sans(800, 10.sp, if (on) Black else Paper.copy(alpha = if (enabled) 1f else 0.45f), tracking = 0.8.sp)) }
-}
+private fun TourLobby(
+    who: String,
+    host: Boolean,
+    joined: List<String>,
+    cfg: TCfg,
+    onSave: (TCfg) -> Unit,
+    onJoin: () -> Unit,
+    onStart: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var open by remember { mutableStateOf("") }
+    fun toggle(key: String) {
+        open = if (open == key) "" else key
+    }
+    val canJoin = who !in joined && who in ORDER
+    val canStart = host && who in joined && joined.size >= 3
+    val playoffs = listOf("final" to "Final", "semis" to "Semis", "ipl" to "Q&E", "none" to "None")
+    val density = LocalDensity.current
 
-@Composable
-private fun TourSetting(title: String, content: @Composable () -> Unit) {
-    Spacer(Modifier.height(16.dp))
-    BasicText(title, style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Brand.Charcoal)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .statusBarsPadding().navigationBarsPadding(),
+    ) {
+        // Scales to fit; it never scrolls.
+        val k = minOf(1f, maxHeight.value / 780f, maxWidth.value / 390f)
+        CompositionLocalProvider(LocalDensity provides Density(density.density * k, fontScale = 1f)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp)) {
+                Row {
+                    BasicText("${joined.size}/4", style = brandType(900, 44.sp))
+                    BasicText(" in", style = brandType(500, 44.sp))
+                }
+                ORDER.forEach { p ->
+                    val inn = p in joined
+                    BasicText(
+                        if (inn) "$p +" else p,
+                        Modifier.padding(vertical = 3.dp),
+                        style = brandType(900, 22.sp, if (inn) Brand.Orange else Brand.White),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                TourRow("Overs", if (cfg.overs == 0) "∞" else "${cfg.overs}", open == "overs", { toggle("overs") }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        listOf(0, 1, 2, 3, 5).forEach { v ->
+                            TourPick(if (v == 0) "∞" else "$v", cfg.overs == v, host) { onSave(cfg.copy(overs = v)) }
+                        }
+                    }
+                }
+                TourRow("Wickets", "${cfg.wickets}", open == "wickets", { toggle("wickets") }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        listOf(1, 2, 3).forEach { v -> TourPick("$v", cfg.wickets == v, host) { onSave(cfg.copy(wickets = v)) } }
+                    }
+                }
+                TourRow("Meetings", "${cfg.meet}×", open == "meet", { toggle("meet") }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        listOf(1, 2).forEach { v -> TourPick("$v×", cfg.meet == v, host) { onSave(cfg.copy(meet = v)) } }
+                    }
+                }
+                TourRow("Points", "", open == "points", { toggle("points") }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(2, 3).forEach { v -> TourPick("$v", cfg.win == v, host) { onSave(cfg.copy(win = v)) } }
+                        BasicText("FOR A WIN", style = brandType(500, 16.sp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(0, 1).forEach { v -> TourPick("$v", cfg.tie == v, host) { onSave(cfg.copy(tie = v)) } }
+                        BasicText("FOR A DRAW", style = brandType(500, 16.sp))
+                    }
+                }
+                TourRow("Playoffs", playoffs.firstOrNull { it.first == cfg.po }?.second ?: "", open == "po", { toggle("po") }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        playoffs.forEach { (v, label) -> TourPick(label, cfg.po == v, host) { onSave(cfg.copy(po = v)) } }
+                    }
+                    if (cfg.po != "none") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            TourPick("One game", cfg.bo == 1, host) { onSave(cfg.copy(bo = 1)) }
+                            TourPick("Best of 3", cfg.bo == 3, host) { onSave(cfg.copy(bo = 3)) }
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                BasicText(
+                    when {
+                        canJoin -> "Tap the arrow to join."
+                        host && joined.size < 3 -> "Need at least 3 players to start."
+                        !host -> "The host picks these and starts."
+                        else -> ""
+                    },
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    style = brandType(700, 13.sp),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Box(Modifier.size(68.dp).press("back") { onBack() }) { ArrowGlyph(68.dp, Brand.White, forward = false) }
+                    Box(
+                        Modifier.size(68.dp).press("go") {
+                            if (canJoin) onJoin() else if (canStart) onStart()
+                        },
+                    ) {
+                        val faded = !canJoin && !canStart
+                        ArrowGlyph(68.dp, if (faded) Brand.White.copy(alpha = 0.25f) else Brand.White, forward = true)
+                    }
+                }
+                FitText("TOURNEY", Brand.White, Modifier.fillMaxWidth().padding(top = 8.dp), maxSize = 64.sp)
+            }
+        }
+    }
 }
 
 private fun n(v: Any?) = (v as? Number)?.toInt() ?: 0
@@ -280,121 +406,67 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
     }
     val mine = games.firstOrNull { (it.a == who || it.b == who) && Tourney.playable(it, games) }
     val champ = Tourney.champion(games, players, cfg)
-    Box(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }) {
+    if (t != null && status == "lobby") {
+        TourLobby(
+            who = who,
+            host = t.rStr("host") == who,
+            joined = joined,
+            cfg = cfg,
+            onSave = { HandTourLive.setCfg(id, it) },
+            onJoin = { HandTourLive.join(id, who) },
+            onStart = { HandTourLive.startNow(id, who) },
+            onBack = onBack,
+        )
+        return
+    }
+    Box(Modifier.fillMaxSize().background(Brand.Charcoal).pointerInput(Unit) { detectTapGestures { } }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(top = 28.dp, bottom = 140.dp, start = 18.dp, end = 18.dp)) {
-            BasicText("HAND CRICKET · TOURNAMENT", style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
             BasicText(
                 when {
                     t == null -> "Opening"
-                    status == "lobby" -> "${joined.size}/4 in"
                     champ != null -> "$champ wins"
                     status == "playoff" -> "Playoffs"
                     else -> "League"
                 },
-                style = sans(800, 44.sp, Paper, tracking = (-1.8).sp, line = 44.sp),
+                style = brandType(900, 44.sp),
             )
             Spacer(Modifier.height(18.dp))
-            if (status == "lobby") {
-                ORDER.forEach { p ->
-                    val inn = p in joined
-                    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BasicText(p, Modifier.weight(1f), style = sans(800, 22.sp, if (inn) inkOf(p) else Paper.copy(alpha = 0.3f)))
-                        BasicText(if (inn) "IN" else "WAITING", style = sans(800, 10.sp, if (inn) Paper else Paper.copy(alpha = 0.4f), tracking = 1.sp))
-                    }
-                }
-                val host = t?.rStr("host") == who
-                val mayEdit = host && t != null
-                fun save(c: TCfg) { HandTourLive.setCfg(id, c) }
-                TourSetting("OVERS") {
-                    listOf(0 to "OPEN", 1 to "1", 2 to "2", 3 to "3", 5 to "5").forEach { (v, lbl) ->
-                        TourChip(lbl, cfg.overs == v, mayEdit) { save(cfg.copy(overs = v)) }
-                    }
-                }
-                TourSetting("WICKETS") {
-                    listOf(1, 2, 3).forEach { v -> TourChip("$v", cfg.wickets == v, mayEdit) { save(cfg.copy(wickets = v)) } }
-                }
-                TourSetting("EACH PAIR PLAYS") {
-                    TourChip("ONCE", cfg.meet == 1, mayEdit) { save(cfg.copy(meet = 1)) }
-                    TourChip("TWICE", cfg.meet == 2, mayEdit) { save(cfg.copy(meet = 2)) }
-                }
-                TourSetting("POINTS FOR A WIN") {
-                    listOf(2, 3).forEach { v -> TourChip("$v", cfg.win == v, mayEdit) { save(cfg.copy(win = v)) } }
-                }
-                TourSetting("POINTS FOR A TIE") {
-                    listOf(0, 1).forEach { v -> TourChip("$v", cfg.tie == v, mayEdit) { save(cfg.copy(tie = v)) } }
-                }
-                TourSetting("PLAYOFFS") {
-                    TourChip("FINAL", cfg.po == "final", mayEdit) { save(cfg.copy(po = "final")) }
-                    TourChip("SEMIS", cfg.po == "semis", mayEdit) { save(cfg.copy(po = "semis")) }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TourChip("QUALIFIER AND ELIMINATOR", cfg.po == "ipl", mayEdit) { save(cfg.copy(po = "ipl")) }
-                    TourChip("NONE", cfg.po == "none", mayEdit) { save(cfg.copy(po = "none")) }
-                }
-                if (cfg.po != "none") {
-                    TourSetting("PLAYOFF SERIES") {
-                        TourChip("ONE GAME", cfg.bo == 1, mayEdit) { save(cfg.copy(bo = 1)) }
-                        TourChip("BEST OF 3", cfg.bo == 3, mayEdit) { save(cfg.copy(bo = 3)) }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                val ovText = if (cfg.overs == 0) "played until out" else "${cfg.overs} over${if (cfg.overs == 1) "" else "s"}"
-                val wkText = "${cfg.wickets} wicket${if (cfg.wickets == 1) "" else "s"}"
-                BasicText(
-                    playoffText(cfg) + " Every game is $ovText, $wkText." + if (host) " Can start with 3 or 4 players." else " The host picks these.",
-                    style = sans(400, 12.sp, Paper.copy(alpha = 0.55f), line = 17.sp),
-                )
-                Spacer(Modifier.height(20.dp))
-                if (t != null && who !in joined && who in ORDER) {
-                    Box(Modifier.background(Orange).press("join-tour") { HandTourLive.join(id, who) }.padding(horizontal = 22.dp, vertical = 15.dp)) {
-                        BasicText("JOIN", style = sans(800, 13.sp, Black, tracking = 1.2.sp))
-                    }
-                }
-                if (t != null && host && joined.size == 3) {
-                    Spacer(Modifier.height(12.dp))
-                    Box(Modifier.background(Paper).press("start-tour-3") { HandTourLive.startNow(id, who) }.padding(horizontal = 22.dp, vertical = 15.dp)) {
-                        BasicText("START WITH 3 PLAYERS", style = sans(800, 13.sp, Black, tracking = 1.2.sp))
-                    }
-                }
-            } else if (t != null) {
+            if (t != null) {
                 // your match
-                Column(Modifier.fillMaxWidth().background(if (mine?.room?.isNotBlank() == true) Orange else Paper.copy(alpha = 0.1f)).padding(16.dp)) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (mine?.room?.isNotBlank() == true) Orange else Paper.copy(alpha = 0.1f)).padding(16.dp)) {
                     val ink = if (mine?.room?.isNotBlank() == true) Black else Paper
                     when {
-                        Tourney.finished(games, players, cfg) -> BasicText("That is the tournament. The games are in the match history.", style = sans(700, 14.sp, ink, line = 19.sp))
-                        mine == null -> BasicText("Waiting for the others to finish before your next game.", style = sans(700, 14.sp, ink, line = 19.sp))
+                        Tourney.finished(games, players, cfg) -> BasicText("That is the tournament. The games are in the match history.", style = brandType(700, 16.sp, ink))
+                        mine == null -> BasicText("Waiting for the others to finish before your next game.", style = brandType(700, 16.sp, ink))
                         mine.room.isBlank() -> BasicText(
                             if (mine.a == who) "Opening your room against ${mine.b}." else "${mine.a} is opening the room. It shows here in a moment.",
-                            style = sans(700, 14.sp, ink, line = 19.sp),
+                            style = brandType(700, 16.sp, ink),
                         )
                         else -> {
-                            BasicText("YOUR GAME", style = sans(800, 10.sp, Black, tracking = 1.4.sp))
+                            BasicText("YOUR GAME", style = brandType(900, 12.sp, Black))
                             Spacer(Modifier.height(4.dp))
-                            BasicText("${mine.a} v ${mine.b}", style = sans(900, 28.sp, Black, tracking = (-1).sp))
+                            BasicText("${mine.a} v ${mine.b}", style = brandType(900, 30.sp, Black))
                             Spacer(Modifier.height(10.dp))
-                            Box(Modifier.background(Black).press("play-tour") { open = mine.room }.padding(horizontal = 20.dp, vertical = 13.dp)) {
-                                BasicText("PLAY", style = sans(800, 12.sp, Paper, tracking = 1.2.sp))
-                            }
+                            BrandPill("Play") { open = mine.room }
                         }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
-                BasicText("TABLE", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
+                BasicText("TABLE", style = brandType(900, 12.sp, Paper.copy(alpha = 0.55f)))
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                    BasicText("", Modifier.weight(1f), style = sans(700, 9.sp, Paper))
-                    listOf("P", "W", "L", "T", "PTS", "RD").forEach { BasicText(it, Modifier.width(34.dp), style = sans(800, 9.sp, Paper.copy(alpha = 0.5f), tracking = 0.6.sp)) }
+                    BasicText("", Modifier.weight(1f), style = brandType(700, 12.sp, Paper))
+                    listOf("P", "W", "L", "T", "PTS", "RD").forEach { BasicText(it, Modifier.width(34.dp), style = brandType(900, 12.sp, Paper.copy(alpha = 0.5f))) }
                 }
                 Tourney.table(games, players, cfg).forEachIndexed { i, r ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BasicText("${i + 1}  ${r.name}", Modifier.weight(1f), style = sans(800, 16.sp, inkOf(r.name)))
-                        listOf(r.played, r.won, r.lost, r.tied, r.pts, r.diff).forEach { BasicText("$it", Modifier.width(34.dp), style = sans(700, 13.sp, Paper)) }
+                        BasicText("${i + 1}  ${r.name}", Modifier.weight(1f), style = brandType(900, 18.sp, inkOf(r.name)))
+                        listOf(r.played, r.won, r.lost, r.tied, r.pts, r.diff).forEach { BasicText("$it", Modifier.width(34.dp), style = brandType(700, 15.sp, Paper)) }
                     }
                 }
                 games.groupBy { it.stage to (if (it.stage == "L") it.round else 0) }.forEach { (k, gs) ->
                     Spacer(Modifier.height(24.dp))
-                    BasicText(Tourney.title(k.first, k.second, cfg), style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
+                    BasicText(Tourney.title(k.first, k.second, cfg), style = brandType(900, 12.sp, Paper.copy(alpha = 0.55f)))
                     Spacer(Modifier.height(6.dp))
                     gs.forEach { g ->
                         val involved = g.a == who || g.b == who
@@ -411,15 +483,15 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            BasicText("${g.a} v ${g.b}", Modifier.weight(1f), style = sans(if (involved) 800 else 600, 15.sp, if (g.done) Paper.copy(alpha = 0.6f) else Paper))
-                            BasicText(tail, style = sans(800, 10.sp, if (tail == "LIVE" || tail == "WATCH") Orange else Paper.copy(alpha = 0.6f), tracking = 0.8.sp))
+                            BasicText("${g.a} v ${g.b}", Modifier.weight(1f), style = brandType(if (involved) 900 else 500, 17.sp, if (g.done) Paper.copy(alpha = 0.6f) else Paper))
+                            BasicText(tail, style = brandType(900, 12.sp, if (tail == "LIVE" || tail == "WATCH") Orange else Paper.copy(alpha = 0.6f)))
                         }
                     }
                 }
                 val tw = if (cfg.po == "final" && players.size >= 4) Tourney.tieWinner(games, "T", cfg) else null
                 if (tw != null) {
                     Spacer(Modifier.height(18.dp))
-                    BasicText("$tw takes third.", style = sans(700, 13.sp, Paper.copy(alpha = 0.7f)))
+                    BasicText("$tw takes third.", style = brandType(700, 15.sp, Paper.copy(alpha = 0.7f)))
                 }
             }
         }

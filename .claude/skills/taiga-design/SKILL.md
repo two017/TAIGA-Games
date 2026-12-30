@@ -88,3 +88,13 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 ## Wordmark
 - Always `TaigaWordmark` (the outline from two017/TAIGA). Never type "TAIGA" in a font as the logo.
 - Greetings end in "!"; only "Up late" ends in "?".
+
+## Hand cricket
+- Tourney is its own pill on the setup screen, not a setting. The sentence reads "Aryan R versus ARYK in 6 balls".
+- Tourney lobby: "n/4 in", names with plus, one row per setting (name, value, chevron). One row open at a time. Start arrow fades until it can be used.
+
+## No text arrows
+- Never write "→" or "↗" in a string. Use the arrow glyph or say it in words.
+
+## Panels
+- Stats and labels sit straight on the ground, not on tiles. Only boards are square.
