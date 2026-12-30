@@ -95,7 +95,11 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicText(
-                    if (onlineLabel != null) "So is $onlineLabel. Take him on." else "Set up a match and call the boys.",
+                    when {
+                        onlineLabel == null -> "Set up a match and call the boys."
+                        greet == "Up late," -> "So is $onlineLabel. Take him on."
+                        else -> "$onlineLabel is online as well. Take him on."
+                    },
                     Modifier.weight(1f),
                     style = brandType(500, 14.sp),
                 )
@@ -207,8 +211,12 @@ fun HomeScreen(
         }
 
         Slab("HIGH-LOW", Brand.Charcoal, Brand.White, 260, { open("High-Low", it) }) {
-            Modes("Daily Duel", "Classic", "Pass & Play", ink = Brand.White, modifier = Modifier.align(Alignment.BottomStart))
-            Canvas(Modifier.align(Alignment.BottomEnd).size(width = 108.dp, height = 104.dp)) {
+            Column(Modifier.align(Alignment.BottomStart), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("Daily Duel", "Classic", "Pass & Play").forEach { m ->
+                    BasicText(m, style = brandType(500, 14.sp, Brand.White))
+                }
+            }
+            Canvas(Modifier.align(Alignment.BottomEnd).size(width = 104.dp, height = 100.dp)) {
                 val cw = size.width * 0.44f
                 drawRect(
                     Brand.Orange,

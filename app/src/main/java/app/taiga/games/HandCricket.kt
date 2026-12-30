@@ -869,9 +869,9 @@ private fun Panel(label: String, head: String, big: String, line: String, button
         BasicText(line, style = brandType(500, 14.sp))
         if (foot != null) {
             Spacer(Modifier.height(18.dp))
-            BasicText("HOW IT PLAYS", style = sans(800, 10.sp, Black, tracking = 1.4.sp))
+            BasicText("HOW IT PLAYS", style = brandType(700, 11.sp, Brand.Orange))
             Spacer(Modifier.height(6.dp))
-            BasicText(foot, style = sans(500, 12.sp, Black.copy(alpha = 0.8f), line = 16.sp))
+            BasicText(foot, style = brandType(500, 13.sp, Brand.White))
         }
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1334,10 +1334,17 @@ internal fun OnlineRoom(id: String, who: String, repo: MatchRepo?, onBack: () ->
                         if (waiting.isEmpty()) "Starting." else "Waiting for " + waiting.joinToString(" and ") + ". They join from Play live.",
                         buildList<Pair<String, () -> Unit>> {
                             if (who !in joined && who in (t[0] + t[1])) add("JOIN" to { Cloud.roomUpdate(id, { Rooms.join(it, who) }) })
-                            add("BACK" to onBack)
                         },
                         foot = RULES_TEXT,
                     )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .navigationBarsPadding()
+                            .padding(start = 24.dp, bottom = 14.dp)
+                            .size(68.dp)
+                            .press("back") { onBack() },
+                    ) { ArrowGlyph(68.dp, Brand.White, forward = false) }
                 }
                 "toss" -> {
                     val c = m.rInt("firstBat")

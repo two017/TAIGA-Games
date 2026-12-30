@@ -77,9 +77,13 @@ fun SetupPoster(
     browse: (() -> Unit)? = null,
     look: Look = OrangeLook,
     action: Pair<String, () -> Unit>? = null,
+    versusLabel: String = "versus",
+    opponentHeader: String? = null,
+    opponentText: String? = null,
 ) {
+    if (look.ground == Brand.White) SystemBars(darkIcons = true)
     var browsing by remember { mutableStateOf(false) }
-    // Without match or tourney to choose, the sentence is just "in classic".
+    // Without match or tourney to choose, the sentence is just "in classic" (or "in 1v1").
     val article = when {
         settings.isEmpty() -> "in"
         modes.firstOrNull { it.selected }?.label?.let { it.startsWith("8") || it.startsWith("E") } == true -> "in an"
@@ -91,7 +95,9 @@ fun SetupPoster(
         Modifier.fillMaxSize().background(look.ground).statusBarsPadding().navigationBarsPadding(),
     ) {
         // Height of everything at full size, in dp.
-        val need = 370f + 38f * (players.size + modes.size)
+        val extraOpp = if (opponentHeader != null && opponentText != null) 78f else 0f
+        val modeH = if (modes.isEmpty()) 0f else 46f + 38f * modes.size
+        val need = 324f + 38f * players.size + extraOpp + modeH
         val k = minOf(1f, maxHeight.value / need, maxWidth.value / 390f)
         CompositionLocalProvider(LocalDensity provides Density(density.density * k, fontScale = 1f)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp)) {
@@ -110,13 +116,20 @@ fun SetupPoster(
                     }
                 } else {
                     BasicText(PLAYER_NAMES[who] ?: who, style = brandType(900, 36.sp, look.text), maxLines = 1)
-                    BasicText("versus", style = brandType(500, 26.sp, look.text))
+                    BasicText(versusLabel, style = brandType(500, 26.sp, look.text))
                     Spacer(Modifier.height(8.dp))
                     Linked(players, levels, look, mark = true)
-                    Spacer(Modifier.height(8.dp))
-                    BasicText(article, style = brandType(500, 26.sp, look.text))
-                    Spacer(Modifier.height(4.dp))
-                    Linked(modes, settings, look)
+                    if (opponentHeader != null && opponentText != null) {
+                        Spacer(Modifier.height(8.dp))
+                        BasicText(opponentHeader, style = brandType(500, 26.sp, look.text))
+                        BasicText(opponentText, style = brandType(900, 24.sp, look.on), maxLines = 1)
+                    }
+                    if (modes.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        BasicText(article, style = brandType(500, 26.sp, look.text))
+                        Spacer(Modifier.height(4.dp))
+                        Linked(modes, settings, look)
+                    }
                     val open = browse ?: if (rooms.isNotEmpty()) ({ browsing = true }) else null
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         if (open != null) BrandPill("Open matches") { open() } else Spacer(Modifier.width(1.dp))

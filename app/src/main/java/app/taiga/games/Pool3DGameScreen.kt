@@ -462,9 +462,9 @@ fun Pool3DGameScreen(
     var smart by remember(simResult) { mutableStateOf(false) }
     var smartShown by remember(simResult) { mutableStateOf(false) }
     var smartEndFrame by remember(simResult) { mutableIntStateOf(-1) }
-    LaunchedEffect(isReplay) { if (!isReplay) smart = false }
+    var replaySeq by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(shooting, simResult, isReplay) {
+    LaunchedEffect(shooting, simResult, isReplay, smart, replaySeq) {
         val res = simResult ?: return@LaunchedEffect
         if (!shooting) return@LaunchedEffect
         val isSmartRun = smart
@@ -479,7 +479,7 @@ fun Pool3DGameScreen(
         var cueOutSeen = false
         var pocketedSeen = res.frames.firstOrNull()?.count { it.status == Pool3D.BallStatus.POCKETED } ?: 0
         while (shooting && simFloatFrame < endFrame) {
-            if (isSmartRun && !replayPaused && android.os.SystemClock.uptimeMillis() - startedMs > 4_500L) break
+            if (isSmartRun && !replayPaused && android.os.SystemClock.uptimeMillis() - startedMs > 5_000L) break
             withFrameNanos { ns ->
                 if (prev == 0L) prev = ns
                 val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.05f)
@@ -524,14 +524,10 @@ fun Pool3DGameScreen(
             }
         }
         val wasSmart = isSmartRun
-        shooting = false
-        isReplay = false
-        smart = false
-        smartEndFrame = -1
-        replayPaused = false
         autoTimeScale = 1f
         cuePull = 0f
         cueAlpha = 1f
+        replayPaused = false
         if (!wasSmart && !smartShown) {
             val highlight = findSmartReplay(res, postWinner)
             if (highlight != null) {
@@ -543,8 +539,14 @@ fun Pool3DGameScreen(
                 replaySpeed = 1.0f
                 isReplay = true
                 shooting = true
+                replaySeq += 1
+                return@LaunchedEffect
             }
         }
+        shooting = false
+        isReplay = false
+        smart = false
+        smartEndFrame = -1
     }
 
     val curFrameIdx = if (simResult != null && simResult!!.frames.isNotEmpty()) {
@@ -926,131 +928,173 @@ fun Pool3DGameScreen(
 
         // Top HUD
         var menuOpen by remember { mutableStateOf(false) }
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).padding(start = 6.dp).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                ) {
-                    if (lastShot != null && !shooting && !striking) {
-                        Pill("REPLAY", Paper, Black) {
-                            val pre = lastShotPreBalls.ifEmpty { balls }
-                            val sh = lastShot ?: return@Pill
-                            val res = Pool3D.simulate(pre, sh, ballR = activeBallR, pocketR = activePocketR)
-                            simResult = res
-                            directorEvents = buildDirectorEvents(res)
-                            autoTimeScale = 1f
-                            simFloatFrame = 0f
-                            camYawOffset = 0f
+        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isReplay) {
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BrandPill(
+                            label = if (replayPaused) "PLAY" else "PAUSE",
+                            fill = Brand.Orange,
+                            ink = Brand.Black,
+                        ) { replayPaused = !replayPaused }
+                        val speedLabel = when (replaySpeed) {
+                            0.5f -> "0.5×"
+                            1.0f -> "1×"
+                            2.0f -> "2×"
+                            else -> "${replaySpeed}×"
+                        }
+                        BrandPill(
+                            label = speedLabel,
+                            fill = Brand.Charcoal,
+                            ink = Brand.White,
+                        ) {
+                            replaySpeed = when {
+                                replaySpeed < 0.8f -> 1.0f
+                                replaySpeed < 1.5f -> 2.0f
+                                else -> 0.5f
+                            }
+                        }
+                        BrandPill(
+                            label = "SKIP",
+                            fill = Brand.White,
+                            ink = Brand.Black,
+                        ) {
+                            shooting = false
+                            isReplay = false
                             smart = false
-                            smartShown = true
                             smartEndFrame = -1
                             replayPaused = false
-                            replaySpeed = 1.0f
-                            isReplay = true
-                            shooting = true
                         }
                     }
-                    val nextCam = when (camMode) {
-                        CameraRig.Mode.FOLLOW -> CameraRig.Mode.ORBIT
-                        CameraRig.Mode.ORBIT -> CameraRig.Mode.TOP
-                        CameraRig.Mode.TOP -> CameraRig.Mode.FOLLOW
+                    Spacer(Modifier.width(8.dp))
+                    BrandPill(
+                        label = "MENU",
+                        fill = if (menuOpen) Brand.Orange else Brand.Charcoal,
+                        ink = if (menuOpen) Brand.Black else Brand.White,
+                    ) { menuOpen = !menuOpen }
+                } else {
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (lastShot != null && !shooting && !striking) {
+                            BrandPill(
+                                label = "REPLAY",
+                                fill = Brand.White,
+                                ink = Brand.Black,
+                            ) {
+                                val pre = lastShotPreBalls.ifEmpty { balls }
+                                val sh = lastShot ?: return@BrandPill
+                                val res = Pool3D.simulate(pre, sh, ballR = activeBallR, pocketR = activePocketR)
+                                simResult = res
+                                directorEvents = buildDirectorEvents(res)
+                                autoTimeScale = 1f
+                                simFloatFrame = 0f
+                                camYawOffset = 0f
+                                smart = false
+                                smartShown = true
+                                smartEndFrame = -1
+                                replayPaused = false
+                                replaySpeed = 1.0f
+                                isReplay = true
+                                shooting = true
+                                replaySeq += 1
+                            }
+                        }
+                        val nextCam = when (camMode) {
+                            CameraRig.Mode.FOLLOW -> CameraRig.Mode.ORBIT
+                            CameraRig.Mode.ORBIT -> CameraRig.Mode.TOP
+                            CameraRig.Mode.TOP -> CameraRig.Mode.FOLLOW
+                        }
+                        BrandPill(
+                            label = camMode.label,
+                            fill = if (camMode == CameraRig.Mode.FOLLOW) Brand.Orange else Brand.White,
+                            ink = Brand.Black,
+                        ) {
+                            camMode = nextCam
+                            viewPrefs.edit().putString(who, nextCam.name).apply()
+                            camYawOffset = 0f
+                        }
+                        BrandPill(
+                            label = "MENU",
+                            fill = if (menuOpen) Brand.Orange else Brand.Charcoal,
+                            ink = if (menuOpen) Brand.Black else Brand.White,
+                        ) { menuOpen = !menuOpen }
                     }
-                    Pill(camMode.label, if (camMode == CameraRig.Mode.FOLLOW) Orange else Paper, Black) {
-                        camMode = nextCam
-                        viewPrefs.edit().putString(who, nextCam.name).apply()
-                        camYawOffset = 0f
-                    }
-                    Pill("MENU", if (menuOpen) Orange else Paper, Black) { menuOpen = !menuOpen }
                 }
             }
             if (menuOpen) {
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Pill("LEAVE", Black, Paper, onTap = onBack)
-                    Pill(if (audioMuted) "MUTE" else "SFX", if (audioMuted) Black else Paper, if (audioMuted) Paper else Black) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BrandPill("LEAVE", fill = Brand.Black, ink = Brand.White, onTap = onBack)
+                    BrandPill(
+                        label = if (audioMuted) "MUTE" else "SFX",
+                        fill = if (audioMuted) Brand.Black else Brand.White,
+                        ink = if (audioMuted) Brand.White else Brand.Black,
+                    ) {
                         audioMuted = !audioMuted
                         PoolAudio.muted = audioMuted
                     }
-                    Pill(if (canOnline) "ONLINE" else "SIGN IN", if (activeOnline != null || !canOnline) Orange else Paper, Black) {
-                        if (canOnline) showOnline = !showOnline else showOnline = true
-                    }
+                    BrandPill(
+                        label = if (canOnline) "ONLINE" else "SIGN IN",
+                        fill = if (activeOnline != null || !canOnline) Brand.Orange else Brand.White,
+                        ink = Brand.Black,
+                    ) { showOnline = !showOnline }
                 }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PoolMode.entries.forEach { m ->
-                    val on = activeOnline == null && mode == m
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (on) Orange else Black.copy(alpha = 0.72f))
-                            .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.25f), RoundedCornerShape(50))
-                            .pointerInput(m) { detectTapGestures { startLocalReset(m) } }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        BasicText(m.label, style = sans(800, 10.sp, if (on) Black else Paper, tracking = 0.8.sp))
-                    }
-                }
-                if (activeOnline == null && (mode == PoolMode.CUT || mode == PoolMode.KILLER || mode == PoolMode.ROTATION)) {
-                    (2..5).forEach { n ->
-                        val on = cutCount == n
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PoolMode.entries.forEach { m ->
+                        val on = activeOnline == null && mode == m
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (on) Paper else Black.copy(alpha = 0.72f))
-                                .pointerInput(n, mode) { detectTapGestures { cutCount = n; startLocalReset(mode, playersCut = n) } }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) { BasicText("${n}P", style = sans(800, 10.sp, if (on) Black else Paper)) }
+                                .clip(CircleShape)
+                                .background(if (on) Brand.Orange else Brand.Black)
+                                .pointerInput(m) { detectTapGestures { startLocalReset(m) } }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            BasicText(m.label, style = brandType(900, 10.sp, if (on) Brand.Black else Brand.White), maxLines = 1)
+                        }
                     }
-                }
-                if (activeOnline == null && mode == PoolMode.FREE) {
-                    Pool3D.Preset.entries.forEach { pr ->
-                        val on = preset == pr
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (on) Paper else Black.copy(alpha = 0.72f))
-                                .pointerInput(pr) { detectTapGestures { startLocalReset(PoolMode.FREE, pr) } }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) { BasicText(pr.label, style = sans(800, 10.sp, if (on) Black else Paper)) }
+                    if (activeOnline == null && (mode == PoolMode.CUT || mode == PoolMode.KILLER || mode == PoolMode.ROTATION)) {
+                        (2..5).forEach { n ->
+                            val on = cutCount == n
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (on) Brand.White else Brand.Black)
+                                    .pointerInput(n, mode) { detectTapGestures { cutCount = n; startLocalReset(mode, playersCut = n) } }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                            ) { BasicText("${n}P", style = brandType(900, 10.sp, if (on) Brand.Black else Brand.White), maxLines = 1) }
+                        }
                     }
-                }
-            }
-            }
-            if (isReplay) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (isReplay) {
-                    Pill(if (replayPaused) "PLAY" else "PAUSE", Orange, Black) {
-                        replayPaused = !replayPaused
-                    }
-                    val speedLabel = when (replaySpeed) {
-                        0.5f -> "0.5×"
-                        1.0f -> "1×"
-                        2.0f -> "2×"
-                        else -> "${replaySpeed}×"
-                    }
-                    Pill(speedLabel, Paper, Black) {
-                        replaySpeed = when {
-                            replaySpeed < 0.8f -> 1.0f
-                            replaySpeed < 1.5f -> 2.0f
-                            else -> 0.5f
+                    if (activeOnline == null && mode == PoolMode.FREE) {
+                        Pool3D.Preset.entries.forEach { pr ->
+                            val on = preset == pr
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (on) Brand.White else Brand.Black)
+                                    .pointerInput(pr) { detectTapGestures { startLocalReset(PoolMode.FREE, pr) } }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                            ) { BasicText(pr.label, style = brandType(900, 10.sp, if (on) Brand.Black else Brand.White), maxLines = 1) }
                         }
                     }
                 }
-                    Pill("SKIP", Paper, Black) {
-                        shooting = false
-                        isReplay = false
-                        smart = false
-                        smartEndFrame = -1
-                        replayPaused = false
-                    }
-                }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             PoolScoreboard(
                 match = activeMatch,
                 balls = balls,
@@ -1060,7 +1104,7 @@ fun Pool3DGameScreen(
                     isSpectator -> "WATCHING"
                     showingRemoteCue -> "${remoteCue?.by ?: activeMatch.currentPlayer} IS AIMING"
                     activeOnline != null && !myTurn -> "WAITING FOR ${activeMatch.currentPlayer}"
-                    ballInHandActive && kitchenOnly -> "PLACE THE CUE BALL BEHIND THE LINE"
+                    ballInHandActive && kitchenOnly -> "PLACE CUE BALL BEHIND LINE"
                     ballInHandActive -> "BALL IN HAND"
                     activeOnline != null -> "YOUR SHOT"
                     else -> ""
@@ -1182,11 +1226,9 @@ fun Pool3DGameScreen(
         ) {
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Black.copy(alpha = 0.80f))
-                    .border(1.dp, Paper.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .background(Brand.Black)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(horizontalAlignment = Alignment.Start) {
@@ -1194,20 +1236,20 @@ fun Pool3DGameScreen(
                     BasicText(
                         if (autoLifted) "PITCH ${effectiveElevDeg.roundToInt()}° · ${cueConstraint.reason}"
                         else "PITCH ${effectiveElevDeg.roundToInt()}°",
-                        style = geo(700, 9.sp, if (autoLifted) Orange else Paper.copy(alpha = 0.72f)),
+                        style = brandType(700, 10.sp, if (autoLifted) Brand.Orange else Brand.White),
                         maxLines = 1,
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(6.0, 22.0, 44.0).forEach { deg ->
                             val on = abs(elevDeg - deg) < 5.0
                             Box(
                                 Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (on) Orange else Paper.copy(alpha = 0.14f))
+                                    .clip(CircleShape)
+                                    .background(if (on) Brand.Orange else Brand.Charcoal)
                                     .pointerInput(deg) { detectTapGestures { elevDeg = deg } }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                            ) { BasicText("${deg.toInt()}°", style = geo(700, 10.sp, if (on) Black else Paper)) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) { BasicText("${deg.toInt()}°", style = brandType(900, 10.sp, if (on) Brand.Black else Brand.White), maxLines = 1) }
                         }
                     }
                 }
@@ -1216,8 +1258,7 @@ fun Pool3DGameScreen(
                     Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(Paper)
-                        .border(1.dp, Black.copy(alpha = 0.25f), CircleShape)
+                        .background(Brand.White)
                         .pointerInput(Unit) {
                             detectDragGestures { change, _ ->
                                 change.consume()
@@ -1237,26 +1278,26 @@ fun Pool3DGameScreen(
                         if (cueConstraint.minTipY > -0.74) {
                             val blockTopY = (cy - cueConstraint.minTipY.toFloat() * cy * 0.76f).coerceIn(0f, size.height)
                             drawRect(
-                                color = Black.copy(alpha = 0.42f),
+                                color = Brand.Charcoal,
                                 topLeft = Offset(0f, blockTopY),
                                 size = androidx.compose.ui.geometry.Size(size.width, size.height - blockTopY),
                             )
-                            drawLine(Orange.copy(alpha = 0.85f), Offset(0f, blockTopY), Offset(size.width, blockTopY), strokeWidth = 1.6f)
+                            drawLine(Brand.Orange, Offset(0f, blockTopY), Offset(size.width, blockTopY), strokeWidth = 2f)
                         }
-                        // Subtle amber warning band when low tip + flat pitch risks an illegal scoop jump
+                        // Warning band when low tip + flat pitch risks an illegal scoop jump
                         val scoopRisk = effectiveTipY < -0.22 && effectiveElevDeg < 16.0
                         if (scoopRisk) {
                             val warnTopY = cy - (-0.22f) * cy * 0.76f
                             drawRect(
-                                color = Orange.copy(alpha = 0.22f),
+                                color = Brand.Orange,
                                 topLeft = Offset(0f, warnTopY),
                                 size = androidx.compose.ui.geometry.Size(size.width, size.height - warnTopY),
                             )
                         }
-                        drawLine(Black.copy(alpha = 0.16f), Offset(cx, 6f), Offset(cx, size.height - 6f), 1f)
-                        drawLine(Black.copy(alpha = 0.16f), Offset(6f, cy), Offset(size.width - 6f, cy), 1f)
+                        drawLine(Brand.Black, Offset(cx, 6f), Offset(cx, size.height - 6f), 1f)
+                        drawLine(Brand.Black, Offset(6f, cy), Offset(size.width - 6f, cy), 1f)
                         drawCircle(
-                            if (scoopRisk) androidx.compose.ui.graphics.Color(0xFFFF2400) else Orange,
+                            if (scoopRisk) Brand.Black else Brand.Orange,
                             radius = 5.dp.toPx(),
                             center = Offset(cx + tipX.toFloat() * cx * 0.76f, cy - effectiveTipY.toFloat() * cy * 0.76f),
                         )
@@ -1265,7 +1306,7 @@ fun Pool3DGameScreen(
             }
 
             if (!shooting && !striking && !isSpectator && myTurn && activeMatch.pendingBreakChoiceFor == null) {
-                Pill("SHOOT ${(powerFrac * 100).roundToInt()}%", Orange, Black) { latestFire[0]?.invoke(powerFrac) }
+                BrandPill("SHOOT ${(powerFrac * 100).roundToInt()}%", fill = Brand.Orange, ink = Brand.Black) { latestFire[0]?.invoke(powerFrac) }
             }
         }
 
@@ -1360,12 +1401,12 @@ fun Pool3DGameScreen(
             }
         }
 
-        // Full online lobby: all 7 modes (incl. 8-BALL 2V2) + dedicated MATCH / TOURNEY toggle
+        // Full online lobby: flat 4-color neo-brutalist Open Matches screen
         if (showOnline) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Black.copy(alpha = 0.96f))
+                    .background(Brand.Charcoal)
                     .pointerInput(Unit) { detectTapGestures { } },
             ) {
                 Column(
@@ -1373,172 +1414,187 @@ fun Pool3DGameScreen(
                         .fillMaxSize()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        BasicText("POOL 3D ONLINE", style = sans(800, 15.sp, Orange, tracking = 1.sp))
-                        Pill("CLOSE", Paper, Black) { showOnline = false }
-                    }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        BasicText("Open matches", style = brandType(900, 36.sp, Brand.White))
 
-                    if (!canOnline) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Orange.copy(alpha = 0.14f))
-                                .border(1.dp, Orange.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            BasicText("Sign in with your TAIGA invite code to create or join online matches.", style = sans(600, 12.sp, Orange))
-                            Pill("CLAIM SEAT", Orange, Black) { onRequestAuth() }
-                        }
-                    } else if (onlineError != null) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Orange.copy(alpha = 0.14f))
-                                .border(1.dp, Orange.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                                .padding(12.dp),
-                        ) {
-                            BasicText("Firestore error: $onlineError", style = sans(600, 11.sp, Orange))
-                        }
-                    }
-
-                    if (canOnline) {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            BasicText("CHALLENGE", style = geo(700, 9.sp, Mint, tracking = 1.sp))
-                            EXTENDED_PLAYERS.filter { it != who }.forEach { friend ->
-                                Box(
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(Panel)
-                                        .border(1.dp, Mint.copy(alpha = 0.45f), CircleShape)
-                                        .press("pch_$friend") {
-                                            Live.sendChallenge(friend, "Pool 3D", activeOnlineId ?: "")
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                ) {
-                                    BasicText(friend, style = geo(700, 9.sp, Paper, tracking = 0.6.sp))
-                                }
-                            }
-                        }
-                    }
-
-                    if (onlineTourneys.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        BasicText("TOURNAMENTS", style = geo(700, 10.sp, Orange, tracking = 1.sp))
-                        onlineTourneys.forEach { t ->
+                        if (!canOnline) {
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Paper.copy(alpha = 0.06f))
-                                    .border(1.dp, Paper.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .background(Brand.Black)
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                val title = if (t.champion.isNotBlank()) "${t.mode.label} · ${t.champion} WON" else "${t.mode.label} TOURNEY"
-                                BasicText(title, style = sans(800, 12.sp, if (t.champion.isNotBlank()) Orange else Paper))
                                 BasicText(
-                                    pool3dTourneyStandings(t).joinToString("  ·  ") { "${it.first} ${it.second}" },
-                                    style = geo(600, 9.sp, Paper.copy(alpha = 0.68f)),
+                                    "Sign in with your TAIGA invite code to create or join online matches.",
+                                    style = brandType(500, 14.sp, Brand.White),
                                 )
-                                t.fixtures.forEach { fx ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        val tag = if (fx.key == "F") "FINAL" else fx.key
-                                        BasicText("$tag · ${fx.a} vs ${fx.b}", style = geo(600, 10.sp, Paper))
-                                        when {
-                                            fx.winner.isNotBlank() -> BasicText("${fx.winner} WON", style = geo(700, 9.sp, Orange))
-                                            fx.matchId.isNotBlank() -> Pill("OPEN", Paper, Black) {
-                                                val mg = onlineGames.firstOrNull { it.id == fx.matchId }
-                                                if (mg != null) {
-                                                    activeOnlineId = mg.id
-                                                    lastPlayedSeq = mg.lastShot?.shotNumber ?: 0
-                                                    balls = mg.balls
-                                                    match = mg.match
+                                BrandPill("Claim seat", fill = Brand.Orange, ink = Brand.Black) { onRequestAuth() }
+                            }
+                        } else if (onlineError != null) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(Brand.Orange)
+                                    .padding(14.dp),
+                            ) {
+                                BasicText("Firestore error: $onlineError", style = brandType(700, 12.sp, Brand.Black))
+                            }
+                        }
+
+                        if (canOnline) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BasicText("CHALLENGE", style = brandType(900, 11.sp, Brand.Orange))
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    EXTENDED_PLAYERS.filter { it != who }.forEach { friend ->
+                                        BrandPill(friend, fill = Brand.Black, ink = Brand.White) {
+                                            Live.sendChallenge(friend, "Pool 3D", activeOnlineId ?: "")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (onlineTourneys.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                BasicText("TOURNAMENTS", style = brandType(900, 11.sp, Brand.Orange))
+                                onlineTourneys.forEach { t ->
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(Brand.Black)
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        val title = if (t.champion.isNotBlank()) "${t.mode.label} · ${t.champion} WON" else "${t.mode.label} TOURNEY"
+                                        BasicText(title, style = brandType(900, 14.sp, if (t.champion.isNotBlank()) Brand.Orange else Brand.White))
+                                        BasicText(
+                                            pool3dTourneyStandings(t).joinToString("  ·  ") { "${it.first} ${it.second}" },
+                                            style = brandType(500, 12.sp, Brand.White),
+                                        )
+                                        t.fixtures.forEach { fx ->
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                val tag = if (fx.key == "F") "FINAL" else fx.key
+                                                BasicText("$tag · ${fx.a} vs ${fx.b}", style = brandType(700, 12.sp, Brand.White))
+                                                when {
+                                                    fx.winner.isNotBlank() -> BasicText("${fx.winner} WON", style = brandType(900, 11.sp, Brand.Orange))
+                                                    fx.matchId.isNotBlank() -> BrandPill("Open", fill = Brand.White, ink = Brand.Black) {
+                                                        val mg = onlineGames.firstOrNull { it.id == fx.matchId }
+                                                        if (mg != null) {
+                                                            activeOnlineId = mg.id
+                                                            lastPlayedSeq = mg.lastShot?.shotNumber ?: 0
+                                                            balls = mg.balls
+                                                            match = mg.match
+                                                            showOnline = false
+                                                        }
+                                                    }
+                                                    who == fx.a || who == fx.b -> BrandPill("Play", fill = Brand.Orange, ink = Brand.Black) {
+                                                        val og = newOnlinePool3DGame(t.mode, listOf(fx.a, fx.b))
+                                                        GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
+                                                        val nextFx = t.fixtures.map { if (it.key == fx.key) it.copy(matchId = og.id) else it }
+                                                        GamesCloud.setDocument(GamesCloud.COL_POOL3D, t.id, pool3dTourneyToMap(t.copy(fixtures = nextFx, updatedAt = System.currentTimeMillis())))
+                                                        activeOnlineId = og.id
+                                                        lastPlayedSeq = 0
+                                                        balls = og.balls
+                                                        match = og.match
+                                                        showOnline = false
+                                                    }
+                                                    else -> BasicText("NEXT", style = brandType(700, 11.sp, Brand.White))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val liveMatches = onlineGames.filter { it.isRoomAlive(roomClock) }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BasicText("ACTIVE MATCHES", style = brandType(900, 11.sp, Brand.Orange))
+                            if (liveMatches.isEmpty()) {
+                                BasicText("No active online matches.", style = brandType(500, 14.sp, Brand.White))
+                            } else {
+                                liveMatches.forEach { og ->
+                                    val isMember = who in og.match.players
+                                    val isMyTurn = og.match.currentPlayer == who && og.match.winner == null
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(if (isMyTurn) Brand.Orange else Brand.Black)
+                                            .pointerInput(og.id) {
+                                                detectTapGestures {
+                                                    activeOnlineId = og.id
+                                                    lastPlayedSeq = og.lastShot?.shotNumber ?: 0
+                                                    balls = og.balls
+                                                    match = og.match
                                                     showOnline = false
                                                 }
                                             }
-                                            who == fx.a || who == fx.b -> Pill("PLAY", Orange, Black) {
-                                                val og = newOnlinePool3DGame(t.mode, listOf(fx.a, fx.b))
-                                                GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
-                                                val nextFx = t.fixtures.map { if (it.key == fx.key) it.copy(matchId = og.id) else it }
-                                                GamesCloud.setDocument(GamesCloud.COL_POOL3D, t.id, pool3dTourneyToMap(t.copy(fixtures = nextFx, updatedAt = System.currentTimeMillis())))
-                                                activeOnlineId = og.id
-                                                lastPlayedSeq = 0
-                                                balls = og.balls
-                                                match = og.match
-                                                showOnline = false
-                                            }
-                                            else -> BasicText("NEXT", style = geo(600, 9.sp, Paper.copy(alpha = 0.45f)))
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val rowInk = if (isMyTurn) Brand.Black else Brand.White
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            BasicText(
+                                                "${og.match.mode.label} · ${og.match.players.joinToString(" · ")}",
+                                                style = brandType(900, 13.sp, rowInk),
+                                                maxLines = 1,
+                                            )
+                                            BasicText(
+                                                "Turn: ${og.match.currentPlayer} · Shot #${og.match.shotCount}",
+                                                style = brandType(500, 12.sp, rowInk),
+                                                maxLines = 1,
+                                            )
                                         }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                    val liveMatches = onlineGames.filter { it.isRoomAlive(roomClock) }
-                    BasicText("ACTIVE MATCHES", style = geo(700, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
-                    if (liveMatches.isEmpty()) {
-                        BasicText("No active online matches.", style = sans(500, 13.sp, Paper.copy(alpha = 0.65f)))
-                    } else {
-                        liveMatches.forEach { og ->
-                            val isMember = who in og.match.players
-                            val isMyTurn = og.match.currentPlayer == who && og.match.winner == null
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isMyTurn) Orange.copy(alpha = 0.16f) else Panel)
-                                    .border(1.dp, if (isMyTurn) Orange else Paper.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-                                    .pointerInput(og.id) {
-                                        detectTapGestures {
-                                            activeOnlineId = og.id
-                                            lastPlayedSeq = og.lastShot?.shotNumber ?: 0
-                                            balls = og.balls
-                                            match = og.match
-                                            showOnline = false
-                                        }
-                                    }
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    BasicText("${og.match.mode.label} · ${og.match.players.joinToString(" · ")}", style = sans(800, 12.sp, Paper))
-                                    val sub = "Turn: ${og.match.currentPlayer} · Shot #${og.match.shotCount}"
-                                    BasicText(sub, style = geo(600, 10.sp, Mute))
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (isMember) {
-                                        BasicText(
-                                            "CLOSE",
-                                            Modifier
-                                                .clip(CircleShape)
-                                                .background(Paper.copy(alpha = 0.08f))
-                                                .press("cls_${og.id}") {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            if (isMember) {
+                                                BrandPill(
+                                                    label = "Close",
+                                                    fill = if (isMyTurn) Brand.Black else Brand.Charcoal,
+                                                    ink = Brand.White,
+                                                ) {
                                                     GamesCloud.updateDocument(GamesCloud.COL_POOL3D, og.id, mapOf("status" to "closed"))
                                                     if (activeOnlineId == og.id) activeOnlineId = null
                                                 }
-                                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                                            style = geo(700, 8.sp, Mute, tracking = 0.6.sp),
-                                        )
+                                            }
+                                            BasicText(
+                                                when {
+                                                    isMyTurn -> "PLAY"
+                                                    isMember -> "OPEN"
+                                                    else -> "WATCH"
+                                                },
+                                                style = brandType(900, 12.sp, if (isMyTurn) Brand.Black else Brand.Orange),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
-                                    BasicText(if (isMyTurn) "YOUR TURN" else if (isMember) "OPEN" else "WATCH", style = geo(700, 10.sp, Orange, tracking = 0.8.sp))
                                 }
                             }
                         }
                     }
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Start) {
+                        Box(Modifier.size(68.dp).press("close_online") { showOnline = false }) {
+                            ArrowGlyph(68.dp, Brand.White, forward = false)
+                        }
+                    }
+                    FitText("BILLIARDS", Brand.White, Modifier.fillMaxWidth().padding(top = 8.dp), maxSize = 64.sp)
                 }
             }
         }

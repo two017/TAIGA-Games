@@ -244,34 +244,34 @@ class Carrom3DGLRenderer : GLSurfaceView.Renderer {
                 )
                 draw(boxMesh, model, r, g, b, spec = 0.05f, alpha = alpha)
             }
-            val lr = if (s.strikerValid) 0.14f else 1f
-            val lg = if (s.strikerValid) 0.90f else 0.26f
-            val lb = if (s.strikerValid) 0.62f else 0.18f
-            drawSeg(guide.startX, guide.startY, guide.hitX, guide.hitY, 0.0042f, lr, lg, lb, 0.88f)
+            val lr = if (s.strikerValid) 1.0f else 0.0f
+            val lg = if (s.strikerValid) 0.302f else 0.0f
+            val lb = 0.0f
+            drawSeg(guide.startX, guide.startY, guide.hitX, guide.hitY, 0.0044f, lr, lg, lb, 0.92f)
             // Ghost striker outline ring at contact point
             val sr = CarromEngine.STRIKER_R
             draw(
                 ringMesh,
                 Mat4.multiply(Mat4.translate(guide.hitX, guide.hitY, zLine), Mat4.scale(sr, sr, 1f)),
-                lr, lg, lb, spec = 0.05f, alpha = 0.82f,
+                lr, lg, lb, spec = 0.05f, alpha = 0.88f,
             )
             // Target coin trajectory arrow
             if (guide.targetEndX != null && guide.targetEndY != null) {
                 val hitCoin = s.discs.firstOrNull { it.id == guide.hitDiscId }
                 if (hitCoin != null) {
-                    drawSeg(hitCoin.x, hitCoin.y, guide.targetEndX, guide.targetEndY, 0.0038f, 1f, 0.72f, 0.20f, 0.86f)
+                    drawSeg(hitCoin.x, hitCoin.y, guide.targetEndX, guide.targetEndY, 0.0040f, 1.0f, 1.0f, 1.0f, 0.90f)
                 }
             }
             // Rail rebound segment
             if (guide.bounceEndX != null && guide.bounceEndY != null) {
-                drawSeg(guide.hitX, guide.hitY, guide.bounceEndX, guide.bounceEndY, 0.0032f, 0.95f, 0.95f, 0.90f, 0.52f)
+                drawSeg(guide.hitX, guide.hitY, guide.bounceEndX, guide.bounceEndY, 0.0032f, 1.0f, 1.0f, 1.0f, 0.56f)
             }
             // Pulled-back power elastic bar behind the striker
             if (s.strikerPower > 0.04f) {
                 val pullLen = 0.03f + s.strikerPower * 0.12f
                 val bx = guide.startX - cos(s.aimYaw) * pullLen
                 val by = guide.startY - sin(s.aimYaw) * pullLen
-                drawSeg(guide.startX, guide.startY, bx, by, 0.0065f, 1f, 0.36f, 0.10f, 0.92f)
+                drawSeg(guide.startX, guide.startY, bx, by, 0.0068f, 1.0f, 0.302f, 0.0f, 0.95f)
             }
         }
 
@@ -295,15 +295,15 @@ class Carrom3DGLRenderer : GLSurfaceView.Renderer {
                 )
             }
 
-            // Invalid striker placement ring
+            // Striker validity ring (Brand Orange = valid, Brand Black = blocked)
             if (isStriker && !s.isShooting) {
-                val rr = if (s.strikerValid) 0.14f else 1.0f
-                val rg = if (s.strikerValid) 0.92f else 0.18f
-                val rb = if (s.strikerValid) 0.62f else 0.16f
+                val rr = if (s.strikerValid) 1.0f else 0.0f
+                val rg = if (s.strikerValid) 0.302f else 0.0f
+                val rb = 0.0f
                 draw(
                     ringMesh,
                     Mat4.multiply(Mat4.translate(d.x, d.y, 0.0018f), Mat4.scale(r * 1.32f, r * 1.32f, 1f)),
-                    rr, rg, rb, spec = 0.1f, alpha = 0.72f,
+                    rr, rg, rb, spec = 0.1f, alpha = 0.85f,
                 )
             }
 

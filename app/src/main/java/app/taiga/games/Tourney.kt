@@ -57,12 +57,14 @@ data class TCfg(
 data class TieDef(val id: String, val title: String, val a: String, val b: String)
 
 /**
- * The shape of a hand cricket tournament, with no screens in it: a round robin of 1 v 1 games across 3 or 4 players,
- * then the playoff system the host chose. A tied game does not count in a series and is played again.
+ * The shape of a tournament, with no screens in it: a round robin of 1 v 1 games across 3..6 players
+ * (up to 4 humans + 2 bots), then the playoff system the host chose. A tied game does not count in a series and is played again.
  */
 object Tourney {
     const val STAGE_LEAGUE = "L"
+    const val MAX_HUMANS = 4
     const val MAX_BOTS = 2
+    const val MAX_TOTAL = MAX_HUMANS + MAX_BOTS
     val BOT_NAMES = listOf("BOT 1", "BOT 2")
     val stageOrder = listOf("L", "Q1", "E", "S1", "S2", "Q2", "T", "F")
 
@@ -83,20 +85,42 @@ object Tourney {
         "stage" to stage, "round" to round.toLong(), "a" to a, "b" to b, "room" to "", "w" to "", "ra" to 0L, "rb" to 0L,
     )
 
-    /** Round-robin schedule supporting 3 or 4 players. A second meeting repeats them with sides swapped. */
+    /** General circle-method round-robin schedule supporting 3..6 players (humans + bots). A second meeting repeats them with sides swapped. */
     fun league(p: List<String>, meet: Int = 1): Map<String, Map<String, Any>> {
-        val rounds = if (p.size == 3) {
+        val clean = p.distinct()
+        if (clean.size < 2) return emptyMap()
+        val rounds = if (clean.size == 3) {
             listOf(
-                listOf(p[0] to p[1]),
-                listOf(p[1] to p[2]),
-                listOf(p[0] to p[2]),
+                listOf(clean[0] to clean[1]),
+                listOf(clean[1] to clean[2]),
+                listOf(clean[0] to clean[2]),
+            )
+        } else if (clean.size == 4) {
+            listOf(
+                listOf(clean[0] to clean[3], clean[1] to clean[2]),
+                listOf(clean[0] to clean[2], clean[3] to clean[1]),
+                listOf(clean[0] to clean[1], clean[2] to clean[3]),
             )
         } else {
-            listOf(
-                listOf(p[0] to p[3], p[1] to p[2]),
-                listOf(p[0] to p[2], p[3] to p[1]),
-                listOf(p[0] to p[1], p[2] to p[3]),
-            )
+            val bye = "__BYE__"
+            val ring = if (clean.size % 2 == 1) clean + bye else clean
+            val n = ring.size
+            val fixed = ring.first()
+            val rotating = ring.drop(1).toMutableList()
+            val out = mutableListOf<List<Pair<String, String>>>()
+            repeat(n - 1) {
+                val round = mutableListOf<Pair<String, String>>()
+                val order = listOf(fixed) + rotating
+                for (i in 0 until n / 2) {
+                    val a = order[i]
+                    val b = order[n - 1 - i]
+                    if (a != bye && b != bye) round.add(a to b)
+                }
+                if (round.isNotEmpty()) out.add(round)
+                val last = rotating.removeAt(rotating.lastIndex)
+                rotating.add(0, last)
+            }
+            out
         }
         val all = if (meet >= 2) rounds + rounds.map { r -> r.map { (a, b) -> b to a } } else rounds
         return all.flatMapIndexed { r, ms -> ms.mapIndexed { i, (a, b) -> "L${r + 1}${i + 1}" to game(STAGE_LEAGUE, r + 1, a, b) } }.toMap()

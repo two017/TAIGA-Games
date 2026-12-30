@@ -94,41 +94,37 @@ fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
             Row(
                 Modifier
                     .clip(CircleShape)
-                    .background(Panel.copy(alpha = 0.94f))
-                    .border(1.dp, Mint.copy(alpha = 0.7f), CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .background(Brand.Black)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                BasicText("${ev.from} 🔊 ${MemeAudio.labelFor(ev.soundId)}", style = geo(700, 9.sp, Mint), maxLines = 1)
+                BasicText("${ev.from}  ${MemeAudio.labelFor(ev.soundId).uppercase()}", style = brandType(900, 11.sp, Brand.Orange), maxLines = 1)
             }
         }
         feed.takeLast(3).forEach { r ->
             Row(
                 Modifier
                     .clip(CircleShape)
-                    .background(Panel.copy(alpha = 0.92f))
-                    .border(1.dp, inkOf(r.from).copy(alpha = 0.65f), CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .background(Brand.Charcoal)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                BasicText(r.from, style = geo(700, 9.sp, inkOf(r.from)))
+                BasicText(r.from, style = brandType(900, 10.sp, Brand.Orange))
                 if (r.kind == "hand" && r.value in Hands.REACTIONS) {
-                    HandSticker(r.value, 18.dp, ink = Paper, accent = Orange)
+                    HandSticker(r.value, 18.dp, ink = Brand.White, accent = Brand.Orange)
                 } else {
-                    BasicText(r.value, style = sans(700, 14.sp, Paper))
+                    BasicText(r.value, style = brandType(700, 14.sp, Brand.White))
                 }
             }
         }
         AnimatedVisibility(visible = open, enter = fadeIn(), exit = fadeOut()) {
             Column(
                 Modifier
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Panel.copy(alpha = 0.94f))
-                    .border(1.dp, Mint.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .background(Brand.Charcoal)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.End,
             ) {
                 QUICK_EMOJIS.chunked(4).forEach { rowEmojis ->
@@ -139,11 +135,10 @@ fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
                         rowEmojis.forEach { em ->
                             Box(
                                 Modifier
-                                    .clip(CircleShape)
                                     .press("em_$em") { Live.sendReaction(roomKey, "emoji", em); open = false }
                                     .padding(horizontal = 7.dp, vertical = 4.dp),
                             ) {
-                                BasicText(em, style = sans(700, 16.sp, Paper))
+                                BasicText(em, style = brandType(700, 16.sp, Brand.White))
                             }
                         }
                     }
@@ -155,49 +150,39 @@ fun LiveReactionsHost(roomKey: String, modifier: Modifier = Modifier) {
                     QUICK_HANDS.forEach { h ->
                         Box(
                             Modifier
-                                .clip(CircleShape)
                                 .press("hd_$h") { Live.sendReaction(roomKey, "hand", h); open = false }
                                 .padding(horizontal = 5.dp, vertical = 3.dp),
                         ) {
-                            HandSticker(h, 20.dp, ink = Paper, accent = Orange)
+                            HandSticker(h, 20.dp, ink = Brand.White, accent = Brand.Orange)
                         }
                     }
                 }
                 if (MemeAudio.sounds.isNotEmpty()) {
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         MemeAudio.sounds.take(6).forEach { s ->
                             Box(
                                 Modifier
                                     .clip(CircleShape)
-                                    .background(Black.copy(alpha = 0.7f))
-                                    .border(1.dp, Mint.copy(alpha = 0.55f), CircleShape)
+                                    .background(Brand.Black)
                                     .press("sb_${s.id}") { Live.sendSound(roomKey, s.id); open = false }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
                             ) {
-                                BasicText("🔊 ${s.label.take(12).uppercase()}", style = geo(700, 8.sp, Mint, tracking = 0.4.sp), maxLines = 1)
+                                BasicText(s.label.take(12).uppercase(), style = brandType(900, 9.sp, Brand.Orange), maxLines = 1)
                             }
                         }
                     }
                 }
             }
         }
-        Box(
-            Modifier
-                .clip(CircleShape)
-                .background(if (open) Mint else Panel.copy(alpha = 0.88f))
-                .border(1.dp, if (open) Mint else Paper.copy(alpha = 0.2f), CircleShape)
-                .press("react_toggle") { open = !open }
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-        ) {
-            BasicText(
-                if (open) "CLOSE" else "REACT",
-                style = geo(700, 9.sp, if (open) Black else Paper, tracking = 0.9.sp),
-            )
-        }
+        BrandPill(
+            label = if (open) "CLOSE" else "REACT",
+            fill = if (open) Brand.Orange else Brand.Charcoal,
+            ink = if (open) Brand.Black else Brand.White,
+        ) { open = !open }
     }
 }
 

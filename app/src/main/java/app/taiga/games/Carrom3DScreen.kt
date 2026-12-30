@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -44,9 +45,55 @@ import app.taiga.games.engine3d.CarromSceneState
 import app.taiga.games.engine3d.OrbitCamera
 import app.taiga.games.engine3d.Vec3
 import kotlinx.coroutines.delay
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private enum class CarromView { LOBBY, PLAY }
+
+/**
+ * Finds the minimum distance keeping all 4 outer board corners (and pockets) strictly inside
+ * the unobstructed screen band between the flat black top status bar and bottom slider dock.
+ */
+private fun fitCarromDistance(
+    aspect: Float,
+    yawRad: Float,
+    pitchRad: Float,
+    target: Vec3,
+): Float {
+    val a = aspect.coerceIn(0.35f, 2.5f)
+    val outer = CarromEngine.HALF + CarromEngine.FRAME_W + 0.015f
+    val corners = listOf(
+        Vec3(-outer, -outer, 0.01f),
+        Vec3(outer, -outer, 0.01f),
+        Vec3(-outer, outer, 0.01f),
+        Vec3(outer, outer, 0.01f),
+        Vec3(-outer, -outer, CarromEngine.FRAME_H),
+        Vec3(outer, -outer, CarromEngine.FRAME_H),
+        Vec3(-outer, outer, CarromEngine.FRAME_H),
+        Vec3(outer, outer, CarromEngine.FRAME_H),
+    )
+    val maxScreenX = 0.94f
+    val minScreenY = if (a < 0.85f) 0.16f else 0.08f
+    val maxScreenY = if (a < 0.85f) 0.74f else 0.86f
+    val w = a * 1000f
+    val h = 1000f
+    fun fits(dist: Float): Boolean {
+        val cam = OrbitCamera(yawRad = yawRad, pitchRad = pitchRad, distance = dist, target = target)
+        return corners.all { c ->
+            val p = cam.projectToScreen(c, w, h) ?: return false
+            val nx = p.first / w
+            val ny = p.second / h
+            nx in (1f - maxScreenX)..maxScreenX && ny in minScreenY..maxScreenY
+        }
+    }
+    var lo = 0.85f
+    var hi = 4.6f
+    repeat(14) {
+        val mid = (lo + hi) * 0.5f
+        if (fits(mid)) hi = mid else lo = mid
+    }
+    return hi
+}
 
 @Composable
 fun Carrom3DScreen(
@@ -127,7 +174,7 @@ fun Carrom3DScreen(
                 Choice("1v1", modePick == CarromEngine.Mode.TWO_PLAYER) { modePick = CarromEngine.Mode.TWO_PLAYER },
                 Choice("2v2", modePick == CarromEngine.Mode.TWO_V_TWO) { modePick = CarromEngine.Mode.TWO_V_TWO },
             ),
-            settings = listOf(Choice("match", true) {}),
+            settings = emptyList(),
             onBack = onBack,
             offline = {
                 activeRoomId = null
@@ -186,7 +233,9 @@ fun Carrom3DScreen(
     }
     var power by remember(match.shotCount, activeRoomId) { mutableFloatStateOf(0.68f) }
     var topDown by remember { mutableStateOf(false) }
-    var zoomDist by remember { mutableFloatStateOf(1.16f) }
+    var viewportAspect by remember { mutableFloatStateOf(0.46f) }
+    var aspectMeasured by remember { mutableStateOf(false) }
+    var zoomScale by remember { mutableFloatStateOf(1.0f) }
     var menuOpen by remember(activeRoomId) { mutableStateOf(false) }
 
     // Shot simulation playback state
@@ -241,33 +290,68 @@ fun Carrom3DScreen(
         }
     }
 
-    // Smooth camera rig following active shooter's baseline (or crisp top-down view)
-    val rig = remember {
-        CameraRig(
-            OrbitCamera(
-                yawRad = CarromEngine.seatCameraYaw(0, CarromEngine.Mode.TWO_PLAYER),
-                pitchRad = 0.88f,
-                distance = 1.16f,
-                target = Vec3(0f, 0f, 0.01f),
-            ),
-        )
-    }
-    var activeCam by remember { mutableStateOf(rig.current) }
-    val targetYaw = CarromEngine.seatCameraYaw(match.turnIdx, match.mode)
-    val desiredCam = if (topDown) {
-        OrbitCamera(
-            yawRad = targetYaw,
-            pitchRad = 1.52f,
-            distance = zoomDist.coerceIn(0.95f, 1.65f),
-            target = Vec3(0f, 0f, 0.01f),
-        )
+    // Effective striker position & aim (live RTDB preview for opponents/spectators!)
+    val showingRemote = !myTurn && !shooting && remoteCue != null && remoteCue?.by == match.currentPlayer && match.winnerTeam == null
+    val viewStrikerPos = if (showingRemote) remoteCue!!.pos else strikerPos
+    val viewAimYaw = if (showingRemote) remoteCue!!.yaw else aimYaw
+    val viewPower = if (showingRemote) remoteCue!!.power else power
+
+    val frameDiscs = if (shooting && simResult != null && simResult!!.frames.isNotEmpty()) {
+        simResult!!.frames[simFloatFrame.roundToInt().coerceIn(0, simResult!!.frames.lastIndex)]
     } else {
-        OrbitCamera(
-            yawRad = targetYaw,
-            pitchRad = 0.86f,
-            distance = zoomDist.coerceIn(0.85f, 1.65f),
-            target = Vec3(0f, 0f, 0.01f),
-        )
+        CarromEngine.withStrikerPlaced(match.discs, match.turnIdx, viewStrikerPos, match.mode)
+    }
+    val strikerValid = CarromEngine.isStrikerValid(match.discs, match.turnIdx, viewStrikerPos, match.mode)
+    val aimGuide = if (!shooting && match.winnerTeam == null) {
+        CarromEngine.computeAimGuide(match.discs, match.turnIdx, viewStrikerPos, viewAimYaw, match.mode)
+    } else null
+
+    // Smart camera: always fits all 4 corner pockets inside the unobstructed band while subtly framing 3D aim/action
+    val targetYaw = CarromEngine.seatCameraYaw(match.turnIdx, match.mode)
+    val desiredPitch = if (topDown) 1.52f else 0.90f
+    val smartTarget = if (topDown) {
+        Vec3(0f, 0f, 0.01f)
+    } else if (shooting) {
+        var wx = 0f; var wy = 0f; var wSum = 0f
+        frameDiscs.forEach { d ->
+            if (!d.pocketed) {
+                val sp = hypot(d.vx, d.vy)
+                if (sp > 0.05f) {
+                    val w = sp * sp
+                    wx += d.x * w
+                    wy += d.y * w
+                    wSum += w
+                }
+            }
+        }
+        if (wSum > 0.001f) {
+            Vec3((wx / wSum).coerceIn(-0.09f, 0.09f), (wy / wSum).coerceIn(-0.09f, 0.09f), 0.01f)
+        } else {
+            Vec3(0f, 0f, 0.01f)
+        }
+    } else if (aimGuide != null) {
+        val mx = ((aimGuide.startX + aimGuide.hitX) * 0.5f * 0.28f).coerceIn(-0.07f, 0.07f)
+        val my = ((aimGuide.startY + aimGuide.hitY) * 0.5f * 0.28f).coerceIn(-0.07f, 0.07f)
+        Vec3(mx, my, 0.01f)
+    } else {
+        Vec3(0f, 0f, 0.01f)
+    }
+    val fitDist = remember(viewportAspect, targetYaw, desiredPitch, topDown) {
+        fitCarromDistance(viewportAspect, targetYaw, desiredPitch, Vec3(0f, 0f, 0.01f))
+    }
+    val desiredCam = OrbitCamera(
+        yawRad = targetYaw,
+        pitchRad = desiredPitch,
+        distance = (fitDist * zoomScale).coerceIn(0.95f, 4.2f),
+        target = smartTarget,
+    )
+    val rig = remember { CameraRig(desiredCam) }
+    var activeCam by remember { mutableStateOf(rig.current) }
+    LaunchedEffect(aspectMeasured) {
+        if (aspectMeasured) {
+            rig.snapTo(desiredCam)
+            activeCam = desiredCam
+        }
     }
     val curDesiredCam by rememberUpdatedState(desiredCam)
     val curMatch by rememberUpdatedState(match)
@@ -284,7 +368,7 @@ fun Carrom3DScreen(
                 if (prev == 0L) prev = ns
                 val dt = ((ns - prev) / 1e9f).coerceIn(0f, 0.04f)
                 prev = ns
-                activeCam = rig.update(curDesiredCam, dt, responsiveness = 7.5f)
+                activeCam = rig.update(curDesiredCam, dt, responsiveness = 6.5f)
                 if (shooting && res != null && res.frames.isNotEmpty()) {
                     simFloatFrame = (simFloatFrame + dt * 60f).coerceAtMost(res.frames.lastIndex.toFloat())
                     val idx = simFloatFrame.roundToInt().coerceIn(0, res.frames.lastIndex)
@@ -329,22 +413,6 @@ fun Carrom3DScreen(
         }
     }
 
-    // Effective striker position & aim (live RTDB preview for opponents/spectators!)
-    val showingRemote = !myTurn && !shooting && remoteCue != null && remoteCue?.by == match.currentPlayer && match.winnerTeam == null
-    val viewStrikerPos = if (showingRemote) remoteCue!!.pos else strikerPos
-    val viewAimYaw = if (showingRemote) remoteCue!!.yaw else aimYaw
-    val viewPower = if (showingRemote) remoteCue!!.power else power
-
-    val frameDiscs = if (shooting && simResult != null && simResult!!.frames.isNotEmpty()) {
-        simResult!!.frames[simFloatFrame.roundToInt().coerceIn(0, simResult!!.frames.lastIndex)]
-    } else {
-        CarromEngine.withStrikerPlaced(match.discs, match.turnIdx, viewStrikerPos, match.mode)
-    }
-    val strikerValid = CarromEngine.isStrikerValid(match.discs, match.turnIdx, viewStrikerPos, match.mode)
-    val aimGuide = if (!shooting && match.winnerTeam == null) {
-        CarromEngine.computeAimGuide(match.discs, match.turnIdx, viewStrikerPos, viewAimYaw, match.mode)
-    } else null
-
     val scene = CarromSceneState(
         camera = activeCam,
         discs = frameDiscs,
@@ -379,7 +447,17 @@ fun Carrom3DScreen(
         view = CarromView.LOBBY
     }
 
-    Box(Modifier.fillMaxSize().background(Brand.Black)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brand.Black)
+            .onSizeChanged { sz ->
+                if (sz.height > 0 && sz.width > 0) {
+                    viewportAspect = sz.width.toFloat() / sz.height.toFloat()
+                    aspectMeasured = true
+                }
+            },
+    ) {
         Carrom3DGLView(
             scene = scene,
             modifier = Modifier.fillMaxSize(),
@@ -390,7 +468,7 @@ fun Carrom3DScreen(
                 }
             },
             onZoom = { scale ->
-                zoomDist = (zoomDist / scale).coerceIn(0.85f, 1.65f)
+                zoomScale = (zoomScale / scale).coerceIn(0.62f, 1.35f)
             },
         )
 

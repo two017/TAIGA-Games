@@ -209,14 +209,8 @@ fun BlackjackScreen(
     }
 
     if (view == BlackjackView.SETUP) {
-        val dealerSelected = pickedFriends.isEmpty()
-        val playersList = listOf(
-            Choice("DEALER", dealerSelected) {
-                pickedFriends = emptySet()
-            },
-        ) + ORDER.filter { it != who }.map { seat ->
-            val name = PLAYER_NAMES[seat] ?: seat
-            Choice(name, seat in pickedFriends) {
+        val playersList = ORDER.filter { it != who }.map { seat ->
+            Choice(seat, seat in pickedFriends) {
                 pickedFriends = if (seat in pickedFriends) pickedFriends - seat else pickedFriends + seat
             }
         }
@@ -258,6 +252,9 @@ fun BlackjackScreen(
             players = playersList,
             modes = modesList,
             settings = settingsList,
+            versusLabel = "with",
+            opponentHeader = "versus the",
+            opponentText = "DEALER",
             onBack = onBack,
             offline = {
                 isOnline = false

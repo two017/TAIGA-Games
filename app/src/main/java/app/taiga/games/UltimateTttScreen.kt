@@ -173,7 +173,7 @@ fun UltimateTttScreen(
             players = opponentChoices.map { p ->
                 Choice(p, p == opponentPick) { opponentPick = p }
             },
-            modes = listOf(Choice("CLASSIC", true) {}),
+            modes = emptyList(),
             settings = emptyList(),
             note = setupNote,
             onBack = onBack,

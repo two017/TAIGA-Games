@@ -2,18 +2,16 @@ package app.taiga.games
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,12 +23,19 @@ import kotlin.math.hypot
 
 @Composable
 fun PoolScoreboard(match: Pool3DRules.MatchState, balls: List<Pool3D.Ball>, note: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val activeUnderPlayer = match.winner == null && note.isNotEmpty() && note != "WATCHING" && !note.startsWith("SOFT BREAK")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         match.players.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                row.forEach { p ->
+                row.forEachIndexed { idx, p ->
                     val turn = p == match.currentPlayer && match.winner == null
-                    val ink = if (turn) Orange else Paper
+                    val ink = if (turn) Brand.Orange else Brand.White
+                    val align = when {
+                        row.size == 1 -> Alignment.Start
+                        idx == row.lastIndex -> Alignment.End
+                        row.size == 3 && idx == 1 -> Alignment.CenterHorizontally
+                        else -> Alignment.Start
+                    }
                     val left = balls.filter { b ->
                         b.status == Pool3D.BallStatus.ON_TABLE && when (match.groups[p]) {
                             Pool3DRules.Group.SOLIDS -> b.id in 1..7
@@ -38,15 +43,22 @@ fun PoolScoreboard(match: Pool3DRules.MatchState, balls: List<Pool3D.Ball>, note
                             else -> b.id in match.assignedBalls[p].orEmpty()
                         }
                     }.map { it.id }.sorted()
-                    Column {
-                        BasicText(p, style = brandType(900, 24.sp, ink), maxLines = 1)
+                    Column(horizontalAlignment = align) {
+                        BasicText(p, style = brandType(900, 22.sp, ink), maxLines = 1)
                         BasicText(Pool3DRules.labelForPlayer(match, p), style = brandType(700, 11.sp, ink), maxLines = 1)
-                        if (left.isNotEmpty()) BasicText(left.joinToString("  "), style = brandType(700, 11.sp, Paper), maxLines = 1)
+                        if (left.isNotEmpty()) BasicText(left.joinToString("  "), style = brandType(700, 11.sp, Brand.White), maxLines = 1)
+                        if (activeUnderPlayer && turn) {
+                            BasicText(note, style = brandType(700, 11.sp, Brand.Orange), maxLines = 1)
+                        }
                     }
                 }
             }
         }
-        if (note.isNotEmpty()) BasicText(note, style = brandType(700, 13.sp, Paper))
+        if (note.isNotEmpty() && !activeUnderPlayer) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                BasicText(note, style = brandType(700, 12.sp, Brand.Orange), maxLines = 1)
+            }
+        }
     }
 }
 
@@ -228,14 +240,13 @@ fun JumpOverlay(jump: Jump, cam: OrbitCamera) {
         }
     }
     Column(
-        Modifier.padding(start = 16.dp, top = 260.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Panel.copy(alpha = 0.88f))
-            .border(1.dp, Orange.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+        Modifier
+            .padding(start = 16.dp, top = 260.dp)
+            .background(Brand.Black)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        BasicText("FLEW ${jump.distanceCm} CM", style = sans(800, 18.sp, Orange))
-        BasicText("PEAK ${jump.heightMm} MM", style = geo(700, 11.sp, Paper))
+        BasicText("FLEW ${jump.distanceCm} CM", style = brandType(900, 18.sp, Brand.Orange))
+        BasicText("PEAK ${jump.heightMm} MM", style = brandType(700, 11.sp, Brand.White))
     }
 }
 
@@ -246,25 +257,24 @@ fun SmartReplayOverlay(replay: SmartReplay, cam: OrbitCamera) {
             fun at(v: Vec3) = cam.projectToScreen(v, size.width, size.height)?.let { Offset(it.first, it.second) }
             replay.arc.zipWithNext().forEach { (p, q) ->
                 val a = at(p); val b = at(q)
-                if (a != null && b != null) drawLine(Orange, a, b, 3.dp.toPx())
+                if (a != null && b != null) drawLine(Brand.Orange, a, b, 3.dp.toPx())
             }
             val a = at(replay.arc.first())
             val b = at(replay.arc.last())
             if (a != null && b != null) {
-                drawLine(Paper, a, b, 1.5.dp.toPx())
-                drawCircle(Paper, 4.dp.toPx(), a)
-                drawCircle(Paper, 4.dp.toPx(), b)
+                drawLine(Brand.White, a, b, 1.5.dp.toPx())
+                drawCircle(Brand.White, 4.dp.toPx(), a)
+                drawCircle(Brand.White, 4.dp.toPx(), b)
             }
         }
     }
     Column(
-        Modifier.padding(start = 16.dp, top = 250.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Panel.copy(alpha = 0.90f))
-            .border(1.dp, if (replay.kind == ReplayKind.WIN) Mint else Orange.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+        Modifier
+            .padding(start = 16.dp, top = 250.dp)
+            .background(Brand.Black)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        BasicText(replay.title, style = sans(900, 18.sp, if (replay.kind == ReplayKind.WIN) Mint else Orange))
-        BasicText(replay.subtitle, style = geo(700, 10.sp, Paper, tracking = 0.6.sp))
+        BasicText(replay.title, style = brandType(900, 18.sp, Brand.Orange))
+        BasicText(replay.subtitle, style = brandType(700, 11.sp, Brand.White))
     }
 }

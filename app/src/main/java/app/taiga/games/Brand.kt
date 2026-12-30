@@ -1,5 +1,8 @@
 package app.taiga.games
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.provider.Settings
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +39,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -45,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 
 /** Tokens and shared pieces. Rules: .claude/skills/taiga-design/SKILL.md */
 object Brand {
@@ -52,6 +58,30 @@ object Brand {
     val Black = Color(0xFF000000)
     val Charcoal = Color(0xFF242424)
     val White = Color(0xFFFFFFFF)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Switches system bar icon contrast so white screens show dark icons, then restores light icons on dispose. */
+@Composable
+fun SystemBars(darkIcons: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, darkIcons) {
+        val window = view.context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val prevStatus = controller?.isAppearanceLightStatusBars
+        val prevNav = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = darkIcons
+        controller?.isAppearanceLightNavigationBars = darkIcons
+        onDispose {
+            if (prevStatus != null) controller.isAppearanceLightStatusBars = prevStatus
+            if (prevNav != null) controller.isAppearanceLightNavigationBars = prevNav
+        }
+    }
 }
 
 private fun mont(w: Int) = Font(

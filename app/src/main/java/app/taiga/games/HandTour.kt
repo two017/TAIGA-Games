@@ -83,7 +83,7 @@ object HandTourLive {
         }
     }
 
-    /** Host adds the next available bot (BOT 1, BOT 2) up to 2 bots and 4 total players. */
+    /** Host adds the next available bot (BOT 1, BOT 2) up to 2 bots and 6 total players (4 humans + 2 bots). */
     fun addBot(id: String, me: String) {
         val store = db ?: return
         val r = store.collection("handtour").document(id)
@@ -92,7 +92,7 @@ object HandTourLive {
             if (cur["status"] != "lobby" || cur["host"] != me) return@runTransaction false
             val joined = (cur["joined"] as? List<*>)?.map { it.toString() }.orEmpty()
             val bots = (cur["bots"] as? List<*>)?.map { it.toString() }?.filter { Tourney.isBot(it) }.orEmpty()
-            if (bots.size >= Tourney.MAX_BOTS || joined.size + bots.size >= 4) return@runTransaction false
+            if (bots.size >= Tourney.MAX_BOTS || joined.size + bots.size >= Tourney.MAX_TOTAL) return@runTransaction false
             val next = Tourney.BOT_NAMES.firstOrNull { it !in bots } ?: return@runTransaction false
             tx.update(r, "bots", bots + next)
             true
@@ -134,7 +134,7 @@ object HandTourLive {
         return { r.remove() }
     }
 
-    /** Takes a seat; the fourth seat filled (humans + bots) starts the league automatically. */
+    /** Takes a human seat (up to 4 humans + 2 bots = 6 total); starts automatically when all 4 humans join with no bots, or when host starts with 3..6. */
     fun join(id: String, me: String) {
         val store = db ?: return
         val r = store.collection("handtour").document(id)
@@ -143,10 +143,10 @@ object HandTourLive {
             val joined = (cur["joined"] as? List<*>)?.map { it.toString() }.orEmpty()
             val bots = (cur["bots"] as? List<*>)?.map { it.toString() }?.filter { Tourney.isBot(it) }.orEmpty()
             if (cur["status"] != "lobby" || me !in ORDER || me in joined) return@runTransaction false
-            if (joined.size + bots.size >= 4) return@runTransaction false
+            if (joined.size >= Tourney.MAX_HUMANS || joined.size + bots.size >= Tourney.MAX_TOTAL) return@runTransaction false
             val now = joined + me
             val up = mutableMapOf<String, Any>("joined" to now)
-            if (now.size + bots.size >= 4) {
+            if (now.size + bots.size >= Tourney.MAX_TOTAL || (bots.isEmpty() && now.size >= Tourney.MAX_HUMANS)) {
                 val all = ORDER.filter { it in now } + bots
                 up["status"] = "league"
                 up["players"] = all
@@ -157,7 +157,7 @@ object HandTourLive {
         }
     }
 
-    /** Starts the tournament when total humans + bots is 3 or 4. */
+    /** Starts the tournament when total humans + bots is 3..6. */
     fun startNow(id: String, me: String) {
         val store = db ?: return
         val r = store.collection("handtour").document(id)
@@ -166,7 +166,7 @@ object HandTourLive {
             val joined = (cur["joined"] as? List<*>)?.map { it.toString() }.orEmpty()
             val bots = (cur["bots"] as? List<*>)?.map { it.toString() }?.filter { Tourney.isBot(it) }.orEmpty()
             val total = joined.size + bots.size
-            if (cur["status"] != "lobby" || me !in joined || total !in 3..4) return@runTransaction false
+            if (cur["status"] != "lobby" || me !in joined || total !in 3..Tourney.MAX_TOTAL) return@runTransaction false
             val ordered = ORDER.filter { it in joined } + bots
             val cfg = TCfg.parse(cur["cfg"] as? Map<String, Any?>)
             tx.update(r, mapOf("status" to "league", "players" to ordered, "games" to Tourney.league(ordered.shuffled(), cfg.meet)))
@@ -293,9 +293,9 @@ private fun TourLobby(
         open = if (open == key) "" else key
     }
     val total = joined.size + bots.size
-    val canJoin = who !in joined && who in ORDER && total < 4
+    val canJoin = who !in joined && who in ORDER && joined.size < Tourney.MAX_HUMANS && total < Tourney.MAX_TOTAL
     val canStart = host && who in joined && total >= 3
-    val canAddBot = host && bots.size < Tourney.MAX_BOTS && total < 4
+    val canAddBot = host && bots.size < Tourney.MAX_BOTS && total < Tourney.MAX_TOTAL
     val playoffs = listOf("final" to "Final", "semis" to "Semis", "ipl" to "Q&E", "none" to "None")
     val density = LocalDensity.current
 
@@ -309,8 +309,11 @@ private fun TourLobby(
         val k = minOf(1f, maxHeight.value / needH, maxWidth.value / 390f)
         CompositionLocalProvider(LocalDensity provides Density(density.density * k, fontScale = 1f)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp)) {
-                Row {
-                    BasicText("$total/4", style = brandType(900, 44.sp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    BasicText("${joined.size}/${Tourney.MAX_HUMANS}", style = brandType(900, 44.sp))
+                    if (bots.isNotEmpty()) {
+                        BasicText(" +${bots.size}", style = brandType(900, 34.sp, Brand.Orange))
+                    }
                     BasicText(" in", style = brandType(500, 44.sp))
                 }
                 ORDER.forEach { p ->
