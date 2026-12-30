@@ -73,16 +73,14 @@ fun HomeScreen(
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState()),
     ) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).height(5.dp).background(Brand.White))
-            BasicText("TAIGA", Modifier.padding(start = 8.dp, end = 24.dp), style = brandType(900, 32.sp))
-        }
+        TaigaWordmark(Brand.White, Modifier.padding(top = 8.dp))
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
             BasicText(greet, style = brandType(900, 40.sp))
             Row {
                 BasicText(displayName, style = brandType(900, 40.sp, Brand.Orange))
-                BasicText("?", style = brandType(900, 40.sp))
+                // Only the late-night line is a question.
+                BasicText(if (greet == "Up late,") "?" else "!", style = brandType(900, 40.sp))
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp).launchTap("live_cta") { from ->
@@ -170,7 +168,7 @@ fun HomeScreen(
         }
 
         Slab("HAND-\nCRICKET", Brand.Charcoal, Brand.White, 280, { open("Hand Cricket", it) }) {
-            Hand("victory", 104.dp, Brand.White, Modifier.align(Alignment.CenterEnd))
+            Hand("victory", 76.dp, Brand.White, Modifier.align(Alignment.TopEnd))
             Modes("1v1", "2v2", "Tourney", ink = Brand.White, modifier = Modifier.align(Alignment.BottomStart))
         }
 

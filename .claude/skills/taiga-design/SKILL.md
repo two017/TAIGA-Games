@@ -84,3 +84,7 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 - Labels never wrap.
 - Offer "tourney" only for modes that have one; otherwise show "match" alone. A game with no tourneys at all drops both and reads "in classic".
 - Keep joining words close to the options in size: name 36sp, "versus" and "in" 26sp, options 22sp, settings 20sp.
+
+## Wordmark
+- Always `TaigaWordmark` (the outline from two017/TAIGA). Never type "TAIGA" in a font as the logo.
+- Greetings end in "!"; only "Up late" ends in "?".
