@@ -19,6 +19,13 @@ class BlackjackEngineTest {
 
     private fun c(rank: Rank, suit: Suit = Suit.SPADES) = Card(suit, rank)
 
+    private fun scriptedShoe(vararg cards: Card): List<Card> {
+        val minSize = BlackjackEngine.reshuffleThreshold(1) + 4
+        val list = cards.toMutableList()
+        while (list.size < minSize) list.add(c(Rank.TWO, Suit.CLUBS))
+        return list
+    }
+
     @Test
     fun shoeCountsMatchDeckSelection() {
         val oneDeck = BlackjackEngine.buildShoe(deckCount = 1, rng = Random(7))
@@ -87,7 +94,7 @@ class BlackjackEngineTest {
         assertEquals(250, BlackjackEngine.blackjackPayout(100))
 
         // Deal player natural BJ (A, K) vs dealer (9, 8) -> resolves immediately with 3:2!
-        val shoe = listOf(
+        val shoe = scriptedShoe(
             c(Rank.ACE, Suit.SPADES),   // P0 c1
             c(Rank.NINE, Suit.CLUBS),   // D c1
             c(Rank.KING, Suit.HEARTS),  // P0 c2
@@ -108,7 +115,7 @@ class BlackjackEngineTest {
 
     @Test
     fun bothNaturalBlackjackResultsInPush() {
-        val shoe = listOf(
+        val shoe = scriptedShoe(
             c(Rank.ACE, Suit.SPADES),   // P0 c1
             c(Rank.ACE, Suit.HEARTS),   // D c1
             c(Rank.QUEEN, Suit.CLUBS),  // P0 c2
@@ -124,7 +131,7 @@ class BlackjackEngineTest {
 
     @Test
     fun dealerNaturalBlackjackBeatsRegularHandImmediately() {
-        val shoe = listOf(
+        val shoe = scriptedShoe(
             c(Rank.TEN, Suit.SPADES),   // P0 c1
             c(Rank.ACE, Suit.HEARTS),   // D c1
             c(Rank.TEN, Suit.CLUBS),    // P0 c2
@@ -140,7 +147,7 @@ class BlackjackEngineTest {
 
     @Test
     fun hitBustEndsSoloRoundAndLossesBet() {
-        val shoe = listOf(
+        val shoe = scriptedShoe(
             c(Rank.TEN, Suit.SPADES),   // P0 c1
             c(Rank.SIX, Suit.CLUBS),    // D c1
             c(Rank.SIX, Suit.HEARTS),   // P0 c2
@@ -225,7 +232,7 @@ class BlackjackEngineTest {
 
     @Test
     fun pushOnEqualTotalsReturnsBet() {
-        val shoe = listOf(
+        val shoe = scriptedShoe(
             c(Rank.TEN, Suit.SPADES),   // P0 c1
             c(Rank.NINE, Suit.CLUBS),   // D c1
             c(Rank.EIGHT, Suit.HEARTS), // P0 c2 (18)
@@ -244,7 +251,7 @@ class BlackjackEngineTest {
 
     @Test
     fun doubleDownDoublesBetDrawsOneCardAndStands() {
-        val shoe = listOf(
+        val shoe = scriptedShoe(
             c(Rank.FIVE, Suit.SPADES),   // P0 c1
             c(Rank.SEVEN, Suit.CLUBS),   // D c1
             c(Rank.SIX, Suit.HEARTS),    // P0 c2 (11)
@@ -291,7 +298,7 @@ class BlackjackEngineTest {
     @Test
     fun splitPairsAndSplitAcesWorkProperly() {
         // Split 8s -> play both hands independently
-        val shoe = listOf(
+        val shoe = scriptedShoe(
             c(Rank.EIGHT, Suit.SPADES),   // P0 c1
             c(Rank.SEVEN, Suit.CLUBS),    // D c1
             c(Rank.EIGHT, Suit.HEARTS),   // P0 c2
@@ -323,7 +330,7 @@ class BlackjackEngineTest {
         assertEquals(600, done.seats[0].bankroll)
 
         // Split Aces: each gets 1 card and auto-stands; A+K is 21 (2x payout), NOT natural BJ (3:2)!
-        val aceShoe = listOf(
+        val aceShoe = scriptedShoe(
             c(Rank.ACE, Suit.SPADES),
             c(Rank.SEVEN, Suit.CLUBS),
             c(Rank.ACE, Suit.HEARTS),
@@ -345,7 +352,7 @@ class BlackjackEngineTest {
 
     @Test
     fun multiPlayerTurnOrderAndBetting() {
-        val shoe = listOf(
+        val shoe = scriptedShoe(
             c(Rank.TEN, Suit.SPADES),    // P0 c1
             c(Rank.NINE, Suit.SPADES),   // P1 c1
             c(Rank.SEVEN, Suit.CLUBS),   // D c1
