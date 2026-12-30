@@ -1,6 +1,7 @@
 package app.taiga.games
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.Canvas
@@ -922,8 +923,7 @@ fun BattleshipScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(Panel)
-                            .padding(10.dp),
+                            .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -972,7 +972,7 @@ fun BattleshipScreen(
                                 )
                             }
                             BasicText(
-                                if (showOwnBoardInBattle) "TAP MINI → ATTACK RADAR" else "TAP MINI → YOUR FLEET",
+                                if (showOwnBoardInBattle) "Tap the small board for the radar" else "Tap the small board for your fleet",
                                 style = geo(700, 8.sp, RadarCyan.copy(alpha = 0.85f)),
                             )
                         }
@@ -1102,8 +1102,9 @@ private fun PrivacyCurtain(
             if (lastShotSummary != null) {
                 Box(
                     Modifier
+                        .clip(CircleShape)
                         .background(Panel)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                 ) {
                     BasicText(lastShotSummary, style = geo(700, 10.sp, Paper.copy(alpha = 0.85f), tracking = 0.8.sp))
                 }
@@ -1123,7 +1124,7 @@ private fun PrivacyCurtain(
                     .padding(vertical = 18.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                BasicText("$actionLabel ↗", style = sans(900, 14.sp, Black, tracking = 0.7.sp))
+                BasicText(actionLabel, style = sans(900, 14.sp, Black, tracking = 0.7.sp))
             }
             Box(
                 Modifier
@@ -1154,8 +1155,7 @@ private fun FleetStatusCard(
     val alive = fleet.unsunkShips(incomingShots, boardSize).size
     Column(
         modifier
-            .background(Panel)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1208,6 +1208,7 @@ private fun LabeledGridBox(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .clipToBounds()
                     .background(RadarSurface)
                     .border(2.dp, borderColor),
             ) {
