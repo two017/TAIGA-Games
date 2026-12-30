@@ -50,7 +50,7 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 ## Arrows
 - Down-left = back (bottom left) or offline. Up-right = forward or online.
 - Pair order: offline, then online.
-- Arrow 56dp. A label is white or black to match its arrow, weight 900, exactly the arrow's width.
+- Arrow 68dp. Its label is knocked out of the solid bar in the ground colour, 11sp 900, the same size on every arrow.
 
 ## In play
 - No game title and no navigation arrows. Back lives in the menu.
@@ -75,5 +75,8 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 
 ## Setup screens
 - One component, `SetupPoster`, for every game. Format, mode, players and settings are chosen there and nowhere else.
-- Order: name, "versus", players, "in a" or "in an", modes (left) joined by the blob to settings (right), arrows, wordmark.
+- Order: name, "versus", players, "in a" or "in an", modes joined by the blob to "match"/"tourney" (so it reads "in a killer match"), arrows, wordmark.
 - An impossible combination hides the launch arrow and says why in one line.
+- A setup screen never scrolls; it scales down instead. Only the open-matches list may scroll.
+- The blob sits on the selected row. A second list belongs to what it describes: bot levels join "BOT", not the mode.
+- Labels never wrap.

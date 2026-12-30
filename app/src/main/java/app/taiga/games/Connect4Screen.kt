@@ -213,7 +213,8 @@ fun Connect4Screen(
                 Choice(p, p == opponentPick) { opponentPick = p }
             },
             modes = Connect4Engine.Mode.entries.map { m -> Choice(m.label, m == modePick) { modePick = m } },
-            settings = if (vsBot) {
+            settings = listOf(Choice("MATCH", true) {}),
+            levels = if (vsBot) {
                 Connect4Engine.BotLevel.entries.map { l -> Choice(l.label, l == botLevelPick) { botLevelPick = l } }
             } else {
                 emptyList()
