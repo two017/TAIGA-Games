@@ -27,7 +27,7 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 
 ## Type
 - Montserrat only. Weights: 900 (titles, selected, numerals), 700 (small emphasis), 500 (sentences).
-- Scale (sp): 128 score · 52 slab title · 44 screen sentence · 40 greeting · 22 list item · 14 body · 13 label.
+- Scale (sp): 128 score · 52 slab title · 40 greeting · 36 setup name · 26 joining words · 22 list item · 14 body · 13 label.
 - A bottom wordmark spans the page margins exactly, aligned with the outer edges of the arrows.
 
 ## Layout
@@ -80,3 +80,5 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 - A setup screen never scrolls; it scales down instead. Only the open-matches list may scroll.
 - The blob sits on the selected row. A second list belongs to what it describes: bot levels join "BOT", not the mode.
 - Labels never wrap.
+- Offer "tourney" only for modes that have one; otherwise show "match" alone. A game with no tourneys at all drops both and reads "in classic".
+- Keep joining words close to the options in size: name 36sp, "versus" and "in" 26sp, options 22sp, settings 20sp.

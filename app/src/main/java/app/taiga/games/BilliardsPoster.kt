@@ -64,15 +64,16 @@ fun BilliardsPoster(
                 picked = if (p !in picked) picked + p else if (picked.size > 1) picked - p else picked
             }
         },
-        modes = BilliardsPick.entries
-            .filter { !tourney || it in TOURNEY_PICKS }
-            .map { m -> Choice(m.label, m == mode) { mode = m } },
-        settings = listOf(
+        modes = BilliardsPick.entries.map { m ->
+            Choice(m.label, m == mode) {
+                mode = m
+                if (m !in TOURNEY_PICKS) tourney = false
+            }
+        },
+        // Tourney is only offered for the modes that have one.
+        settings = listOfNotNull(
             Choice("MATCH", !tourney) { tourney = false },
-            Choice("TOURNEY", tourney) {
-                tourney = true
-                if (mode !in TOURNEY_PICKS) mode = BilliardsPick.EIGHT
-            },
+            if (mode in TOURNEY_PICKS) Choice("TOURNEY", tourney) { tourney = true } else null,
         ),
         onBack = onBack,
         // Tourneys only exist online.

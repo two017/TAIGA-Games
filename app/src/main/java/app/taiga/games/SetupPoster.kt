@@ -42,7 +42,7 @@ class Choice(val label: String, val selected: Boolean, val onPick: () -> Unit)
 
 class SetupRoom(val text: String, val action: String, val onOpen: () -> Unit)
 
-private val ROW = 34.dp
+private val ROW = 38.dp
 
 /**
  * The one setup screen, read as a sentence: "Aryan K versus … in a … match".
@@ -66,14 +66,19 @@ fun SetupPoster(
     browse: (() -> Unit)? = null,
 ) {
     var browsing by remember { mutableStateOf(false) }
-    val article = if (modes.firstOrNull { it.selected }?.label?.startsWith("8") == true) "in an" else "in a"
+    // Without match or tourney to choose, the sentence is just "in classic".
+    val article = when {
+        settings.isEmpty() -> "in"
+        modes.firstOrNull { it.selected }?.label?.startsWith("8") == true -> "in an"
+        else -> "in a"
+    }
     val density = LocalDensity.current
 
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Brand.Orange).statusBarsPadding().navigationBarsPadding(),
     ) {
         // Height of everything at full size, in dp.
-        val need = 420f + 34f * (players.size + modes.size)
+        val need = 370f + 38f * (players.size + modes.size)
         val k = minOf(1f, maxHeight.value / need, maxWidth.value / 390f)
         CompositionLocalProvider(LocalDensity provides Density(density.density * k, fontScale = 1f)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp)) {
@@ -91,12 +96,12 @@ fun SetupPoster(
                         }
                     }
                 } else {
-                    BasicText(PLAYER_NAMES[who] ?: who, style = brandType(900, 42.sp, Brand.Black), maxLines = 1)
-                    BasicText("versus", style = brandType(500, 42.sp, Brand.Black))
+                    BasicText(PLAYER_NAMES[who] ?: who, style = brandType(900, 36.sp, Brand.Black), maxLines = 1)
+                    BasicText("versus", style = brandType(500, 26.sp, Brand.Black))
                     Spacer(Modifier.height(8.dp))
                     Linked(players, levels, mark = true)
                     Spacer(Modifier.height(8.dp))
-                    BasicText(article, style = brandType(500, 42.sp, Brand.Black))
+                    BasicText(article, style = brandType(500, 26.sp, Brand.Black))
                     Spacer(Modifier.height(4.dp))
                     Linked(modes, settings)
                     val open = browse ?: if (rooms.isNotEmpty()) ({ browsing = true }) else null
@@ -143,7 +148,7 @@ private fun Linked(left: List<Choice>, right: List<Choice>, mark: Boolean = fals
                     BasicText(
                         (if (mark && c.selected) "${c.label} +" else c.label).replace(" / ", " /"),
                         Modifier.press(c.label) { c.onPick() },
-                        style = brandType(900, 20.sp, if (c.selected) Brand.Black else Brand.White),
+                        style = brandType(900, 22.sp, if (c.selected) Brand.Black else Brand.White),
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -159,7 +164,7 @@ private fun Linked(left: List<Choice>, right: List<Choice>, mark: Boolean = fals
             ) {
                 BasicText(
                     c.label,
-                    style = brandType(900, 18.sp, if (c.selected) Brand.Black else Brand.White),
+                    style = brandType(900, 20.sp, if (c.selected) Brand.Black else Brand.White),
                     maxLines = 1,
                     softWrap = false,
                 )
