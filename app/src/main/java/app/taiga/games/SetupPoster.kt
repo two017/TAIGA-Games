@@ -1,5 +1,8 @@
 package app.taiga.games
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -106,11 +109,7 @@ fun SetupPoster(
                     Linked(modes, settings)
                     val open = browse ?: if (rooms.isNotEmpty()) ({ browsing = true }) else null
                     if (open != null) {
-                        BasicText(
-                            "Open matches",
-                            Modifier.press("browse") { open() }.padding(top = 10.dp, bottom = 4.dp),
-                            style = brandType(700, 14.sp, Brand.Black),
-                        )
+                        BrandPill("Open matches", Modifier.padding(top = 10.dp)) { open() }
                     }
                     Spacer(Modifier.weight(1f))
                 }
@@ -118,11 +117,11 @@ fun SetupPoster(
                     BasicText(note, Modifier.padding(bottom = 6.dp), style = brandType(700, 13.sp, Brand.Black))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    ArrowButton("BACK", forward = false) { if (browsing) browsing = false else onBack() }
+                    ArrowButton("Back", forward = false) { if (browsing) browsing = false else onBack() }
                     if (!browsing) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (offline != null) ArrowButton("OFFLINE", forward = false, onTap = offline)
-                            if (online != null) ArrowButton("ONLINE", forward = true, onTap = online)
+                            if (offline != null) ArrowButton("Play offline", forward = false, mirrored = true, onTap = offline)
+                            if (online != null) ArrowButton("Play online", forward = true, onTap = online)
                         }
                     }
                 }
@@ -174,17 +173,11 @@ private fun Linked(left: List<Choice>, right: List<Choice>, mark: Boolean = fals
     }
 }
 
-/** The label is knocked out of the arrow's solid bar: bottom when down-left, top when up-right. */
+/** No label: left is back, down-right is offline, up-right is online. [name] is for screen readers. */
 @Composable
-private fun ArrowButton(label: String, forward: Boolean, onTap: () -> Unit) {
-    Box(Modifier.size(68.dp).press(label) { onTap() }) {
-        ArrowGlyph(68.dp, Brand.White, forward)
-        Box(
-            Modifier.align(if (forward) Alignment.TopCenter else Alignment.BottomCenter).height(21.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            BasicText(label, style = brandType(900, 11.sp, Brand.Orange), maxLines = 1, softWrap = false)
-        }
+private fun ArrowButton(name: String, forward: Boolean, mirrored: Boolean = false, onTap: () -> Unit) {
+    Box(Modifier.size(68.dp).press(name) { onTap() }.semantics { contentDescription = name }) {
+        ArrowGlyph(68.dp, Brand.White, forward, Modifier.graphicsLayer { scaleX = if (mirrored) -1f else 1f })
     }
 }
 

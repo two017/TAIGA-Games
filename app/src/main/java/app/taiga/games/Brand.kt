@@ -1,6 +1,12 @@
 package app.taiga.games
 
 import android.provider.Settings
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -188,5 +194,26 @@ fun ArrowOverlay(t: ArrowTransition) {
             val dy = -sign * (73.5f * fullUnit + size.height) * e
             arrow(centre + Offset(dx, dy), fullUnit, t.color, t.forward)
         }
+    }
+}
+
+/** Fully rounded button. Black by default; never square. */
+@Composable
+fun BrandPill(
+    label: String,
+    modifier: Modifier = Modifier,
+    fill: Color = Brand.Black,
+    ink: Color = Brand.White,
+    onTap: () -> Unit,
+) {
+    Box(
+        modifier
+            .clip(CircleShape)
+            .background(fill)
+            .press(label) { onTap() }
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(label, style = brandType(900, 13.sp, ink), maxLines = 1, softWrap = false)
     }
 }

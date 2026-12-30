@@ -31,7 +31,7 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 - A bottom wordmark spans the page margins exactly, aligned with the outer edges of the arrows.
 
 ## Layout
-- Page margin 24dp. Corner radius 0. No cards, pills, tiles, borders or dividers used as decoration.
+- Page margin 24dp. No borders or decorative dividers. Buttons are pills; boards may have rounded corners; nothing is a square tile.
 - Choices are bare text in a list. Configuration reads as a sentence ("Aryan K versus … in a …"). Use "an" before 8-ball.
 - Home: full-bleed slabs, one per game, no gaps.
 
@@ -48,13 +48,15 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 - Add a shape only when it has a new job, and add it to this table.
 
 ## Arrows
-- Down-left = back (bottom left) or offline. Up-right = forward or online.
-- Pair order: offline, then online.
-- Arrow 68dp. Its label is knocked out of the solid bar in the ground colour, 11sp 900, the same size on every arrow.
+- Down-left = back (bottom left). Down-right = offline. Up-right = online or forward.
+- Pair order: offline, then online. 68dp, no labels; give each a content description.
+
+## Buttons
+- Fully rounded pills only, black or grey `#2E2E2E`; orange for the one main action. Never square.
 
 ## In play
 - No game title and no navigation arrows. Back lives in the menu.
-- Controls are bare text and lines. No rounded panels.
+- Controls are bare text, lines and pills.
 - A spectator may have a react control (its glyph is still open; not the asterisk).
 
 ## Motion
@@ -69,7 +71,7 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 ## Check before finishing
 1. Only the four colours outside game art?
 2. Selection follows the table?
-3. Zero rounded corners?
+3. Every button fully rounded?
 4. Each glyph doing its one job?
 5. No title or arrows during play?
 
