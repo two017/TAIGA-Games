@@ -144,9 +144,6 @@ fun Pool3DGameScreen(
     var onlineGames by remember { mutableStateOf<List<Pool3DOnlineGame>>(emptyList()) }
     var onlineTourneys by remember { mutableStateOf<List<Pool3DTourney>>(emptyList()) }
     var activeOnlineId by remember { mutableStateOf<String?>(null) }
-    var createTourney by remember { mutableStateOf(false) }
-    var createMode by remember { mutableStateOf(Pool3DRules.GameMode.EIGHT_BALL) }
-    var createPlayers by remember { mutableStateOf(setOf(who, EXTENDED_PLAYERS.firstOrNull { it != who } ?: "ARYK")) }
     val activeOnline = onlineGames.firstOrNull { it.id == activeOnlineId }
     var lastPlayedSeq by remember(activeOnlineId) { mutableIntStateOf(0) }
     var directorEvents by remember { mutableStateOf<List<CameraRig.DirectorEvent>>(emptyList()) }
@@ -303,7 +300,7 @@ fun Pool3DGameScreen(
     val activeBallR = Pool3DRules.ballRadiusFor(activeMatchMode)
     val activePocketR = Pool3DRules.pocketRadiusFor(activeMatchMode)
 
-    fun startLocalReset(newMode: PoolMode, newPreset: Pool3D.Preset = Pool3D.Preset.RACK, playersCut: Int = cutCount) {
+    fun startLocalReset(newMode: PoolMode, newPreset: Pool3D.Preset = Pool3D.Preset.RACK, playersCut: Int = cutCount, chosen: List<String>? = null) {
         activeOnlineId = null
         shooting = false
         striking = false
@@ -321,6 +318,7 @@ fun Pool3DGameScreen(
         preset = newPreset
         val rm = ruleModeFor(newMode)
         val pList = when {
+            chosen != null -> chosen
             newMode == PoolMode.EIGHT_2V2 -> (listOf(who) + ORDER.filter { it != who }).take(4)
             newMode == PoolMode.CUT || newMode == PoolMode.KILLER || newMode == PoolMode.ROTATION ->
                 (listOf(who) + EXTENDED_PLAYERS.filter { it != who }).take(playersCut.coerceIn(2, 5))
@@ -343,14 +341,34 @@ fun Pool3DGameScreen(
             BilliardsPick.ROTATION -> PoolMode.ROTATION
             BilliardsPick.KILLER -> PoolMode.KILLER
         }
-        createMode = ruleModeFor(pm)
-        createTourney = cfg.tourney
-        createPlayers = (setOf(who) + cfg.opponents).take(5).toSet()
-        if (cfg.online) {
+        // No opponents means "show me the open matches".
+        if (cfg.opponents.isEmpty()) {
             showOnline = true
-        } else {
-            showOnline = false
-            startLocalReset(pm, Pool3D.Preset.RACK, (cfg.opponents.size + 1).coerceIn(2, 5))
+            return@LaunchedEffect
+        }
+        val chosen = listOf(who) + cfg.opponents
+        val rules = if (pm == PoolMode.EIGHT && chosen.size == 4) Pool3DRules.GameMode.EIGHT_BALL_2V2 else ruleModeFor(pm)
+        when {
+            !cfg.online -> {
+                showOnline = false
+                val local = if (rules == Pool3DRules.GameMode.EIGHT_BALL_2V2) PoolMode.EIGHT_2V2 else pm
+                startLocalReset(local, Pool3D.Preset.RACK, chosen.size, chosen)
+            }
+            !canOnline -> showOnline = true
+            cfg.tourney -> {
+                val t = newPool3DTourney(rules, chosen)
+                GamesCloud.setDocument(GamesCloud.COL_POOL3D, t.id, pool3dTourneyToMap(t))
+                showOnline = true
+            }
+            else -> {
+                val og = newOnlinePool3DGame(rules, chosen)
+                GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
+                activeOnlineId = og.id
+                mode = pm
+                balls = og.balls
+                match = og.match
+                showOnline = false
+            }
         }
     }
 
@@ -1344,12 +1362,6 @@ fun Pool3DGameScreen(
 
         // Full online lobby: all 7 modes (incl. 8-BALL 2V2) + dedicated MATCH / TOURNEY toggle
         if (showOnline) {
-            val tourneyModes = listOf(
-                Pool3DRules.GameMode.EIGHT_BALL,
-                Pool3DRules.GameMode.NINE_BALL,
-                Pool3DRules.GameMode.SNOOKER,
-                Pool3DRules.GameMode.ROTATION,
-            )
             Box(
                 Modifier
                     .fillMaxSize()
@@ -1393,94 +1405,6 @@ fun Pool3DGameScreen(
                                 .padding(12.dp),
                         ) {
                             BasicText("Firestore error: $onlineError", style = sans(600, 11.sp, Orange))
-                        }
-                    }
-
-                    BasicText("FORMAT", style = geo(700, 9.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Pill("MATCH", if (!createTourney) Orange else Black, if (!createTourney) Black else Paper) {
-                            createTourney = false
-                            if (createMode.maxPlayers == 2 && createPlayers.size > 2) {
-                                createPlayers = createPlayers.take(2).toSet()
-                            }
-                        }
-                        Pill("TOURNEY", if (createTourney) Orange else Black, if (createTourney) Black else Paper) {
-                            createTourney = true
-                            if (createMode !in tourneyModes) createMode = Pool3DRules.GameMode.EIGHT_BALL
-                            if (createPlayers.size < 3) {
-                                createPlayers = (EXTENDED_PLAYERS.filter { it in createPlayers } + EXTENDED_PLAYERS.filter { it !in createPlayers }).take(3).toSet()
-                            }
-                        }
-                    }
-
-                    val shownModes = if (createTourney) tourneyModes else Pool3DRules.GameMode.entries
-                    BasicText("MODE", style = geo(700, 9.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        shownModes.forEach { gm ->
-                            val on = createMode == gm
-                            Pill(gm.label, if (on) Orange else Black, if (on) Black else Paper) {
-                                createMode = gm
-                                if (!createTourney) {
-                                    if (gm == Pool3DRules.GameMode.EIGHT_BALL_2V2 && createPlayers.size != 4) {
-                                        createPlayers = (listOf(who) + ORDER.filter { it != who }).take(4).toSet()
-                                    } else if (gm.maxPlayers == 2 && createPlayers.size > 2) {
-                                        createPlayers = createPlayers.take(2).toSet()
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    val maxPick = if (createTourney) 5 else createMode.maxPlayers
-                    val minPick = if (createTourney) 3 else createMode.minPlayers
-                    val orderedPlayers = EXTENDED_PLAYERS.filter { it in createPlayers }
-                    BasicText("PLAYERS (${orderedPlayers.size}/$maxPick)", style = geo(700, 9.sp, Paper.copy(alpha = 0.55f), tracking = 1.sp))
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        EXTENDED_PLAYERS.forEach { name ->
-                            val selected = name in createPlayers
-                            Pill(name, if (selected) Paper else Black, if (selected) Black else Paper) {
-                                val next = createPlayers.toMutableSet()
-                                if (selected && next.size > minPick.coerceAtMost(2)) {
-                                    next.remove(name)
-                                } else if (!selected) {
-                                    if (next.size >= maxPick) {
-                                        next.remove(next.lastOrNull { it != who } ?: next.last())
-                                    }
-                                    next.add(name)
-                                }
-                                createPlayers = next
-                            }
-                        }
-                    }
-                    if (!createTourney && createMode == Pool3DRules.GameMode.EIGHT_BALL_2V2 && orderedPlayers.size == 4) {
-                        BasicText(
-                            "T1: ${orderedPlayers[0]} & ${orderedPlayers[2]}  vs  T2: ${orderedPlayers[1]} & ${orderedPlayers[3]}",
-                            style = geo(700, 10.sp, Orange),
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (createTourney) {
-                            val ready = canOnline && orderedPlayers.size >= 3
-                            Pill("START ${createMode.label} TOURNEY", if (ready) Orange else Paper.copy(alpha = 0.3f), Black) {
-                                if (!canOnline) { onRequestAuth(); return@Pill }
-                                if (orderedPlayers.size < 3) return@Pill
-                                val t = newPool3DTourney(createMode, orderedPlayers)
-                                GamesCloud.setDocument(GamesCloud.COL_POOL3D, t.id, pool3dTourneyToMap(t))
-                            }
-                        } else {
-                            val ready = canOnline && orderedPlayers.size in createMode.minPlayers..createMode.maxPlayers
-                            Pill("START ${createMode.label}", if (ready) Orange else Paper.copy(alpha = 0.3f), Black) {
-                                if (!canOnline) { onRequestAuth(); return@Pill }
-                                if (orderedPlayers.size !in createMode.minPlayers..createMode.maxPlayers) return@Pill
-                                val og = newOnlinePool3DGame(createMode, orderedPlayers)
-                                GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
-                                activeOnlineId = og.id
-                                lastPlayedSeq = 0
-                                balls = og.balls
-                                match = og.match
-                                showOnline = false
-                            }
                         }
                     }
 
