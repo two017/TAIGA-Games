@@ -72,3 +72,8 @@ Visual changes only. Never change game logic, rules or online sync as part of a 
 3. Zero rounded corners?
 4. Each glyph doing its one job?
 5. No title or arrows during play?
+
+## Setup screens
+- One component, `SetupPoster`, for every game. Format, mode, players and settings are chosen there and nowhere else.
+- Order: name, "versus", players, "in a" or "in an", modes (left) joined by the blob to settings (right), arrows, wordmark.
+- An impossible combination hides the launch arrow and says why in one line.
