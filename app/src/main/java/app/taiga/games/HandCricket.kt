@@ -601,7 +601,6 @@ private fun HandSetup(
     val others = ORDER.filter { it != me }
     var picked by remember(me) { mutableStateOf(setOf(others.first())) }
     var limit by remember { mutableIntStateOf(6) }
-    var tourney by remember { mutableStateOf(false) }
 
     // One opponent is 1 v 1; two make it 2 v 2 with whoever is left as your partner.
     val ok = picked.size in 1..2
@@ -629,25 +628,18 @@ private fun HandSetup(
                 picked = if (p !in picked) picked + p else if (picked.size > 1) picked - p else picked
             }
         },
-        modes = listOf(6 to "6-BALL", 12 to "12-BALL", 0 to "ENDLESS").map { (n, name) ->
+        modes = listOf(6 to "6 BALLS", 12 to "12 BALLS", 0 to "ENDLESS BALLS").map { (n, name) ->
             Choice(name, limit == n) { limit = n }
         },
-        settings = listOf(
-            Choice("MATCH", !tourney) { tourney = false },
-            Choice("TOURNEY", tourney) { tourney = true },
-        ),
+        settings = emptyList(),
         onBack = onBack,
-        offline = if (ok && !tourney) ({ onLocal(teams, limit) }) else null,
-        online = if (canOnline && (ok || tourney)) ({
-            if (tourney) {
-                onNewTour()
-            } else {
-                val id = System.currentTimeMillis()
-                onCreate(id.toString(), Rooms.fresh(me, teams[0], teams[1], limit, Random.nextInt(2), id))
-            }
+        offline = if (ok) ({ onLocal(teams, limit) }) else null,
+        online = if (canOnline && ok) ({
+            val id = System.currentTimeMillis()
+            onCreate(id.toString(), Rooms.fresh(me, teams[0], teams[1], limit, Random.nextInt(2), id))
         }) else null,
+        action = if (canOnline) "Tourney" to onNewTour else null,
         note = when {
-            tourney -> "Overs and wickets are set in the tourney lobby."
             !ok -> "Pick one rival, or two for 2 v 2."
             picked.size == 2 -> "${mineTeam.last()} is your partner."
             !canOnline -> "Online needs a verified account."

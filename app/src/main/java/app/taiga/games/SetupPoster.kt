@@ -74,6 +74,7 @@ fun SetupPoster(
     rooms: List<SetupRoom> = emptyList(),
     browse: (() -> Unit)? = null,
     look: Look = OrangeLook,
+    action: Pair<String, () -> Unit>? = null,
 ) {
     var browsing by remember { mutableStateOf(false) }
     // Without match or tourney to choose, the sentence is just "in classic".
@@ -115,8 +116,9 @@ fun SetupPoster(
                     Spacer(Modifier.height(4.dp))
                     Linked(modes, settings, look)
                     val open = browse ?: if (rooms.isNotEmpty()) ({ browsing = true }) else null
-                    if (open != null) {
-                        BrandPill("Open matches", Modifier.padding(top = 10.dp)) { open() }
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        if (open != null) BrandPill("Open matches") { open() } else Spacer(Modifier.width(1.dp))
+                        if (action != null) BrandPill(action.first) { action.second() }
                     }
                     Spacer(Modifier.weight(1f))
                 }
@@ -190,7 +192,7 @@ private fun ArrowButton(name: String, forward: Boolean, mirrored: Boolean = fals
 
 /** Marks the chosen setting. */
 @Composable
-private fun Asterisk(modifier: Modifier, color: Color = Brand.Black) {
+internal fun Asterisk(modifier: Modifier, color: Color = Brand.Black) {
     Canvas(modifier) {
         val r = size.minDimension / 2f
         for (i in 0 until 4) {
