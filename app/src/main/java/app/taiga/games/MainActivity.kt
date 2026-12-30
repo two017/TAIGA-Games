@@ -315,19 +315,32 @@ fun TaigaGamesApp() {
         }
         route = tile.route
     }
+    val curOnlineReady by androidx.compose.runtime.rememberUpdatedState(onlineReady)
     val matchRepo = remember {
         MatchRepo { match ->
-            if (onlineReady) {
+            if (curOnlineReady) {
                 GamesCloud.setDocument("matches", match.id.toString(), mapOf(
                     "id" to match.id,
                     "game" to match.game,
                     "title" to match.title,
                     "date" to match.date,
+                    "whenLabel" to match.whenLabel,
                     "scores" to match.scores,
                     "order" to match.order,
                     "winner" to match.winner,
                     "margin" to match.margin,
                     "notes" to match.notes,
+                    "events" to match.events.map { e ->
+                        mapOf(
+                            "id" to e.id,
+                            "kind" to e.kind,
+                            "who" to e.who,
+                            "target" to e.target,
+                            "note" to e.note,
+                            "at" to e.at,
+                            "frame" to e.frame,
+                        )
+                    },
                     "source" to match.source,
                     "by" to match.by,
                     "at" to match.at,
