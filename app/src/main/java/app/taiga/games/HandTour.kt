@@ -72,7 +72,7 @@ object HandTourLive {
         }
     }
 
-    fun setBotLevel(id: String, me: String, level: HandBotLevel) {
+    internal fun setBotLevel(id: String, me: String, level: HandBotLevel) {
         val store = db ?: return
         val r = store.collection("handtour").document(id)
         store.runTransaction<Boolean> { tx ->
