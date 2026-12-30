@@ -1,6 +1,8 @@
 package app.taiga.games
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -170,15 +172,13 @@ private fun makeMatch(id: Long, teams: List<List<String>>, log: List<HandBall>, 
 }
 
 @Composable
-private fun LocalLive(who: String?, repo: MatchRepo?, onBack: () -> Unit) {
+private fun LocalLive(who: String?, repo: MatchRepo?, teams: List<List<String>>, limit: Int, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val haptic = LocalHapticFeedback.current
     var game by remember { mutableStateOf<Game?>(null) }
-    var teams by remember { mutableStateOf<List<List<String>>>(emptyList()) }
-    var limit by remember { mutableIntStateOf(6) }
     var logged by remember { mutableStateOf(false) }
-    var tossing by remember { mutableStateOf(false) }
-    var caller by remember { mutableIntStateOf(0) }
+    var tossing by remember { mutableStateOf(true) }
+    var caller by remember { mutableIntStateOf(Random.nextInt(2)) }
     var call by remember { mutableStateOf("") }
     var throwA by remember { mutableIntStateOf(0) }
     var throwB by remember { mutableIntStateOf(0) }
@@ -196,14 +196,8 @@ private fun LocalLive(who: String?, repo: MatchRepo?, onBack: () -> Unit) {
                     if (win != null) { game = Game(teams, limit, if (bat) win else 1 - win); tossing = false }
                 },
             )
-            BackPill({ tossing = false }, Modifier.align(Alignment.BottomStart))
-        } else if (g == null) {
-            Setup(who, limit, { limit = it }, onStart = { t, first ->
-                teams = t
-                startToss(first)
-                haptic.performHapticFeedback(Hx.open)
-            }, onBack)
-        } else {
+            BackPill(onBack, Modifier.align(Alignment.BottomStart))
+        } else if (g != null) {
             LaunchedEffect(g.phase, g.balls, g.inn) {
                 if (g.phase == Phase.REVEAL) {
                     haptic.performHapticFeedback(if (g.lastOut) Hx.land else Hx.tick)
@@ -249,88 +243,9 @@ private fun LocalLive(who: String?, repo: MatchRepo?, onBack: () -> Unit) {
 
 @Composable
 private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.press(label) { onClick() }.then(if (on) Modifier.background(Orange) else Modifier.border(1.5.dp, Paper.copy(alpha = 0.5f)))
-            .padding(horizontal = 16.dp, vertical = 11.dp),
-    ) { BasicText(label, style = sans(800, 12.sp, if (on) Black else Paper, tracking = 1.sp), maxLines = 1, softWrap = false) }
+    BrandPill(label, fill = if (on) Brand.Orange else Color(0xFF3A3A3A), ink = if (on) Brand.Black else Brand.White, onTap = onClick)
 }
 
-@Composable
-private fun Setup(who: String?, limit: Int, onLimit: (Int) -> Unit, onStart: (List<List<String>>, Int) -> Unit, onBack: () -> Unit) {
-    var doubles by remember { mutableStateOf(false) }
-    val picks = remember { mutableStateListOf<String>().also { l -> who?.let { if (it in ORDER) l.add(it) } } }
-    var pairing by remember { mutableIntStateOf(0) }
-    val pairs = remember {
-        listOf(
-            listOf(listOf(ORDER[0], ORDER[1]), listOf(ORDER[2], ORDER[3])),
-            listOf(listOf(ORDER[0], ORDER[2]), listOf(ORDER[1], ORDER[3])),
-            listOf(listOf(ORDER[0], ORDER[3]), listOf(ORDER[1], ORDER[2])),
-        )
-    }
-    val ready = doubles || picks.size == 2
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(top = 28.dp, bottom = 140.dp)) {
-        Column(Modifier.padding(horizontal = 18.dp)) {
-            BasicText("HAND CRICKET", style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
-            BasicText("Play live", style = sans(800, 54.sp, Paper, tracking = (-2.4).sp, line = 54.sp))
-            Spacer(Modifier.height(10.dp))
-            BasicText(
-                "One phone between two. The bowler sits at the top and plays upside down, the batter at the bottom. Throw on your own half; nothing shows until both have thrown.",
-                style = sans(400, 14.sp, Paper.copy(alpha = 0.75f), line = 20.sp),
-            )
-            Spacer(Modifier.height(26.dp))
-            BasicText("FORMAT", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("1 v 1", !doubles) { doubles = false }
-                Chip("2 v 2", doubles) { doubles = true }
-            }
-            Spacer(Modifier.height(22.dp))
-            if (!doubles) {
-                BasicText("WHO PLAYS (PICK TWO)", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ORDER.forEach { n ->
-                        Chip(n, n in picks) { if (n in picks) picks.remove(n) else if (picks.size < 2) picks.add(n) }
-                    }
-                }
-            } else {
-                BasicText("TEAMS", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-                Spacer(Modifier.height(8.dp))
-                pairs.forEachIndexed { i, p ->
-                    Box(Modifier.padding(bottom = 8.dp)) {
-                        Chip("${p[0].joinToString(" + ")}   v   ${p[1].joinToString(" + ")}", pairing == i) { pairing = i }
-                    }
-                }
-            }
-            Spacer(Modifier.height(22.dp))
-            BasicText("BALLS EACH", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("6", limit == 6) { onLimit(6) }
-                Chip("12", limit == 12) { onLimit(12) }
-                Chip("UNTIL OUT", limit == 0) { onLimit(0) }
-            }
-            Spacer(Modifier.height(10.dp))
-            BasicText(
-                if (doubles) "Each side has two batters. The innings ends when both are out or the balls run out."
-                else "One wicket: the innings ends when the batter is out or the balls run out.",
-                style = sans(400, 12.sp, Paper.copy(alpha = 0.55f), line = 17.sp),
-            )
-            Spacer(Modifier.height(30.dp))
-            Box(
-                Modifier.background(if (ready) Orange else Paper.copy(alpha = 0.15f))
-                    .pointerInput(ready, doubles, pairing, picks.size) {
-                        detectTapGestures {
-                            if (!ready) return@detectTapGestures
-                            val t = if (doubles) pairs[pairing] else listOf(listOf(picks[0]), listOf(picks[1]))
-                            onStart(t, Random.nextInt(2))
-                        }
-                    }
-                    .padding(horizontal = 22.dp, vertical = 15.dp),
-            ) { BasicText("TOSS AND START", style = sans(800, 13.sp, if (ready) Black else Paper.copy(alpha = 0.4f), tracking = 1.2.sp)) }
-        }
-    }
-}
 
 /** Odd or even: the caller calls, both captains throw, the winner picks bat or bowl. `me` is null on one shared phone. */
 @Composable
@@ -379,14 +294,14 @@ private fun tossWinner(callerTeam: Int, call: String, a: Int, b: Int): Int =
 /** A full-screen card between phases: a small label, a headline, a big figure and a line, with its buttons. */
 @Composable
 private fun Panel(label: String, head: String, big: String, line: String, buttons: List<Pair<String, () -> Unit>>, foot: String? = null) {
-    Column(Modifier.fillMaxSize().background(Orange).statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 28.dp)) {
-        BasicText(label, style = sans(800, 11.sp, Black, tracking = 1.4.sp))
+    Column(Modifier.fillMaxSize().background(Brand.Charcoal).statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 28.dp)) {
+        BasicText(label, style = brandType(700, 13.sp, Brand.Orange))
         Spacer(Modifier.height(10.dp))
-        BasicText(head, style = sans(900, 40.sp, Black, tracking = (-1.6).sp, line = 40.sp))
+        BasicText(head, style = brandType(900, 36.sp))
         Spacer(Modifier.weight(1f))
-        BasicText(big, style = sans(900, 80.sp, Black, tracking = (-4).sp, line = 76.sp))
+        BasicText(big, style = brandType(900, 64.sp, Brand.Orange))
         Spacer(Modifier.height(8.dp))
-        BasicText(line, style = sans(600, 14.sp, Black, line = 19.sp))
+        BasicText(line, style = brandType(500, 14.sp))
         if (foot != null) {
             Spacer(Modifier.height(18.dp))
             BasicText("HOW IT PLAYS", style = sans(800, 10.sp, Black, tracking = 1.4.sp))
@@ -396,10 +311,7 @@ private fun Panel(label: String, head: String, big: String, line: String, button
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             buttons.forEachIndexed { i, (text, act) ->
-                Box(
-                    Modifier.press(text) { act() }.then(if (i == 0) Modifier.background(Black) else Modifier.border(1.5.dp, Black))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) { BasicText(text, style = sans(800, 12.sp, if (i == 0) Orange else Black, tracking = 1.sp), maxLines = 1, softWrap = false) }
+                BrandPill(text, fill = if (i == 0) Brand.Orange else Color(0xFF3A3A3A), ink = if (i == 0) Brand.Black else Brand.White) { act() }
             }
         }
         Spacer(Modifier.height(70.dp))
@@ -417,7 +329,7 @@ private fun Pad(g: Game, batting: Boolean, modifier: Modifier) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
             Column {
                 BasicText(if (batting) "BATTING" else "BOWLING", style = sans(800, 10.sp, ink.copy(alpha = 0.6f), tracking = 1.4.sp))
-                BasicText(name, style = sans(900, 30.sp, ink, tracking = (-1.2).sp, line = 30.sp))
+                BasicText(name, style = brandType(900, 32.sp, ink))
             }
             Column(horizontalAlignment = Alignment.End) {
                 BasicText("${g.label(g.batTeam)} ${g.runs}/${g.wkts}", style = sans(800, 16.sp, ink, tracking = (-0.4).sp))
@@ -461,7 +373,7 @@ private fun ThrowGrid(ink: Color, sixInk: Color, modifier: Modifier, enabled: Bo
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { n ->
                     Box(
-                        Modifier.weight(1f).fillMaxSize().then(if (enabled) Modifier.press(n) { onPick(n) } else Modifier).border(1.5.dp, ink.copy(alpha = 0.6f)),
+                        Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(24.dp)).background(ink.copy(alpha = 0.12f)).then(if (enabled) Modifier.press(n) { onPick(n) } else Modifier),
                     ) {
                         BasicText(
                             "$n", Modifier.align(Alignment.TopStart).padding(8.dp),
@@ -643,14 +555,18 @@ fun HandCricketLive(who: String?, repo: MatchRepo?, verified: Boolean, onBack: (
     val first = remember { HandLive.target }
     var mode by remember { mutableStateOf(if (first != null) "room" else "") }
     var openId by remember { mutableStateOf(first ?: "") }
+    var localTeams by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    var localLimit by remember { mutableIntStateOf(6) }
     LaunchedEffect(Unit) { HandLive.target = null }
     when (mode) {
-        "local" -> LocalLive(who, repo) { mode = "" }
-        "new" -> OnlineSetup(who ?: "", onCreate = { id, room -> Cloud.createRoom(id, room); openId = id; mode = "room" }) { mode = "" }
+        "local" -> LocalLive(who, repo, localTeams, localLimit) { mode = "" }
         "room" -> OnlineRoom(openId, who ?: "", repo) { mode = "" }
         "tour" -> HandTourScreen(openId, who ?: "", repo) { mode = "" }
-        else -> Chooser(
-            who, canOnline, onLocal = { mode = "local" }, onNew = { mode = "new" }, onOpen = { openId = it; mode = "room" },
+        else -> HandSetup(
+            who, canOnline,
+            onLocal = { teams, balls -> localTeams = teams; localLimit = balls; mode = "local" },
+            onCreate = { id, room -> Cloud.createRoom(id, room); openId = id; mode = "room" },
+            onOpen = { openId = it; mode = "room" },
             onNewTour = { val id = System.currentTimeMillis(); HandTourLive.create(id.toString(), HandTourLive.fresh(who ?: "", id)); openId = id.toString(); mode = "tour" },
             onOpenTour = { openId = it; mode = "tour" },
             onBack = onBack,
@@ -659,7 +575,16 @@ fun HandCricketLive(who: String?, repo: MatchRepo?, verified: Boolean, onBack: (
 }
 
 @Composable
-private fun Chooser(who: String?, canOnline: Boolean, onLocal: () -> Unit, onNew: () -> Unit, onOpen: (String) -> Unit, onNewTour: () -> Unit, onOpenTour: (String) -> Unit, onBack: () -> Unit) {
+private fun HandSetup(
+    who: String?,
+    canOnline: Boolean,
+    onLocal: (List<List<String>>, Int) -> Unit,
+    onCreate: (String, Map<String, Any>) -> Unit,
+    onOpen: (String) -> Unit,
+    onNewTour: () -> Unit,
+    onOpenTour: (String) -> Unit,
+    onBack: () -> Unit,
+) {
     BackHandler(onBack = onBack)
     var rooms by remember { mutableStateOf<List<Pair<String, Map<String, Any?>>>>(emptyList()) }
     DisposableEffect(canOnline) {
@@ -672,176 +597,65 @@ private fun Chooser(who: String?, canOnline: Boolean, onLocal: () -> Unit, onNew
         onDispose { off() }
     }
     val clock = rememberRoomClock()
-    val openTours = tours.filter { (_, m) -> m.rStr("status") != "done" && RoomPresence.alive(m, clock) && (who in m.rNames("joined") || m.rStr("status") == "lobby") }.sortedByDescending { it.first }
-    val pastTours = tours.filter { (_, m) -> m.rStr("status") == "done" }.sortedByDescending { (it.second["at"] as? Number)?.toLong() ?: 0L }
-    val mine = rooms.filter { (_, m) -> RoomPresence.alive(m, clock) && who in (m.rNames("t0") + m.rNames("t1")) }.sortedByDescending { it.first }
-    val watchRooms = rooms.filter { (_, m) -> RoomPresence.alive(m, clock) && m.rStr("status") != "lobby" && who !in (m.rNames("t0") + m.rNames("t1")) }.sortedByDescending { it.first }
-    Box(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(top = 28.dp, bottom = 140.dp, start = 18.dp, end = 18.dp)) {
-            BasicText("HAND CRICKET", style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
-            BasicText("Play live", style = sans(800, 54.sp, Paper, tracking = (-2.4).sp, line = 54.sp))
-            Spacer(Modifier.height(24.dp))
-            Column(
-                Modifier.fillMaxWidth().press(canOnline) { if (canOnline) onNew() }.background(if (canOnline) Orange else Paper.copy(alpha = 0.15f))
-                    .padding(18.dp),
-            ) {
-                BasicText("ONLINE", style = sans(900, 30.sp, if (canOnline) Black else Paper.copy(alpha = 0.5f), tracking = (-1.2).sp))
-                Spacer(Modifier.height(6.dp))
-                BasicText(
-                    if (canOnline) "Everyone on their own phone, wherever they are. 1 v 1 or 2 v 2. You open a room, the others join it from here."
-                    else "Needs a signed-in account that has been verified with an invite code.",
-                    style = sans(500, 13.sp, if (canOnline) Black else Paper.copy(alpha = 0.5f), line = 18.sp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Column(
-                Modifier.fillMaxWidth().press("tour") { if (canOnline) onNewTour() }.border(1.5.dp, if (canOnline) Orange else Paper.copy(alpha = 0.3f)).padding(18.dp),
-            ) {
-                BasicText("TOURNAMENT", style = sans(900, 30.sp, if (canOnline) Orange else Paper.copy(alpha = 0.5f), tracking = (-1.2).sp))
-                Spacer(Modifier.height(6.dp))
-                BasicText(
-                    "3 or 4 players, each on their own phone. Round robin, then playoffs. Host picks overs, wickets, points, and playoff format.",
-                    style = sans(500, 13.sp, Paper.copy(alpha = 0.75f), line = 18.sp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Column(Modifier.fillMaxWidth().press { onLocal() }.border(1.5.dp, Paper.copy(alpha = 0.5f)).padding(18.dp)) {
-                BasicText("SAME PHONE", style = sans(900, 30.sp, Paper, tracking = (-1.2).sp))
-                Spacer(Modifier.height(6.dp))
-                BasicText("Two people face to face over one screen. Bowler on top, upside down.", style = sans(500, 13.sp, Paper.copy(alpha = 0.75f), line = 18.sp))
-            }
-            Spacer(Modifier.height(10.dp))
-            HowItPlays()
-            if (openTours.isNotEmpty()) {
-                Spacer(Modifier.height(28.dp))
-                BasicText("TOURNAMENTS", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-                Spacer(Modifier.height(8.dp))
-                openTours.forEach { (id, m) ->
-                    val st = when (m.rStr("status")) { "lobby" -> "WAITING ${m.rNames("joined").size}/4"; "playoff" -> "PLAYOFFS"; else -> "LEAGUE" }
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp).press(id) { onOpenTour(id) }.border(1.5.dp, Orange).padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicText("${m.rStr("host")}'s tournament", Modifier.weight(1f), style = sans(800, 15.sp, Paper, tracking = (-0.3).sp))
-                        BasicText(st, style = sans(800, 10.sp, Orange, tracking = 1.sp))
-                    }
-                }
-            }
-            if (mine.isNotEmpty()) {
-                Spacer(Modifier.height(28.dp))
-                BasicText("OPEN ROOMS", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-                Spacer(Modifier.height(8.dp))
-                mine.forEach { (id, m) ->
-                    val t = m.rTeams()
-                    val st = when (m.rStr("status")) {
-                        "lobby" -> "WAITING ${m.rNames("joined").size}/${t[0].size + t[1].size}"
-                        "toss" -> "TOSS"
-                        "break" -> "INNINGS BREAK"
-                        else -> "PLAYING"
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp).press(id) { onOpen(id) }.border(1.5.dp, Orange).padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicText(label(t, 0) + "  v  " + label(t, 1), Modifier.weight(1f), style = sans(800, 15.sp, Paper, tracking = (-0.3).sp))
-                        BasicText(st, style = sans(800, 10.sp, Orange, tracking = 1.sp))
-                    }
-                }
-            }
-            if (watchRooms.isNotEmpty()) {
-                Spacer(Modifier.height(28.dp))
-                BasicText("LIVE TO WATCH", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-                Spacer(Modifier.height(8.dp))
-                watchRooms.forEach { (id, m) ->
-                    val t = m.rTeams()
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp).press("w-$id") { onOpen(id) }.border(1.dp, Paper.copy(alpha = 0.35f)).padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicText(label(t, 0) + "  v  " + label(t, 1), Modifier.weight(1f), style = sans(700, 15.sp, Paper, tracking = (-0.3).sp))
-                        BasicText("WATCH", style = sans(800, 10.sp, Orange, tracking = 1.sp))
-                    }
-                }
-            }
-            if (pastTours.isNotEmpty()) {
-                Spacer(Modifier.height(28.dp))
-                BasicText("PAST TOURNAMENTS", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-                Spacer(Modifier.height(8.dp))
-                pastTours.forEach { (id, m) ->
-                    @Suppress("UNCHECKED_CAST")
-                    val gs = Tourney.parse(m["games"] as? Map<String, Any?>)
-                    val pl = m.rNames("players").filter { it in ORDER }.ifEmpty { ORDER }
-                    val cfg = TCfg.parse(m["cfg"] as? Map<String, Any?>)
-                    val champ = m.rStr("champion").ifBlank { Tourney.champion(gs, pl, cfg) ?: "—" }
-                    val at = (m["at"] as? Number)?.toLong() ?: 0L
-                    val dLabel = if (at > 0L) java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.US).format(java.util.Date(at)) else ""
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp).press("pt-$id") { onOpenTour(id) }.border(1.dp, Paper.copy(alpha = 0.25f)).padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            BasicText("$champ won", style = sans(800, 15.sp, Paper, tracking = (-0.3).sp))
-                            BasicText("${pl.size} players · $dLabel", style = sans(500, 11.sp, Paper.copy(alpha = 0.55f)))
-                        }
-                        BasicText("TABLE", style = sans(800, 10.sp, Paper.copy(alpha = 0.65f), tracking = 1.sp))
-                    }
-                }
-            }
-        }
-        BackPill(onBack, Modifier.align(Alignment.BottomStart))
-    }
-}
-
-@Composable
-private fun OnlineSetup(who: String, onCreate: (String, Map<String, Any>) -> Unit, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
-    val others = ORDER.filter { it != who }
-    var doubles by remember { mutableStateOf(false) }
-    var pick by remember { mutableStateOf(others.first()) }
+    val me = who?.takeIf { it in ORDER } ?: ORDER.first()
+    val others = ORDER.filter { it != me }
+    var picked by remember(me) { mutableStateOf(setOf(others.first())) }
     var limit by remember { mutableIntStateOf(6) }
-    Box(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(top = 28.dp, bottom = 140.dp, start = 18.dp, end = 18.dp)) {
-            BasicText("ONLINE", style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
-            BasicText("Open a room", style = sans(800, 44.sp, Paper, tracking = (-2).sp, line = 44.sp))
-            Spacer(Modifier.height(22.dp))
-            BasicText("FORMAT", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("1 v 1", !doubles) { doubles = false }
-                Chip("2 v 2", doubles) { doubles = true }
-            }
-            Spacer(Modifier.height(22.dp))
-            BasicText(if (doubles) "YOUR PARTNER" else "YOUR OPPONENT", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { others.forEach { n -> Chip(n, pick == n) { pick = n } } }
-            if (doubles) {
-                Spacer(Modifier.height(8.dp))
-                BasicText("Against " + others.filter { it != pick }.joinToString(" + ") + ".", style = sans(400, 12.sp, Paper.copy(alpha = 0.55f), line = 17.sp))
-            }
-            Spacer(Modifier.height(22.dp))
-            BasicText("BALLS EACH", style = sans(800, 10.sp, Paper.copy(alpha = 0.55f), tracking = 1.4.sp))
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("6", limit == 6) { limit = 6 }
-                Chip("12", limit == 12) { limit = 12 }
-                Chip("UNTIL OUT", limit == 0) { limit = 0 }
-            }
-            Spacer(Modifier.height(10.dp))
-            BasicText("The others see the room in their list and join it. The match starts when everyone is in.", style = sans(400, 12.sp, Paper.copy(alpha = 0.55f), line = 17.sp))
-            Spacer(Modifier.height(30.dp))
-            Box(
-                Modifier.background(Orange).pointerInput(doubles, pick, limit) {
-                    detectTapGestures {
-                        val t0 = if (doubles) listOf(who, pick) else listOf(who)
-                        val t1 = if (doubles) others.filter { it != pick } else listOf(pick)
-                        val id = System.currentTimeMillis()
-                        onCreate(id.toString(), Rooms.fresh(who, t0, t1, limit, Random.nextInt(2), id))
-                    }
-                }.padding(horizontal = 22.dp, vertical = 15.dp),
-            ) { BasicText("OPEN THE ROOM", style = sans(800, 13.sp, Black, tracking = 1.2.sp)) }
-        }
-        BackPill(onBack, Modifier.align(Alignment.BottomStart))
+    var tourney by remember { mutableStateOf(false) }
+
+    // One opponent is 1 v 1; two make it 2 v 2 with whoever is left as your partner.
+    val ok = picked.size in 1..2
+    val rivals = others.filter { it in picked }
+    val mineTeam = if (picked.size == 2) listOf(me) + others.filter { it !in picked } else listOf(me)
+    val teams = listOf(mineTeam, rivals)
+
+    val liveRooms = rooms.filter { (_, m) -> RoomPresence.alive(m, clock) }.sortedByDescending { it.first }
+    val entries = liveRooms.mapNotNull { (id, m) ->
+        val t = m.rTeams()
+        val playing = who in (m.rNames("t0") + m.rNames("t1"))
+        if (!playing && m.rStr("status") == "lobby") null
+        else SetupRoom(label(t, 0) + " v " + label(t, 1), if (playing) "JOIN" else "WATCH") { onOpen(id) }
+    } + tours.sortedByDescending { it.first }.mapNotNull { (id, m) ->
+        val done = m.rStr("status") == "done"
+        if (!done && !(RoomPresence.alive(m, clock) && (who in m.rNames("joined") || m.rStr("status") == "lobby"))) null
+        else SetupRoom("${m.rStr("host")}'s tourney", if (done) "TABLE" else "OPEN") { onOpenTour(id) }
     }
+
+    SetupPoster(
+        who = me,
+        word = "CRICKET",
+        players = others.map { p ->
+            Choice(p, p in picked) {
+                picked = if (p !in picked) picked + p else if (picked.size > 1) picked - p else picked
+            }
+        },
+        modes = listOf(6 to "6-BALL", 12 to "12-BALL", 0 to "ENDLESS").map { (n, name) ->
+            Choice(name, limit == n) { limit = n }
+        },
+        settings = listOf(
+            Choice("MATCH", !tourney) { tourney = false },
+            Choice("TOURNEY", tourney) { tourney = true },
+        ),
+        onBack = onBack,
+        offline = if (ok && !tourney) ({ onLocal(teams, limit) }) else null,
+        online = if (canOnline && (ok || tourney)) ({
+            if (tourney) {
+                onNewTour()
+            } else {
+                val id = System.currentTimeMillis()
+                onCreate(id.toString(), Rooms.fresh(me, teams[0], teams[1], limit, Random.nextInt(2), id))
+            }
+        }) else null,
+        note = when {
+            tourney -> "Overs and wickets are set in the tourney lobby."
+            !ok -> "Pick one rival, or two for 2 v 2."
+            picked.size == 2 -> "${mineTeam.last()} is your partner."
+            !canOnline -> "Online needs a verified account."
+            else -> ""
+        },
+        rooms = entries,
+        look = CharcoalLook,
+    )
 }
 
 @Composable
