@@ -56,6 +56,7 @@ object HandTourLive {
 
     fun fresh(host: String, id: Long): Map<String, Any> = mapOf(
         "host" to host, "at" to id, "status" to "lobby", "players" to ORDER, "joined" to listOf(host),
+        "bots" to emptyList<String>(), "botLevel" to HandBotLevel.SHARP.name,
         "seen" to RoomPresence.fresh(host), "games" to emptyMap<String, Any>(), "cfg" to TCfg().toMap(),
     )
 
@@ -67,6 +68,47 @@ object HandTourLive {
             val cur = tx.get(r).data ?: return@runTransaction false
             if (cur["status"] != "lobby") return@runTransaction false
             tx.update(r, "cfg", cfg.toMap())
+            true
+        }
+    }
+
+    fun setBotLevel(id: String, me: String, level: HandBotLevel) {
+        val store = db ?: return
+        val r = store.collection("handtour").document(id)
+        store.runTransaction<Boolean> { tx ->
+            val cur = tx.get(r).data ?: return@runTransaction false
+            if (cur["status"] != "lobby" || cur["host"] != me) return@runTransaction false
+            tx.update(r, "botLevel", level.name)
+            true
+        }
+    }
+
+    /** Host adds the next available bot (BOT 1, BOT 2) up to 2 bots and 4 total players. */
+    fun addBot(id: String, me: String) {
+        val store = db ?: return
+        val r = store.collection("handtour").document(id)
+        store.runTransaction<Boolean> { tx ->
+            val cur = tx.get(r).data ?: return@runTransaction false
+            if (cur["status"] != "lobby" || cur["host"] != me) return@runTransaction false
+            val joined = (cur["joined"] as? List<*>)?.map { it.toString() }.orEmpty()
+            val bots = (cur["bots"] as? List<*>)?.map { it.toString() }?.filter { Tourney.isBot(it) }.orEmpty()
+            if (bots.size >= Tourney.MAX_BOTS || joined.size + bots.size >= 4) return@runTransaction false
+            val next = Tourney.BOT_NAMES.firstOrNull { it !in bots } ?: return@runTransaction false
+            tx.update(r, "bots", bots + next)
+            true
+        }
+    }
+
+    /** Host removes the last added bot while in lobby. */
+    fun removeBot(id: String, me: String) {
+        val store = db ?: return
+        val r = store.collection("handtour").document(id)
+        store.runTransaction<Boolean> { tx ->
+            val cur = tx.get(r).data ?: return@runTransaction false
+            if (cur["status"] != "lobby" || cur["host"] != me) return@runTransaction false
+            val bots = (cur["bots"] as? List<*>)?.map { it.toString() }?.filter { Tourney.isBot(it) }.orEmpty()
+            if (bots.isEmpty()) return@runTransaction false
+            tx.update(r, "bots", bots.dropLast(1))
             true
         }
     }
@@ -92,35 +134,40 @@ object HandTourLive {
         return { r.remove() }
     }
 
-    /** Takes a seat; the fourth one in starts the league automatically. */
+    /** Takes a seat; the fourth seat filled (humans + bots) starts the league automatically. */
     fun join(id: String, me: String) {
         val store = db ?: return
         val r = store.collection("handtour").document(id)
         store.runTransaction<Boolean> { tx ->
             val cur = tx.get(r).data ?: return@runTransaction false
             val joined = (cur["joined"] as? List<*>)?.map { it.toString() }.orEmpty()
+            val bots = (cur["bots"] as? List<*>)?.map { it.toString() }?.filter { Tourney.isBot(it) }.orEmpty()
             if (cur["status"] != "lobby" || me !in ORDER || me in joined) return@runTransaction false
+            if (joined.size + bots.size >= 4) return@runTransaction false
             val now = joined + me
             val up = mutableMapOf<String, Any>("joined" to now)
-            if (now.size == ORDER.size) {
+            if (now.size + bots.size >= 4) {
+                val all = ORDER.filter { it in now } + bots
                 up["status"] = "league"
-                up["players"] = ORDER
-                up["games"] = Tourney.league(ORDER.shuffled(), TCfg.parse(cur["cfg"] as? Map<String, Any?>).meet)
+                up["players"] = all
+                up["games"] = Tourney.league(all.shuffled(), TCfg.parse(cur["cfg"] as? Map<String, Any?>).meet)
             }
             tx.update(r, up)
             true
         }
     }
 
-    /** Starts the tournament early with 3 players. */
+    /** Starts the tournament when total humans + bots is 3 or 4. */
     fun startNow(id: String, me: String) {
         val store = db ?: return
         val r = store.collection("handtour").document(id)
         store.runTransaction<Boolean> { tx ->
             val cur = tx.get(r).data ?: return@runTransaction false
             val joined = (cur["joined"] as? List<*>)?.map { it.toString() }.orEmpty()
-            if (cur["status"] != "lobby" || me !in joined || joined.size < 3) return@runTransaction false
-            val ordered = ORDER.filter { it in joined }
+            val bots = (cur["bots"] as? List<*>)?.map { it.toString() }?.filter { Tourney.isBot(it) }.orEmpty()
+            val total = joined.size + bots.size
+            if (cur["status"] != "lobby" || me !in joined || total !in 3..4) return@runTransaction false
+            val ordered = ORDER.filter { it in joined } + bots
             val cfg = TCfg.parse(cur["cfg"] as? Map<String, Any?>)
             tx.update(r, mapOf("status" to "league", "players" to ordered, "games" to Tourney.league(ordered.shuffled(), cfg.meet)))
             true
@@ -140,35 +187,56 @@ object HandTourLive {
         }
     }
 
-    /** Files a finished room as the result of its game, and adds whatever game comes next. Safe to call from all phones. */
+    private fun settleTx(
+        tx: com.google.firebase.firestore.Transaction,
+        r: com.google.firebase.firestore.DocumentReference,
+        cur: Map<String, Any?>,
+        key: String,
+        ra: Int,
+        rb: Int,
+    ): Boolean {
+        val players = Tourney.playersFrom(cur)
+        val games = Tourney.parse(cur["games"] as? Map<String, Any?>)
+        val g = games.firstOrNull { it.key == key } ?: return false
+        if (g.done) return false
+        val w = when { ra > rb -> g.a; rb > ra -> g.b; else -> "tie" }
+        val cfg = TCfg.parse(cur["cfg"] as? Map<String, Any?>)
+        val now = games.map { if (it.key == key) it.copy(w = w, ra = ra, rb = rb) else it }
+        val up = mutableMapOf<String, Any>("games.$key.w" to w, "games.$key.ra" to ra.toLong(), "games.$key.rb" to rb.toLong())
+        val add = Tourney.advance(now, players, cfg).filterKeys { k -> now.none { it.key == k } }
+        add.forEach { (k, v) -> up["games.$k"] = v }
+        val champ = Tourney.champion(now, players, cfg)
+        if (champ != null) up["champion"] = champ
+        up["status"] = when {
+            Tourney.finished(now, players, cfg) -> "done"
+            add.isNotEmpty() || now.any { it.stage != Tourney.STAGE_LEAGUE } -> "playoff"
+            else -> "league"
+        }
+        tx.update(r, up)
+        return true
+    }
+
+    /** Files a finished online room as the result of its game, and adds whatever game comes next. Safe to call from all phones. */
     fun settle(id: String, key: String, room: Map<String, Any?>) {
         if (room["status"] != "done") return
         val store = db ?: return
         val r = store.collection("handtour").document(id)
         store.runTransaction<Boolean> { tx ->
             val cur = tx.get(r).data ?: return@runTransaction false
-            val players = (cur["players"] as? List<*>)?.map { it.toString() }?.filter { it in ORDER }.orEmpty().ifEmpty { ORDER }
-            val games = Tourney.parse(cur["games"] as? Map<String, Any?>)
-            val g = games.firstOrNull { it.key == key } ?: return@runTransaction false
-            if (g.done) return@runTransaction false
             val firstBat = num(room["f_team"])      // team 0 is the first-named player
             val ra = if (firstBat == 0) num(room["f_runs"]) else num(room["s_runs"])
             val rb = if (firstBat == 0) num(room["s_runs"]) else num(room["f_runs"])
-            val w = when { ra > rb -> g.a; rb > ra -> g.b; else -> "tie" }
-            val cfg = TCfg.parse(cur["cfg"] as? Map<String, Any?>)
-            val now = games.map { if (it.key == key) it.copy(w = w, ra = ra, rb = rb) else it }
-            val up = mutableMapOf<String, Any>("games.$key.w" to w, "games.$key.ra" to ra.toLong(), "games.$key.rb" to rb.toLong())
-            val add = Tourney.advance(now, players, cfg).filterKeys { k -> now.none { it.key == k } }
-            add.forEach { (k, v) -> up["games.$k"] = v }
-            val champ = Tourney.champion(now, players, cfg)
-            if (champ != null) up["champion"] = champ
-            up["status"] = when {
-                Tourney.finished(now, players, cfg) -> "done"
-                add.isNotEmpty() || now.any { it.stage != Tourney.STAGE_LEAGUE } -> "playoff"
-                else -> "league"
-            }
-            tx.update(r, up)
-            true
+            settleTx(tx, r, cur, key, ra, rb)
+        }
+    }
+
+    /** Files a finished human-vs-bot or bot-vs-bot match directly into the tournament doc. */
+    fun settleDirect(id: String, key: String, ra: Int, rb: Int) {
+        val store = db ?: return
+        val r = store.collection("handtour").document(id)
+        store.runTransaction<Boolean> { tx ->
+            val cur = tx.get(r).data ?: return@runTransaction false
+            settleTx(tx, r, cur, key, ra, rb)
         }
     }
 }
@@ -209,8 +277,13 @@ private fun TourLobby(
     who: String,
     host: Boolean,
     joined: List<String>,
+    bots: List<String>,
+    botLevel: HandBotLevel,
     cfg: TCfg,
     onSave: (TCfg) -> Unit,
+    onAddBot: () -> Unit,
+    onRemoveBot: () -> Unit,
+    onBotLevel: (HandBotLevel) -> Unit,
     onJoin: () -> Unit,
     onStart: () -> Unit,
     onBack: () -> Unit,
@@ -219,8 +292,10 @@ private fun TourLobby(
     fun toggle(key: String) {
         open = if (open == key) "" else key
     }
-    val canJoin = who !in joined && who in ORDER
-    val canStart = host && who in joined && joined.size >= 3
+    val total = joined.size + bots.size
+    val canJoin = who !in joined && who in ORDER && total < 4
+    val canStart = host && who in joined && total >= 3
+    val canAddBot = host && bots.size < Tourney.MAX_BOTS && total < 4
     val playoffs = listOf("final" to "Final", "semis" to "Semis", "ipl" to "Q&E", "none" to "None")
     val density = LocalDensity.current
 
@@ -230,11 +305,12 @@ private fun TourLobby(
             .statusBarsPadding().navigationBarsPadding(),
     ) {
         // Scales to fit; it never scrolls.
-        val k = minOf(1f, maxHeight.value / 780f, maxWidth.value / 390f)
+        val needH = if (bots.isNotEmpty()) 880f else 820f
+        val k = minOf(1f, maxHeight.value / needH, maxWidth.value / 390f)
         CompositionLocalProvider(LocalDensity provides Density(density.density * k, fontScale = 1f)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp)) {
                 Row {
-                    BasicText("${joined.size}/4", style = brandType(900, 44.sp))
+                    BasicText("$total/4", style = brandType(900, 44.sp))
                     BasicText(" in", style = brandType(500, 44.sp))
                 }
                 ORDER.forEach { p ->
@@ -245,7 +321,20 @@ private fun TourLobby(
                         style = brandType(900, 22.sp, if (inn) Brand.Orange else Brand.White),
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                bots.forEach { b ->
+                    BasicText(
+                        "$b +",
+                        Modifier.padding(vertical = 3.dp),
+                        style = brandType(900, 22.sp, Brand.Orange),
+                    )
+                }
+                if (host && (canAddBot || bots.isNotEmpty())) {
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (canAddBot) BrandPill("+ BOT", fill = Brand.Black, ink = Brand.White, onTap = onAddBot)
+                        if (bots.isNotEmpty()) BrandPill("- BOT", fill = Brand.Black, ink = Brand.White, onTap = onRemoveBot)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 TourRow("Overs", if (cfg.overs == 0) "∞" else "${cfg.overs}", open == "overs", { toggle("overs") }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         listOf(0, 1, 2, 3, 5).forEach { v ->
@@ -284,11 +373,20 @@ private fun TourLobby(
                         }
                     }
                 }
+                if (bots.isNotEmpty()) {
+                    TourRow("Bots", botLevel.label, open == "bots", { toggle("bots") }) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            HandBotLevel.entries.forEach { lv ->
+                                TourPick(lv.label, botLevel == lv, host) { onBotLevel(lv) }
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 BasicText(
                     when {
                         canJoin -> "Tap the arrow to join."
-                        host && joined.size < 3 -> "Need at least 3 players to start."
+                        host && total < 3 -> "Need 3 or more players (or add a bot)."
                         !host -> "The host picks these and starts."
                         else -> ""
                     },
@@ -365,17 +463,27 @@ private fun TourRoom(roomId: String, who: String, games: List<TGame>, repo: Matc
 fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit) {
     var tour by remember { mutableStateOf<Map<String, Any?>?>(null) }
     var open by remember { mutableStateOf<String?>(null) }
+    var botMatch by remember { mutableStateOf<TGame?>(null) }
     DisposableEffect(id) {
         val off = HandTourLive.listen(id) { tour = it }
         onDispose { off() }
     }
     val t = tour
     val status = t?.rStr("status") ?: ""
-    val players = t?.rNames("players")?.filter { it in ORDER }.orEmpty().ifEmpty { ORDER }
+    val players = Tourney.playersFrom(t)
+    val bots = t?.rNames("bots")?.filter { Tourney.isBot(it) }.orEmpty()
+    val botLevel = HandBotLevel.parse(t?.rStr("botLevel"))
     val games = Tourney.parse(t?.get("games") as? Map<String, Any?>)
     val joined = t?.rNames("joined").orEmpty()
     val cfg = TCfg.parse(t?.get("cfg") as? Map<String, Any?>)
-    BackHandler(onBack = { if (open != null) open = null else onBack() })
+    val inTour = who in players
+    BackHandler(onBack = {
+        when {
+            botMatch != null -> botMatch = null
+            open != null -> open = null
+            else -> onBack()
+        }
+    })
     if (status != "done") RoomHeartbeat("handtour", id, who)
 
     // any phone that sees a room finish files its result; the first one in wins and the rest do nothing
@@ -386,8 +494,10 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
         }
         onDispose { offs.forEach { it() } }
     }
-    // the first-named player of a game opens its room
-    val toOpen = games.firstOrNull { it.a == who && it.room.isBlank() && Tourney.playable(it, games) }
+    // the first-named human opens an online room only when both sides are human
+    val toOpen = games.firstOrNull {
+        it.a == who && !Tourney.isBot(it.a) && !Tourney.isBot(it.b) && it.room.isBlank() && Tourney.playable(it, games)
+    }
     LaunchedEffect(toOpen?.key) {
         if (toOpen != null) {
             val rid = System.currentTimeMillis()
@@ -399,27 +509,53 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
         }
     }
 
+    val activeBotGame = botMatch
+    if (activeBotGame != null) {
+        val oppBot = if (activeBotGame.a == who) activeBotGame.b else activeBotGame.a
+        HandVsBotLive(
+            me = who,
+            botName = oppBot,
+            botLevel = botLevel,
+            limit = cfg.overs * 6,
+            wickets = cfg.wickets,
+            tourMode = true,
+            onFinished = { myRuns, botRuns, _ ->
+                val ra = if (activeBotGame.a == who) myRuns else botRuns
+                val rb = if (activeBotGame.b == who) myRuns else botRuns
+                HandTourLive.settleDirect(id, activeBotGame.key, ra, rb)
+            },
+            onBack = { botMatch = null },
+        )
+        return
+    }
     val room = open
     if (room != null) {
         TourRoom(room, who, games, repo) { open = null }
         return
     }
     val mine = games.firstOrNull { (it.a == who || it.b == who) && Tourney.playable(it, games) }
+    val mineVsBot = mine != null && (Tourney.isBot(mine.a) || Tourney.isBot(mine.b))
+    val mineReady = mine != null && (mineVsBot || mine.room.isNotBlank())
     val champ = Tourney.champion(games, players, cfg)
     if (t != null && status == "lobby") {
         TourLobby(
             who = who,
             host = t.rStr("host") == who,
             joined = joined,
+            bots = bots,
+            botLevel = botLevel,
             cfg = cfg,
             onSave = { HandTourLive.setCfg(id, it) },
+            onAddBot = { HandTourLive.addBot(id, who) },
+            onRemoveBot = { HandTourLive.removeBot(id, who) },
+            onBotLevel = { HandTourLive.setBotLevel(id, who, it) },
             onJoin = { HandTourLive.join(id, who) },
             onStart = { HandTourLive.startNow(id, who) },
             onBack = onBack,
         )
         return
     }
-    Box(Modifier.fillMaxSize().background(Brand.Charcoal).pointerInput(Unit) { detectTapGestures { } }) {
+    Box(Modifier.fillMaxSize().background(Brand.Charcoal).pointerInput(id) { detectTapGestures { } }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(top = 28.dp, bottom = 140.dp, start = 18.dp, end = 18.dp)) {
             BasicText(
                 when {
@@ -433,49 +569,67 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
             Spacer(Modifier.height(18.dp))
             if (t != null) {
                 // your match
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (mine?.room?.isNotBlank() == true) Orange else Paper.copy(alpha = 0.1f)).padding(16.dp)) {
-                    val ink = if (mine?.room?.isNotBlank() == true) Black else Paper
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (mineReady) Brand.Orange else Brand.Black).padding(16.dp)) {
+                    val ink = if (mineReady) Brand.Black else Brand.White
                     when {
-                        Tourney.finished(games, players, cfg) -> BasicText("That is the tournament. The games are in the match history.", style = brandType(700, 16.sp, ink))
+                        Tourney.finished(games, players, cfg) -> BasicText(
+                            if (players.any { Tourney.isBot(it) }) "That is the tournament." else "That is the tournament. The games are in the match history.",
+                            style = brandType(700, 16.sp, ink),
+                        )
                         mine == null -> BasicText("Waiting for the others to finish before your next game.", style = brandType(700, 16.sp, ink))
+                        mineVsBot -> {
+                            BasicText("YOUR GAME", style = brandType(900, 12.sp, Brand.Black))
+                            Spacer(Modifier.height(4.dp))
+                            BasicText("${mine.a} v ${mine.b}", style = brandType(900, 30.sp, Brand.Black))
+                            Spacer(Modifier.height(10.dp))
+                            BrandPill("Play", fill = Brand.Black, ink = Brand.White) { botMatch = mine }
+                        }
                         mine.room.isBlank() -> BasicText(
                             if (mine.a == who) "Opening your room against ${mine.b}." else "${mine.a} is opening the room. It shows here in a moment.",
                             style = brandType(700, 16.sp, ink),
                         )
                         else -> {
-                            BasicText("YOUR GAME", style = brandType(900, 12.sp, Black))
+                            BasicText("YOUR GAME", style = brandType(900, 12.sp, Brand.Black))
                             Spacer(Modifier.height(4.dp))
-                            BasicText("${mine.a} v ${mine.b}", style = brandType(900, 30.sp, Black))
+                            BasicText("${mine.a} v ${mine.b}", style = brandType(900, 30.sp, Brand.Black))
                             Spacer(Modifier.height(10.dp))
-                            BrandPill("Play") { open = mine.room }
+                            BrandPill("Play", fill = Brand.Black, ink = Brand.White) { open = mine.room }
                         }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
-                BasicText("TABLE", style = brandType(900, 12.sp, Paper.copy(alpha = 0.55f)))
+                BasicText("TABLE", style = brandType(900, 12.sp, Brand.White))
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                    BasicText("", Modifier.weight(1f), style = brandType(700, 12.sp, Paper))
-                    listOf("P", "W", "L", "T", "PTS", "RD").forEach { BasicText(it, Modifier.width(34.dp), style = brandType(900, 12.sp, Paper.copy(alpha = 0.5f))) }
+                    BasicText("", Modifier.weight(1f), style = brandType(700, 12.sp, Brand.White))
+                    listOf("P", "W", "L", "T", "PTS", "RD").forEach { BasicText(it, Modifier.width(34.dp), style = brandType(900, 12.sp, Brand.White)) }
                 }
                 Tourney.table(games, players, cfg).forEachIndexed { i, r ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BasicText("${i + 1}  ${r.name}", Modifier.weight(1f), style = brandType(900, 18.sp, inkOf(r.name)))
-                        listOf(r.played, r.won, r.lost, r.tied, r.pts, r.diff).forEach { BasicText("$it", Modifier.width(34.dp), style = brandType(700, 15.sp, Paper)) }
+                        BasicText(
+                            "${i + 1}  ${r.name}",
+                            Modifier.weight(1f),
+                            style = brandType(900, 18.sp, if (Tourney.isBot(r.name)) Brand.White else inkOf(r.name)),
+                        )
+                        listOf(r.played, r.won, r.lost, r.tied, r.pts, r.diff).forEach { BasicText("$it", Modifier.width(34.dp), style = brandType(700, 15.sp, Brand.White)) }
                     }
                 }
                 games.groupBy { it.stage to (if (it.stage == "L") it.round else 0) }.forEach { (k, gs) ->
                     Spacer(Modifier.height(24.dp))
-                    BasicText(Tourney.title(k.first, k.second, cfg), style = brandType(900, 12.sp, Paper.copy(alpha = 0.55f)))
+                    BasicText(Tourney.title(k.first, k.second, cfg), style = brandType(900, 12.sp, Brand.White))
                     Spacer(Modifier.height(6.dp))
                     gs.forEach { g ->
                         val involved = g.a == who || g.b == who
-                        val canOpen = g.room.isNotBlank() && !g.done
+                        val ready = Tourney.playable(g, games)
+                        val botVsBot = Tourney.isBot(g.a) && Tourney.isBot(g.b)
+                        val humanVsBot = involved && (Tourney.isBot(g.a) || Tourney.isBot(g.b))
+                        val canOpen = g.room.isNotBlank() && !g.done && !botVsBot && !(Tourney.isBot(g.a) || Tourney.isBot(g.b))
                         val tail = when {
                             g.w == "tie" -> "TIE ${g.ra}-${g.rb}"
                             g.done -> "${g.w} won ${maxOf(g.ra, g.rb)}-${minOf(g.ra, g.rb)}".uppercase()
                             canOpen -> if (involved) "LIVE" else "WATCH"
-                            Tourney.playable(g, games) -> "NEXT"
+                            ready && (Tourney.isBot(g.a) || Tourney.isBot(g.b)) -> "VS BOT"
+                            ready -> "NEXT"
                             else -> "LATER"
                         }
                         Row(
@@ -483,15 +637,27 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            BasicText("${g.a} v ${g.b}", Modifier.weight(1f), style = brandType(if (involved) 900 else 500, 17.sp, if (g.done) Paper.copy(alpha = 0.6f) else Paper))
-                            BasicText(tail, style = brandType(900, 12.sp, if (tail == "LIVE" || tail == "WATCH") Orange else Paper.copy(alpha = 0.6f)))
+                            BasicText("${g.a} v ${g.b}", Modifier.weight(1f), style = brandType(if (involved) 900 else 500, 17.sp, Brand.White))
+                            when {
+                                !g.done && ready && botVsBot && inTour -> BrandPill("SIM", fill = Brand.Orange, ink = Brand.Black) {
+                                    val res = HandBot.simulateMatch(g.a, g.b, cfg.overs * 6, cfg.wickets, botLevel)
+                                    HandTourLive.settleDirect(id, g.key, res.ra, res.rb)
+                                }
+                                !g.done && ready && humanVsBot -> BrandPill("PLAY", fill = Brand.Orange, ink = Brand.Black) {
+                                    botMatch = g
+                                }
+                                else -> BasicText(
+                                    tail,
+                                    style = brandType(900, 12.sp, if (tail == "LIVE" || tail == "WATCH") Brand.Orange else Brand.White),
+                                )
+                            }
                         }
                     }
                 }
                 val tw = if (cfg.po == "final" && players.size >= 4) Tourney.tieWinner(games, "T", cfg) else null
                 if (tw != null) {
                     Spacer(Modifier.height(18.dp))
-                    BasicText("$tw takes third.", style = brandType(700, 15.sp, Paper.copy(alpha = 0.7f)))
+                    BasicText("$tw takes third.", style = brandType(700, 15.sp, Brand.White))
                 }
             }
         }

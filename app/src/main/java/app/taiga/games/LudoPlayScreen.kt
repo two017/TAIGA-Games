@@ -12,7 +12,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,19 +36,20 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,6 +59,9 @@ import kotlin.random.Random
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private val LudoSecondaryPill = Color(0xFF2E2E2E)
+private val LudoMutedInk = Color(0xFF767676)
 
 /** An online game: which room, and who is holding this phone. */
 class LudoOnline(val id: String, val me: String)
@@ -75,7 +78,7 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
     var announcement by remember(store) {
         mutableStateOf(
             if (online != null) "Opening the game."
-            else if (state.revision > 0) "Picked up where the last game stopped. NEW GAME starts over."
+            else if (state.revision > 0) "Picked up where the last game stopped. New game is in menu."
             else "Four players. One phone. Pass it after every turn.",
         )
     }
@@ -85,6 +88,7 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
     var face by remember { mutableStateOf<Int?>(null) }      // what the die shows
     var spin by remember { mutableStateOf(0f) }
     var mover by remember { mutableStateOf<Mover?>(null) }   // the token being walked along its path
+    var menuOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // what happened this sitting, kept for the match record, and whether it has been logged
     val log = remember { mutableListOf<MatchEvent>() }
@@ -100,7 +104,9 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
     var sure by remember { mutableStateOf(false) }
     LaunchedEffect(sure) { if (sure) { delay(3000); sure = false } }
     LaunchedEffect(sending) { if (sending) { delay(7000); sending = false } }
-    BackHandler(onBack = onBack)
+    BackHandler {
+        if (menuOpen) menuOpen = false else onBack()
+    }
     LaunchedEffect(state) { if (online == null) store.save(state) }
 
     val current = state.player(state.currentPlayerId)
@@ -260,34 +266,66 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
         state = LudoEngine.newGame(starter = LudoRules.STANDARD.turnOrder.random())
         face = null
         log.clear(); logged = false
+        menuOpen = false
         announcement = "Four players. One phone. Pass it after every turn."
     }
 
     Column(
-        Modifier.fillMaxSize().background(Black)
+        Modifier.fillMaxSize().background(Brand.Black)
             .pointerInput(Unit) { detectTapGestures { } }
             .statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 24.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                BasicText(if (online != null) "TAIGA · LUDO · ONLINE" else "TAIGA · LUDO", style = sans(800, 10.sp, Orange, tracking = 1.5.sp))
-                BasicText(
+        // In play: no game title, no navigation arrows. Back lives in the menu pill.
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            BasicText(
+                when {
+                    state.phase == LudoPhase.COMPLETE -> "The order"
+                    online != null && mine -> "Your turn"
+                    else -> "${state.currentPlayerId}'s turn"
+                },
+                style = brandType(
+                    900,
+                    22.sp,
                     when {
-                        state.phase == LudoPhase.COMPLETE -> "The order"
-                        online != null && mine -> "Your turn"
-                        else -> "${state.currentPlayerId}'s turn"
+                        state.phase == LudoPhase.COMPLETE -> Brand.Orange
+                        online != null && mine -> Brand.Orange
+                        else -> Brand.White
                     },
-                    style = sans(800, 25.sp, Paper, tracking = (-0.8).sp),
-                )
-            }
-            if (state.phase != LudoPhase.COMPLETE && online == null) {
-                BasicText(
-                    if (sure) "SURE? TAP AGAIN" else "NEW GAME",
-                    Modifier.press(sure) { if (sure) { newGame(); sure = false } else sure = true }.padding(vertical = 4.dp),
-                    style = sans(800, 10.sp, if (sure) Orange else Paper, tracking = 0.8.sp),
-                )
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+            BrandPill(
+                label = if (menuOpen) "CLOSE" else "MENU",
+                fill = if (menuOpen) Brand.Orange else LudoSecondaryPill,
+                ink = if (menuOpen) Brand.Black else Brand.White,
+            ) { menuOpen = !menuOpen }
+        }
+        if (menuOpen) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth().background(Brand.Charcoal).padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BrandPill("RESUME", fill = Brand.Orange, ink = Brand.Black) { menuOpen = false }
+                if (state.phase != LudoPhase.COMPLETE && online == null) {
+                    BrandPill(
+                        label = if (sure) "SURE?" else "NEW GAME",
+                        fill = if (sure) Brand.Orange else Brand.Black,
+                        ink = if (sure) Brand.Black else Brand.White,
+                    ) {
+                        if (sure) { newGame(); sure = false } else sure = true
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                BrandPill("BACK", fill = Brand.Black, ink = Brand.White) { onBack() }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -309,18 +347,18 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
         }
         Spacer(Modifier.weight(1f))
         if (state.phase == LudoPhase.COMPLETE) {
-            Column(Modifier.fillMaxWidth().background(Paper).padding(14.dp)) {
-                BasicText("MATCH COMPLETE", style = sans(800, 10.sp, Orange, tracking = 1.4.sp))
-                Spacer(Modifier.height(5.dp))
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                BasicText("MATCH COMPLETE", style = brandType(900, 13.sp, Brand.Orange))
+                Spacer(Modifier.height(6.dp))
                 state.placements.forEachIndexed { i, id ->
                     val points = listOf(4, 2, 1, 0)[i]
-                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BasicText("${i + 1}.", Modifier.size(28.dp), style = sans(800, 16.sp, Black))
-                        BasicText(id, Modifier.weight(1f), style = sans(800, 17.sp, inkOf(id)))
-                        BasicText(if (state.players.size == 4) "$points PTS" else "", style = sans(800, 11.sp, Black, tracking = 0.8.sp))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BasicText("${i + 1}.", Modifier.size(28.dp), style = brandType(900, 16.sp, Brand.White))
+                        BasicText(id, Modifier.weight(1f), style = brandType(900, 18.sp, inkOf(id)))
+                        BasicText(if (state.players.size == 4) "$points PTS" else "", style = brandType(700, 13.sp, Brand.White))
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 BasicText(
                     when {
                         online != null && state.players.size < 4 -> "Fewer than four played, so this is not added to the match history."
@@ -328,10 +366,10 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                         logged -> "Added to match history."
                         else -> "Played on one phone. Add it to match history?"
                     },
-                    style = sans(400, 11.sp, Black.copy(alpha = 0.65f)),
+                    style = brandType(500, 13.sp, LudoMutedInk),
                 )
+                Spacer(Modifier.height(12.dp))
                 if (online == null) {
-                    Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ActionBox(if (logged) "LOGGED" else "LOG IT", !logged && repo != null) {
                             repo?.add(
@@ -348,17 +386,27 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                         }
                         ActionBox("NEW GAME", true) { newGame() }
                     }
+                } else {
+                    BrandPill("BACK", fill = LudoSecondaryPill, ink = Brand.White) { onBack() }
                 }
             }
         } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Die(face ?: state.die, current?.id?.let(::inkOf) ?: Orange, tumbling, spin)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Die(face ?: state.die, current?.id?.let(::inkOf) ?: Brand.Orange, tumbling, spin)
                 val oppLive = liveSig?.takeIf { online != null && it.by != online.me && it.by == current?.id }
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BasicText(current?.id ?: "", style = sans(800, 13.sp, current?.id?.let(::inkOf) ?: Paper))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BasicText(current?.id ?: "", style = brandType(900, 14.sp, current?.id?.let(::inkOf) ?: Brand.White))
                         if (oppLive != null) {
-                            LiveBadge(if (oppLive.phase == "rolling") "ROLLING" else "MOVING")
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(Brand.Orange))
+                            BasicText(
+                                if (oppLive.phase == "rolling") "ROLLING" else "MOVING",
+                                style = brandType(900, 13.sp, Brand.Orange),
+                            )
                         }
                     }
                     BasicText(
@@ -370,7 +418,8 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                             state.phase == LudoPhase.AWAIT_ROLL -> "Roll the die."
                             state.phase == LudoPhase.AWAIT_MOVE -> "Tap a highlighted token."
                             else -> "Finished."
-                        }, style = sans(500, 11.sp, if (oppLive != null) Mint else Mute),
+                        },
+                        style = brandType(500, 13.sp, if (oppLive != null) Brand.Orange else Brand.White),
                     )
                 }
                 ActionBox("ROLL", ready && mine && state.phase == LudoPhase.AWAIT_ROLL && !busy && !sending) {
@@ -418,11 +467,11 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        BasicText(announcement, Modifier.fillMaxWidth(), style = sans(500, 11.sp, Paper.copy(alpha = 0.72f), line = 15.sp))
+        Spacer(Modifier.height(8.dp))
+        BasicText(announcement, Modifier.fillMaxWidth(), style = brandType(500, 13.sp, LudoMutedInk))
         if (online != null) {
             chat.forEach { (from, msg) ->
-                BasicText("$from  $msg", Modifier.fillMaxWidth(), style = sans(600, 11.sp, inkOf(from), line = 15.sp), maxLines = 1)
+                BasicText("$from  $msg", Modifier.fillMaxWidth(), style = brandType(700, 13.sp, inkOf(from)), maxLines = 1)
             }
             Spacer(Modifier.height(6.dp))
             TalkBar(
@@ -431,52 +480,62 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
             )
         }
         if (state.phase != LudoPhase.COMPLETE && state.placements.isNotEmpty()) {
-            Spacer(Modifier.height(5.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.placements.forEachIndexed { i, id ->
-                    BasicText("${i + 1}  $id", Modifier.weight(1f), style = sans(700, 9.sp, inkOf(id), tracking = 0.2.sp))
+                    BasicText("${i + 1}  $id", Modifier.weight(1f), style = brandType(700, 13.sp, inkOf(id)))
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        BackPill(onBack, Modifier.align(Alignment.Start))
     }
 }
 
-/** A player's name at the corner of their yard; the one whose turn it is gets a solid block. */
+/** A player's name at the corner of their yard; the one whose turn it is gets a solid pill tag. */
 @Composable
 private fun PlayerTag(id: String, state: LudoState, side: Alignment.Horizontal, pop: String?) {
     if (state.player(id) == null) {
-        Column(Modifier.padding(horizontal = 7.dp, vertical = 3.dp), horizontalAlignment = side) {
-            BasicText(id, style = sans(800, 14.sp, Paper.copy(alpha = 0.25f), tracking = 0.3.sp))
-            BasicText("NOT PLAYING", style = sans(700, 8.sp, Paper.copy(alpha = 0.25f), tracking = 0.6.sp))
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 3.dp), horizontalAlignment = side) {
+            BasicText(id, style = brandType(900, 14.sp, LudoMutedInk))
+            BasicText("OUT", style = brandType(700, 13.sp, LudoMutedInk))
         }
         return
     }
     val home = state.player(id)?.tokens?.count { it.position == TokenPosition.Finished } ?: 0
     val active = state.phase != LudoPhase.COMPLETE && state.currentPlayerId == id
-    val ink = if (id == "NIKK") Paper else inkOf(id)
+    val ink = if (id == "NIKK") Brand.White else inkOf(id)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (side == Alignment.End && pop != null) HandSticker(pop.substringBefore('@'), 34.dp, Black, Orange)
+        if (side == Alignment.End && pop != null) HandSticker(pop.substringBefore('@'), 34.dp, Brand.Black, Brand.Orange)
         Column(
-            Modifier.background(if (active) ink else Color.Transparent).padding(horizontal = 7.dp, vertical = 3.dp),
+            Modifier
+                .clip(CircleShape)
+                .background(if (active) ink else Color.Transparent)
+                .padding(horizontal = if (active) 12.dp else 4.dp, vertical = 4.dp),
             horizontalAlignment = side,
         ) {
-            BasicText(id, style = sans(800, 14.sp, if (active) Black else ink, tracking = 0.3.sp))
-            BasicText("$home/4 HOME", style = sans(700, 8.sp, if (active) Black.copy(alpha = 0.7f) else Paper.copy(alpha = 0.6f), tracking = 0.6.sp))
+            BasicText(id, style = brandType(900, 14.sp, if (active) Brand.Black else ink))
+            BasicText("$home/4 HOME", style = brandType(700, 13.sp, if (active) Brand.Black else LudoMutedInk))
         }
-        if (side == Alignment.Start && pop != null) HandSticker(pop.substringBefore('@'), 34.dp, Black, Orange)
+        if (side == Alignment.Start && pop != null) HandSticker(pop.substringBefore('@'), 34.dp, Brand.Black, Brand.Orange)
     }
 }
 
 @Composable
 internal fun ActionBox(label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.background(if (enabled) Orange else Paper.copy(alpha = 0.15f))
+        Modifier
+            .clip(CircleShape)
+            .background(if (enabled) Brand.Orange else LudoSecondaryPill)
             .press(label) { if (enabled) onClick() }
-            .padding(horizontal = 15.dp, vertical = 13.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
-    ) { BasicText(label, style = sans(800, 11.sp, if (enabled) Black else Paper.copy(alpha = 0.35f), tracking = 1.sp)) }
+    ) {
+        BasicText(
+            label,
+            style = brandType(900, 13.sp, if (enabled) Brand.Black else LudoMutedInk),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }
 
 /** A token being walked from one square to the next: where it is now, in cells, and which one it is. */
@@ -530,7 +589,7 @@ internal suspend fun walk(moved: LudoEvent.TokenMoved, tokenId: String, turns: I
     }
 }
 
-/** The area tint of a colour. NIKK is paper, which vanishes on a paper board, so his areas are a warm grey. */
+/** The area tint of a colour. NIKK is white, which vanishes on a white board, so his areas are a warm grey. */
 private fun tintOf(id: String): Color = if (id == "NIKK") Color(0xFF8A8A82) else inkOf(id)
 
 @Composable
@@ -539,7 +598,7 @@ private fun Die(face: Int?, ring: Color, tumbling: Boolean, spin: Float) {
     val grow by animateFloatAsState(if (tumbling) 1.14f else 1f, tween(120), label = "dieGrow")
     Canvas(Modifier.size(58.dp).graphicsLayer { rotationZ = rotation; scaleX = grow; scaleY = grow }) {
         val u = size.width
-        drawRoundRect(Paper, Offset.Zero, size, CornerRadius(u * 0.2f))
+        drawRoundRect(Brand.White, Offset.Zero, size, CornerRadius(u * 0.2f))
         drawRoundRect(ring, Offset.Zero, size, CornerRadius(u * 0.2f), style = Stroke(u * 0.07f))
         val pips = when (face) {
             1 -> listOf(1 to 1)
@@ -550,8 +609,8 @@ private fun Die(face: Int?, ring: Color, tumbling: Boolean, spin: Float) {
             6 -> listOf(0 to 0, 2 to 0, 0 to 1, 2 to 1, 0 to 2, 2 to 2)
             else -> emptyList()
         }
-        if (face == null) drawRoundRect(Black, Offset(u * 0.32f, u * 0.46f), Size(u * 0.36f, u * 0.08f), CornerRadius(u * 0.04f))
-        pips.forEach { (cx, cy) -> drawCircle(Black, u * 0.085f, Offset(u * (0.25f + 0.25f * cx), u * (0.25f + 0.25f * cy))) }
+        if (face == null) drawRoundRect(Brand.Black, Offset(u * 0.32f, u * 0.46f), Size(u * 0.36f, u * 0.08f), CornerRadius(u * 0.04f))
+        pips.forEach { (cx, cy) -> drawCircle(Brand.Black, u * 0.085f, Offset(u * (0.25f + 0.25f * cx), u * (0.25f + 0.25f * cy))) }
     }
 }
 
@@ -562,7 +621,7 @@ private fun LudoBoard(state: LudoState, legalMoves: Set<String>, mover: Mover?, 
         0f, 1f, infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "halo",
     )
     Canvas(
-        Modifier.fillMaxWidth().aspectRatio(1f).background(Paper)
+        Modifier.fillMaxWidth().aspectRatio(1f).background(Brand.White)
             .pointerInput(state.revision, legalMoves, turns) {
                 detectTapGestures { point ->
                     val centers = tokenCenters(state, size.width.toFloat(), rules, turns)
@@ -580,7 +639,7 @@ private fun LudoBoard(state: LudoState, legalMoves: Set<String>, mover: Mover?, 
         fun rect(c: BoardLayout.Cell) = Offset(c.col * cell, c.row * cell) to Size(cell, cell)
         val players = rules.turnOrder
         val baseColors = players.associateWith { tintOf(it) }
-        drawRect(Paper)
+        drawRect(Brand.White)
         val bases = mapOf(
             "ARYR" to BoardLayout.Cell(0, 0), "NIKK" to BoardLayout.Cell(0, 9),
             "ARYK" to BoardLayout.Cell(9, 9), "AYUR" to BoardLayout.Cell(9, 0),
@@ -592,7 +651,7 @@ private fun LudoBoard(state: LudoState, legalMoves: Set<String>, mover: Mover?, 
             BoardLayout.yardCells(id, rules).map { rotCell(it, turns) }.forEach { y ->
                 val cx = (y.col + 0.5f) * cell
                 val cy = (y.row + 0.5f) * cell
-                drawCircle(Paper, cell * 0.72f, Offset(cx, cy))
+                drawCircle(Brand.White, cell * 0.72f, Offset(cx, cy))
                 drawCircle(baseColors.getValue(id), cell * 0.48f, Offset(cx, cy), style = Stroke(cell * 0.07f))
             }
         }
@@ -603,17 +662,17 @@ private fun LudoBoard(state: LudoState, legalMoves: Set<String>, mover: Mover?, 
             val fill = when {
                 startOwner != null -> baseColors.getValue(startOwner)
                 i in rules.safeTrackIndices -> Color(0xFFD9D9D2)
-                else -> Paper
+                else -> Brand.White
             }
             drawRect(fill, top, sz)
-            drawRect(Black.copy(alpha = 0.25f), top, sz, style = Stroke(cell * 0.035f))
-            if (i in rules.safeTrackIndices && startOwner == null) drawCircle(Orange, cell * 0.10f, Offset(top.x + cell / 2, top.y + cell / 2))
+            drawRect(Brand.Black.copy(alpha = 0.25f), top, sz, style = Stroke(cell * 0.035f))
+            if (i in rules.safeTrackIndices && startOwner == null) drawCircle(Brand.Orange, cell * 0.10f, Offset(top.x + cell / 2, top.y + cell / 2))
         }
         players.forEach { id ->
             BoardLayout.homeLane(id, rules).map { rotCell(it, turns) }.forEachIndexed { index, c ->
                 val (top, sz) = rect(c)
                 drawRect(baseColors.getValue(id).copy(alpha = if (index == 5) 0.52f else 0.30f), top, sz)
-                drawRect(Black.copy(alpha = 0.25f), top, sz, style = Stroke(cell * 0.035f))
+                drawRect(Brand.Black.copy(alpha = 0.25f), top, sz, style = Stroke(cell * 0.035f))
             }
         }
         // the centre: one triangle for each lane, in its owner's colour
@@ -621,7 +680,7 @@ private fun LudoBoard(state: LudoState, legalMoves: Set<String>, mover: Mover?, 
         fun tri(owner: String, p: Offset, q: Offset) {
             val path = Path().apply { moveTo(p.x, p.y); lineTo(q.x, q.y); lineTo(mid.x, mid.y); close() }
             drawPath(path, baseColors.getValue(owner))
-            drawPath(path, Black.copy(alpha = 0.5f), style = Stroke(cell * 0.04f))
+            drawPath(path, Brand.Black.copy(alpha = 0.5f), style = Stroke(cell * 0.04f))
         }
         // sides in the order the players sit, clockwise from the left; a turn of the board moves each one along
         val sides = listOf(
@@ -646,16 +705,16 @@ private fun LudoBoard(state: LudoState, legalMoves: Set<String>, mover: Mover?, 
 }
 
 /**
- * One token: a heavy black ring so every colour holds on the board (NIKK's paper included), the player's colour
+ * One token: a heavy black ring so every colour holds on the board (NIKK's white included), the player's colour
  * inside, and a mark that tells a player's four tokens apart: dot, bar, triangle, diamond.
  */
 private fun DrawScope.drawToken(at: Offset, r: Float, color: Color, index: Int, cell: Float, halo: Float?, lifted: Boolean) {
-    if (halo != null) drawCircle(Orange, r * (1.55f + 0.12f * halo), at, alpha = 0.55f + 0.45f * halo, style = Stroke(cell * 0.11f))
-    if (lifted) drawCircle(Black.copy(alpha = 0.28f), r * 1.2f, at + Offset(0f, r * 0.42f))
-    drawCircle(Black, r * 1.2f, at)
+    if (halo != null) drawCircle(Brand.Orange, r * (1.55f + 0.12f * halo), at, alpha = 0.55f + 0.45f * halo, style = Stroke(cell * 0.11f))
+    if (lifted) drawCircle(Brand.Black.copy(alpha = 0.28f), r * 1.2f, at + Offset(0f, r * 0.42f))
+    drawCircle(Brand.Black, r * 1.2f, at)
     drawCircle(color, r, at)
     val dark = (color.red * 0.299f + color.green * 0.587f + color.blue * 0.114f) > 0.55f
-    val mark = if (dark) Black else Paper
+    val mark = if (dark) Brand.Black else Brand.White
     val m = r * 0.5f
     when (index) {
         0 -> drawCircle(mark, m * 0.62f, at)

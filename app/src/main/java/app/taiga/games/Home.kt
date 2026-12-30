@@ -186,8 +186,46 @@ fun HomeScreen(
             }
         }
 
+        Slab("BLACKJACK", Brand.Orange, Brand.Black, 260, { open("Blackjack", it) }) {
+            Modes("1-4P", "Split", "Double", ink = Brand.Black, modifier = Modifier.align(Alignment.BottomStart))
+            Box(Modifier.align(Alignment.BottomEnd).size(width = 112.dp, height = 104.dp)) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val cw = size.width * 0.54f
+                    val ch = size.height * 0.86f
+                    val backLeft = Offset(size.width * 0.08f, size.height * 0.04f)
+                    drawRect(Brand.Black, backLeft, androidx.compose.ui.geometry.Size(cw, ch))
+                    val frontLeft = Offset(size.width * 0.38f, size.height * 0.14f)
+                    drawRect(Brand.White, frontLeft, androidx.compose.ui.geometry.Size(cw, ch))
+                    drawCircle(Brand.Orange, cw * 0.14f, Offset(frontLeft.x + cw * 0.24f, frontLeft.y + ch * 0.2f))
+                }
+                BasicText(
+                    "21",
+                    Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 10.dp),
+                    style = brandType(900, 30.sp, Brand.Black),
+                )
+            }
+        }
+
+        Slab("HIGH-LOW", Brand.Charcoal, Brand.White, 260, { open("High-Low", it) }) {
+            Modes("Daily Duel", "Classic", "Pass & Play", ink = Brand.White, modifier = Modifier.align(Alignment.BottomStart))
+            Canvas(Modifier.align(Alignment.BottomEnd).size(width = 108.dp, height = 104.dp)) {
+                val cw = size.width * 0.44f
+                drawRect(
+                    Brand.Orange,
+                    Offset(0f, size.height * 0.44f),
+                    androidx.compose.ui.geometry.Size(cw, size.height * 0.56f),
+                )
+                drawRect(
+                    Brand.White,
+                    Offset(size.width * 0.54f, 0f),
+                    androidx.compose.ui.geometry.Size(cw, size.height),
+                )
+                drawCircle(Brand.Black, cw * 0.16f, Offset(size.width * 0.76f, size.height * 0.22f))
+            }
+        }
+
         // Everything else, in the order given by the game list.
-        val featured = setOf("Pool 3D", "Hand Cricket", "Carrom 3D")
+        val featured = setOf("Pool 3D", "Hand Cricket", "Carrom 3D", "Blackjack", "High-Low")
         val grounds = listOf(Brand.Black to Brand.White, Brand.Orange to Brand.Black, Brand.Charcoal to Brand.White, Brand.White to Brand.Black)
         items.filter { it.title !in featured }.forEachIndexed { n, item ->
             val (ground, ink) = grounds[n % grounds.size]

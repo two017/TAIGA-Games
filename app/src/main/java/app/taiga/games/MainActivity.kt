@@ -80,6 +80,8 @@ private enum class GameRoute {
     BATTLESHIP,
     MINESWEEPER,
     MANCALA,
+    BLACKJACK,
+    HIGH_LOW,
     MARBLE_RACE,
     HAND_CRICKET,
     LUDO,
@@ -160,6 +162,22 @@ private val GAME_TILES = listOf(
         "Mancala",
         "2×6 · PALLANGUZHI",
         "Animated seed-by-seed sowing, extra turns, opposite-pit captures, greedy bot & online rooms.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.BLACKJACK,
+        "bingo",
+        "Blackjack",
+        "1–4P · 21 VS DEALER",
+        "2-deck shoe, soft Aces, natural 3:2 blackjack, double down, split pairs & online tables.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.HIGH_LOW,
+        "digit",
+        "High-Low",
+        "DAILY DUEL · STREAK",
+        "Seeded daily deck, exact remaining probabilities, tie pushes & shared streak leaderboard.",
         highlight = true,
     ),
     GameTile(
@@ -359,9 +377,9 @@ fun TaigaGamesApp() {
                 onOpen = { index, from ->
                     val next = GAME_TILES[index].route
                     val color = when (next) {
-                        GameRoute.BILLIARDS_POSTER, GameRoute.CONNECT4, GameRoute.CHAIN_RX, GameRoute.BATTLESHIP -> Brand.Orange
-                        GameRoute.HAND_CRICKET -> Brand.Charcoal
-                        GameRoute.CARROM3D -> Brand.White
+                        GameRoute.BILLIARDS_POSTER, GameRoute.CONNECT4, GameRoute.CHAIN_RX, GameRoute.BATTLESHIP, GameRoute.BLACKJACK -> Brand.Orange
+                        GameRoute.HAND_CRICKET, GameRoute.HIGH_LOW, GameRoute.MARBLE_RACE, GameRoute.LIARS_DICE, GameRoute.MINESWEEPER, GameRoute.DOTS -> Brand.Charcoal
+                        GameRoute.CARROM3D, GameRoute.MANCALA -> Brand.White
                         else -> Brand.Black
                     }
                     scope.launch {
@@ -439,6 +457,18 @@ fun TaigaGamesApp() {
                 onBack = { goHome() },
             )
             GameRoute.MANCALA -> MancalaScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { goHome() },
+            )
+            GameRoute.BLACKJACK -> BlackjackScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { goHome() },
+            )
+            GameRoute.HIGH_LOW -> HighLowScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },

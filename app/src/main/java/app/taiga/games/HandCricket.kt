@@ -65,7 +65,12 @@ internal class HandBall(val inn: Int, val no: Int, val batter: String, val bowle
 internal class Innings(val team: Int, val runs: Int, val wkts: Int, val balls: Int)
 
 /** One match, played face to face: the batter's half of the phone at the bottom, the bowler's upside down at the top. */
-private class Game(val teams: List<List<String>>, val limit: Int, val firstBat: Int) {
+private class Game(
+    val teams: List<List<String>>,
+    val limit: Int,
+    val firstBat: Int,
+    val maxWkts: Int = teams[0].size,
+) {
     var phase by mutableStateOf(Phase.PLAY)
     var inn by mutableIntStateOf(1)
     var batTeam by mutableIntStateOf(firstBat)
@@ -87,7 +92,7 @@ private class Game(val teams: List<List<String>>, val limit: Int, val firstBat: 
     val target get() = (first?.runs ?: 0) + 1
     fun label(t: Int) = teams[t].joinToString(" + ")
 
-    private fun over() = wkts >= teams[batTeam].size || (limit > 0 && balls >= limit) || (inn == 2 && runs >= target)
+    private fun over() = wkts >= maxWkts || (limit > 0 && balls >= limit) || (inn == 2 && runs >= target)
 
     fun throwBat(n: Int) { if (phase == Phase.PLAY && batPick == null) { batPick = n; maybeReveal() } }
     fun throwBowl(n: Int) { if (phase == Phase.PLAY && bowlPick == null) { bowlPick = n; maybeReveal() } }
@@ -127,7 +132,7 @@ private class Game(val teams: List<List<String>>, val limit: Int, val firstBat: 
         val a = first ?: return ""
         val b = second ?: return ""
         return when {
-            b.runs > a.runs -> (teams[b.team].size - b.wkts).let { w -> "by $w wicket" + if (w == 1) "" else "s" }
+            b.runs > a.runs -> (maxWkts - b.wkts).let { w -> "by $w wicket" + if (w == 1) "" else "s" }
             b.runs < a.runs -> (a.runs - b.runs).let { r -> "by $r run" + if (r == 1) "" else "s" }
             else -> "Tie"
         }
@@ -169,6 +174,566 @@ private fun makeMatch(id: Long, teams: List<List<String>>, log: List<HandBall>, 
         source = "live",
         by = by,
     )
+}
+
+internal enum class HandBotLevel(val label: String) {
+    CHILL("CHILL"),
+    SHARP("SHARP"),
+    FIEND("FIEND");
+
+    companion object {
+        fun parse(raw: String?): HandBotLevel = entries.firstOrNull { it.name == raw || it.label == raw } ?: SHARP
+    }
+}
+
+internal data class BotMatchResult(
+    val firstBat: Int,
+    val fRuns: Int,
+    val fWkts: Int,
+    val fBalls: Int,
+    val sRuns: Int,
+    val sWkts: Int,
+    val sBalls: Int,
+    val ra: Int,
+    val rb: Int,
+    val winner: String,
+    val log: List<HandBall>,
+)
+
+/**
+ * Pure heuristic bot for Hand Cricket.
+ * - CHILL: mostly random, light anti-repeat.
+ * - SHARP: avoids repeating own last throw, reads opponent frequency, reacts to chase pressure.
+ * - FIEND: stronger recency/frequency tracking and required-run-rate adaptation.
+ */
+internal object HandBot {
+    fun pickTossCall(rng: Random = Random.Default): String = if (rng.nextBoolean()) "ODD" else "EVEN"
+    fun pickTossThrow(rng: Random = Random.Default): Int = rng.nextInt(1, 7)
+
+    fun pickBatFirst(level: HandBotLevel, limit: Int, rng: Random = Random.Default): Boolean = when (level) {
+        HandBotLevel.CHILL -> rng.nextBoolean()
+        HandBotLevel.SHARP -> if (limit > 0) rng.nextFloat() < 0.45f else rng.nextFloat() < 0.55f
+        HandBotLevel.FIEND -> if (limit in 1..6) false else rng.nextFloat() < 0.6f
+    }
+
+    fun pickThrow(
+        level: HandBotLevel,
+        batting: Boolean,
+        inn: Int,
+        runs: Int,
+        wkts: Int,
+        maxWkts: Int,
+        balls: Int,
+        limit: Int,
+        target: Int,
+        myHistory: List<Int>,
+        oppHistory: List<Int>,
+        rng: Random = Random.Default,
+    ): Int {
+        val myLast = myHistory.lastOrNull()
+        val oppLast = oppHistory.lastOrNull()
+        val weights = DoubleArray(6) { 1.0 }
+
+        if (myLast != null && myLast in 1..6) {
+            weights[myLast - 1] *= when (level) {
+                HandBotLevel.CHILL -> 0.55
+                HandBotLevel.SHARP -> 0.25
+                HandBotLevel.FIEND -> 0.12
+            }
+        }
+
+        if (level == HandBotLevel.CHILL) {
+            if (batting) {
+                weights[3] *= 1.15
+                weights[4] *= 1.10
+            }
+            return weightedPick(weights, rng)
+        }
+
+        val ballsLeft = if (limit > 0) (limit - balls).coerceAtLeast(1) else 12
+        val need = if (inn == 2) (target - runs).coerceAtLeast(1) else 0
+        val rrr = if (inn == 2) need.toDouble() / ballsLeft else 0.0
+        val wktsLeft = (maxWkts - wkts).coerceAtLeast(1)
+
+        val counts = IntArray(6)
+        oppHistory.takeLast(6).forEach { if (it in 1..6) counts[it - 1]++ }
+
+        if (batting) {
+            val dodge = if (level == HandBotLevel.FIEND) 0.55 else 0.30
+            for (i in 0 until 6) {
+                if (counts[i] > 0) weights[i] *= (1.0 - dodge).coerceAtLeast(0.15)
+            }
+            if (oppLast != null && oppLast in 1..6) {
+                weights[oppLast - 1] *= if (level == HandBotLevel.FIEND) 0.45 else 0.70
+            }
+            if (inn == 2) {
+                when {
+                    need <= 3 -> {
+                        for (n in 1..need.coerceAtMost(6)) weights[n - 1] *= 1.7
+                        for (n in (need + 1)..6) weights[n - 1] *= 0.4
+                    }
+                    rrr >= 4.0 -> {
+                        weights[5] *= 2.0
+                        weights[4] *= 1.65
+                        weights[3] *= 1.35
+                        weights[0] *= 0.35
+                        weights[1] *= 0.45
+                    }
+                    rrr <= 2.2 && wktsLeft == 1 -> {
+                        weights[1] *= 1.35
+                        weights[2] *= 1.35
+                        weights[3] *= 1.25
+                        weights[5] *= 0.65
+                    }
+                }
+            } else if (limit > 0 && ballsLeft <= 2) {
+                weights[4] *= 1.5
+                weights[5] *= 1.7
+                weights[0] *= 0.5
+            } else {
+                weights[2] *= 1.15
+                weights[3] *= 1.25
+                weights[4] *= 1.2
+            }
+        } else {
+            val read = if (level == HandBotLevel.FIEND) 0.90 else 0.45
+            for (i in 0 until 6) weights[i] += counts[i] * read
+            if (oppLast != null && oppLast in 1..6) {
+                weights[oppLast - 1] += if (level == HandBotLevel.FIEND) 0.65 else 0.25
+            }
+            if (inn == 2 && rrr >= 3.5) {
+                weights[5] *= 1.75
+                weights[4] *= 1.55
+                weights[3] *= 1.35
+                weights[0] *= 0.5
+            } else if (inn == 2 && need <= 2) {
+                weights[0] *= 1.8
+                if (need >= 2) weights[1] *= 1.8
+            } else if (level == HandBotLevel.FIEND && limit > 0 && ballsLeft <= 2) {
+                weights[4] *= 1.4
+                weights[5] *= 1.65
+            }
+        }
+
+        return weightedPick(weights, rng)
+    }
+
+    private fun weightedPick(weights: DoubleArray, rng: Random): Int {
+        val total = weights.sum()
+        if (total <= 0.0) return rng.nextInt(1, 7)
+        var r = rng.nextDouble() * total
+        for (i in weights.indices) {
+            r -= weights[i]
+            if (r <= 0.0) return i + 1
+        }
+        return 6
+    }
+
+    /** Simulates a full ball-by-ball match between two bots using configured ball limit and wickets. */
+    fun simulateMatch(
+        a: String,
+        b: String,
+        limit: Int,
+        wickets: Int,
+        level: HandBotLevel = HandBotLevel.SHARP,
+        rng: Random = Random.Default,
+    ): BotMatchResult {
+        val firstBat = rng.nextInt(2)
+        val names = listOf(a, b)
+        val maxW = wickets.coerceIn(1, 5)
+        val inn1 = simInnings(1, names[firstBat], names[1 - firstBat], limit, maxW, 0, level, rng)
+        val inn2 = simInnings(2, names[1 - firstBat], names[firstBat], limit, maxW, inn1.runs + 1, level, rng)
+        val ra = if (firstBat == 0) inn1.runs else inn2.runs
+        val rb = if (firstBat == 0) inn2.runs else inn1.runs
+        val w = when {
+            ra > rb -> a
+            rb > ra -> b
+            else -> "tie"
+        }
+        return BotMatchResult(
+            firstBat = firstBat,
+            fRuns = inn1.runs, fWkts = inn1.wkts, fBalls = inn1.balls,
+            sRuns = inn2.runs, sWkts = inn2.wkts, sBalls = inn2.balls,
+            ra = ra, rb = rb, winner = w,
+            log = inn1.log + inn2.log,
+        )
+    }
+
+    private data class SimInn(val runs: Int, val wkts: Int, val balls: Int, val log: List<HandBall>)
+
+    private fun simInnings(
+        inn: Int,
+        batter: String,
+        bowler: String,
+        limit: Int,
+        maxWkts: Int,
+        target: Int,
+        level: HandBotLevel,
+        rng: Random,
+    ): SimInn {
+        var runs = 0
+        var wkts = 0
+        var balls = 0
+        val batHist = ArrayList<Int>()
+        val bowlHist = ArrayList<Int>()
+        val log = ArrayList<HandBall>()
+        val cap = if (limit > 0) limit else 120
+        while (wkts < maxWkts && balls < cap && (inn == 1 || runs < target)) {
+            val batPick = pickThrow(level, true, inn, runs, wkts, maxWkts, balls, limit, target, batHist, bowlHist, rng)
+            val bowlPick = pickThrow(level, false, inn, runs, wkts, maxWkts, balls, limit, target, bowlHist, batHist, rng)
+            batHist.add(batPick)
+            bowlHist.add(bowlPick)
+            log.add(HandBall(inn, balls + 1, batter, bowler, batPick, bowlPick))
+            if (batPick == bowlPick) wkts++ else runs += batPick
+            balls++
+        }
+        return SimInn(runs, wkts, balls, log)
+    }
+}
+
+/** Single-player Hand Cricket against a smart bot, styled strictly with Brand.kt tokens. */
+@Composable
+internal fun HandVsBotLive(
+    me: String,
+    botName: String,
+    botLevel: HandBotLevel,
+    limit: Int,
+    wickets: Int = 1,
+    tourMode: Boolean = false,
+    onFinished: ((myRuns: Int, botRuns: Int, firstBat: Int) -> Unit)? = null,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val haptic = LocalHapticFeedback.current
+    val teams = remember(me, botName) { listOf(listOf(me), listOf(botName)) }
+    val maxW = wickets.coerceIn(1, 5)
+    var game by remember(me, botName, limit, maxW) { mutableStateOf<Game?>(null) }
+    var tossing by remember(me, botName, limit, maxW) { mutableStateOf(true) }
+    var caller by remember(me, botName, limit, maxW) { mutableIntStateOf(Random.nextInt(2)) }
+    var call by remember(me, botName, limit, maxW) { mutableStateOf("") }
+    var myTossThrow by remember(me, botName, limit, maxW) { mutableIntStateOf(0) }
+    var botTossThrow by remember(me, botName, limit, maxW) { mutableIntStateOf(0) }
+    var botChoiceNote by remember(me, botName, limit, maxW) { mutableStateOf("") }
+    var settled by remember(me, botName, limit, maxW) { mutableStateOf(false) }
+
+    fun reset() {
+        caller = Random.nextInt(2)
+        call = ""
+        myTossThrow = 0
+        botTossThrow = 0
+        botChoiceNote = ""
+        settled = false
+        game = null
+        tossing = true
+    }
+
+    val tossA = if (caller == 0) myTossThrow else botTossThrow
+    val tossB = if (caller == 0) botTossThrow else myTossThrow
+    val tossWin = if (call.isEmpty() || myTossThrow == 0 || botTossThrow == 0) null else tossWinner(caller, call, tossA, tossB)
+
+    // Bot auto-calls when it is the caller
+    LaunchedEffect(tossing, caller, call) {
+        if (tossing && caller == 1 && call.isEmpty()) {
+            delay(350)
+            call = HandBot.pickTossCall()
+        }
+    }
+    // Bot auto-decides bat/bowl when it wins the toss
+    LaunchedEffect(tossing, tossWin) {
+        if (tossing && tossWin == 1 && botChoiceNote.isEmpty()) {
+            delay(850)
+            val botBats = HandBot.pickBatFirst(botLevel, limit)
+            botChoiceNote = if (botBats) "$botName chose to bat first." else "$botName chose to bowl first."
+            delay(900)
+            game = Game(teams, limit, if (botBats) 1 else 0, maxW)
+            tossing = false
+        }
+    }
+
+    val g = game
+    Box(Modifier.fillMaxSize().background(Brand.Black).pointerInput(me, botName) { detectTapGestures { } }) {
+        if (tossing) {
+            Column(
+                Modifier.fillMaxSize().background(Brand.Charcoal).statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                BasicText("THE TOSS", style = brandType(700, 13.sp, Brand.Orange))
+                if (call.isEmpty()) {
+                    if (caller == 0) {
+                        BasicText("$me, call it.", style = brandType(900, 36.sp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BrandPill("ODD", fill = Brand.Orange, ink = Brand.Black) { call = "ODD" }
+                            BrandPill("EVEN", fill = Brand.Black, ink = Brand.White) { call = "EVEN" }
+                        }
+                    } else {
+                        BasicText("$botName is calling.", style = brandType(900, 36.sp))
+                    }
+                } else if (tossWin == null) {
+                    val whoCalled = if (caller == 0) "You" else botName
+                    BasicText("$whoCalled called $call.", style = brandType(900, 32.sp))
+                    BasicText("Throw to decide.", style = brandType(500, 20.sp))
+                    Spacer(Modifier.height(6.dp))
+                    listOf(1..3, 4..6).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { n ->
+                                BrandPill("$n", Modifier.weight(1f), fill = Brand.Black, ink = Brand.White) {
+                                    myTossThrow = n
+                                    botTossThrow = HandBot.pickTossThrow()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val cap = if (tossWin == 0) "You win" else "$botName wins"
+                    BasicText("$myTossThrow + $botTossThrow = ${myTossThrow + botTossThrow}.", style = brandType(900, 44.sp, Brand.Orange))
+                    BasicText("$cap the toss.", style = brandType(900, 28.sp))
+                    if (tossWin == 0) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BrandPill("BAT", fill = Brand.Orange, ink = Brand.Black) {
+                                game = Game(teams, limit, 0, maxW); tossing = false
+                            }
+                            BrandPill("BOWL", fill = Brand.Black, ink = Brand.White) {
+                                game = Game(teams, limit, 1, maxW); tossing = false
+                            }
+                        }
+                    } else {
+                        BasicText(
+                            if (botChoiceNote.isEmpty()) "$botName is choosing." else botChoiceNote,
+                            style = brandType(500, 18.sp),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                BrandPill("Back", fill = Brand.Black, ink = Brand.White, onTap = onBack)
+            }
+        } else if (g != null) {
+            LaunchedEffect(g.phase, g.balls, g.inn) {
+                if (g.phase == Phase.REVEAL) {
+                    haptic.performHapticFeedback(if (g.lastOut) Hx.land else Hx.tick)
+                    if (g.lastOut) MemeAudio.playTrigger(if (g.runs == 0) "duck" else "wicket")
+                    delay(1400)
+                    g.next()
+                } else if (g.phase == Phase.RESULT) {
+                    MemeAudio.playTrigger("win")
+                    if (!settled && onFinished != null) {
+                        settled = true
+                        val f = g.first
+                        val s = g.second
+                        if (f != null && s != null) {
+                            val myRuns = if (f.team == 0) f.runs else s.runs
+                            val botRuns = if (f.team == 0) s.runs else f.runs
+                            onFinished(myRuns, botRuns, f.team)
+                        }
+                    }
+                }
+            }
+
+            when (g.phase) {
+                Phase.PLAY, Phase.REVEAL -> {
+                    val humanBatting = g.batTeam == 0
+                    fun onHumanPick(n: Int) {
+                        if (g.phase != Phase.PLAY) return
+                        val innBalls = g.log.filter { it.inn == g.inn }
+                        val botHist = innBalls.map { if (humanBatting) it.bowl else it.bat }
+                        val myHist = innBalls.map { if (humanBatting) it.bat else it.bowl }
+                        val botPick = HandBot.pickThrow(
+                            level = botLevel,
+                            batting = !humanBatting,
+                            inn = g.inn,
+                            runs = g.runs,
+                            wkts = g.wkts,
+                            maxWkts = g.maxWkts,
+                            balls = g.balls,
+                            limit = g.limit,
+                            target = g.target,
+                            myHistory = botHist,
+                            oppHistory = myHist,
+                        )
+                        if (humanBatting) {
+                            g.throwBat(n)
+                            g.throwBowl(botPick)
+                        } else {
+                            g.throwBowl(n)
+                            g.throwBat(botPick)
+                        }
+                    }
+
+                    Column(Modifier.fillMaxSize().background(Brand.Black)) {
+                        // Top board: score + live hand reveal
+                        Column(
+                            Modifier.weight(1.05f).fillMaxWidth().background(Brand.Charcoal)
+                                .statusBarsPadding().padding(horizontal = 24.dp, vertical = 14.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Column {
+                                    BasicText(if (g.inn == 1) "FIRST INNINGS" else "THE CHASE", style = brandType(700, 13.sp, Brand.Orange))
+                                    BasicText(g.label(g.batTeam), style = brandType(900, 26.sp, Brand.White))
+                                    BasicText("v ${g.label(g.bowlTeam)} · ${botLevel.label}", style = brandType(500, 14.sp, Brand.White))
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    BasicText("${g.runs}/${g.wkts}", style = brandType(900, 44.sp, Brand.White))
+                                    val left = if (g.limit > 0) " · ${(g.limit - g.balls).coerceAtLeast(0)} LEFT" else ""
+                                    val shownBall = if (g.phase == Phase.PLAY) g.balls + 1 else g.balls
+                                    BasicText("BALL $shownBall$left", style = brandType(700, 13.sp, Brand.White))
+                                    if (g.inn == 2) {
+                                        BasicText("NEED ${(g.target - g.runs).coerceAtLeast(0)}", style = brandType(900, 13.sp, Brand.Orange))
+                                    }
+                                }
+                            }
+                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                if (g.phase == Phase.REVEAL) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.Start) {
+                                            Hand(g.batGlyph, 92.dp, Brand.White)
+                                            BasicText("BAT ${g.batPick}", style = brandType(900, 13.sp, Brand.White))
+                                        }
+                                        BasicText(
+                                            if (g.lastOut) "OUT." else "+${g.batPick}",
+                                            style = brandType(900, 52.sp, if (g.lastOut) Brand.Orange else Brand.White),
+                                        )
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Hand(g.bowlGlyph, 92.dp, Brand.White)
+                                            BasicText("BOWL ${g.bowlPick}", style = brandType(900, 13.sp, Brand.White))
+                                        }
+                                    }
+                                } else {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        BasicText(
+                                            if (humanBatting) "YOUR BAT" else "YOUR BOWL",
+                                            style = brandType(900, 32.sp, Brand.White),
+                                        )
+                                        BasicText(
+                                            "$botName throws the instant you pick.",
+                                            style = brandType(500, 14.sp, Brand.White),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom pad: single-player throw controls
+                        val padGround = if (humanBatting) Brand.Orange else Brand.Black
+                        val padInk = if (humanBatting) Brand.Black else Brand.White
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().background(padGround).navigationBarsPadding()
+                                .padding(horizontal = 24.dp, vertical = 14.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicText(
+                                    if (humanBatting) "BATTING v $botName" else "BOWLING v $botName",
+                                    style = brandType(900, 13.sp, padInk),
+                                )
+                                BrandPill(
+                                    "Back",
+                                    fill = if (humanBatting) Brand.Black else Brand.Charcoal,
+                                    ink = Brand.White,
+                                    onTap = onBack,
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            BotThrowGrid(
+                                groundIsOrange = humanBatting,
+                                enabled = g.phase == Phase.PLAY,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                onPick = ::onHumanPick,
+                            )
+                        }
+                    }
+                }
+                Phase.BREAK -> BotPanel(
+                    label = "INNINGS BREAK",
+                    head = g.summary(g.first),
+                    big = "Target ${g.target}",
+                    line = if (g.limit > 0) "${g.label(1 - g.firstBat)} chase it in ${g.limit} balls." else "${g.label(1 - g.firstBat)} chase it.",
+                    buttons = listOf("START THE CHASE" to { g.startChase() }, "BACK" to onBack),
+                )
+                Phase.RESULT -> {
+                    val w = g.winner()
+                    val buttons = if (tourMode) {
+                        listOf("BACK TO TABLE" to onBack)
+                    } else {
+                        listOf("REMATCH" to { reset() }, "BACK" to onBack)
+                    }
+                    BotPanel(
+                        label = if (tourMode) "SETTLED TO TOURNEY" else g.margin().uppercase().let { if (w == null) "NOBODY WON" else it },
+                        head = if (w == null) "Tie." else "${g.label(w)} wins.",
+                        big = "${g.first?.runs} to ${g.second?.runs}",
+                        line = g.summary(g.first) + "\n" + g.summary(g.second),
+                        buttons = buttons,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotPanel(label: String, head: String, big: String, line: String, buttons: List<Pair<String, () -> Unit>>) {
+    Column(
+        Modifier.fillMaxSize().background(Brand.Charcoal).statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+    ) {
+        BasicText(label, style = brandType(700, 13.sp, Brand.Orange))
+        Spacer(Modifier.height(10.dp))
+        BasicText(head, style = brandType(900, 32.sp, Brand.White))
+        Spacer(Modifier.weight(1f))
+        BasicText(big, style = brandType(900, 52.sp, Brand.Orange))
+        Spacer(Modifier.height(8.dp))
+        BasicText(line, style = brandType(500, 14.sp, Brand.White))
+        Spacer(Modifier.height(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            buttons.forEachIndexed { i, (text, act) ->
+                BrandPill(
+                    text,
+                    fill = if (i == 0) Brand.Orange else Brand.Black,
+                    ink = if (i == 0) Brand.Black else Brand.White,
+                    onTap = act,
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun BotThrowGrid(groundIsOrange: Boolean, enabled: Boolean, modifier: Modifier, onPick: (Int) -> Unit) {
+    val tileFill = if (groundIsOrange) Brand.Black else Brand.Charcoal
+    val numInk = Brand.White
+    val sixInk = Brand.Orange
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf(1..3, 4..6).forEach { row ->
+            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { n ->
+                    Box(
+                        Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(24.dp)).background(tileFill)
+                            .then(if (enabled) Modifier.press("bot_throw_$n") { onPick(n) } else Modifier),
+                    ) {
+                        BasicText(
+                            "$n",
+                            Modifier.align(Alignment.TopStart).padding(10.dp),
+                            style = brandType(900, 26.sp, if (n == 6) sixInk else numInk),
+                        )
+                        Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
+                            Hand(Hands.BY_NUMBER.getValue(n).first(), 58.dp, Brand.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -557,14 +1122,26 @@ fun HandCricketLive(who: String?, repo: MatchRepo?, verified: Boolean, onBack: (
     var openId by remember { mutableStateOf(first ?: "") }
     var localTeams by remember { mutableStateOf<List<List<String>>>(emptyList()) }
     var localLimit by remember { mutableIntStateOf(6) }
+    var botLevel by remember { mutableStateOf(HandBotLevel.SHARP) }
+    val me = who?.takeIf { it in ORDER } ?: ORDER.first()
     LaunchedEffect(Unit) { HandLive.target = null }
     when (mode) {
         "local" -> LocalLive(who, repo, localTeams, localLimit) { mode = "" }
+        "bot" -> HandVsBotLive(me = me, botName = "BOT", botLevel = botLevel, limit = localLimit, wickets = 1) { mode = "" }
         "room" -> OnlineRoom(openId, who ?: "", repo) { mode = "" }
         "tour" -> HandTourScreen(openId, who ?: "", repo) { mode = "" }
         else -> HandSetup(
             who, canOnline,
-            onLocal = { teams, balls -> localTeams = teams; localLimit = balls; mode = "local" },
+            onLocal = { teams, balls, level ->
+                localTeams = teams
+                localLimit = balls
+                if (level != null) {
+                    botLevel = level
+                    mode = "bot"
+                } else {
+                    mode = "local"
+                }
+            },
             onCreate = { id, room -> Cloud.createRoom(id, room); openId = id; mode = "room" },
             onOpen = { openId = it; mode = "room" },
             onNewTour = { val id = System.currentTimeMillis(); HandTourLive.create(id.toString(), HandTourLive.fresh(who ?: "", id)); openId = id.toString(); mode = "tour" },
@@ -578,7 +1155,7 @@ fun HandCricketLive(who: String?, repo: MatchRepo?, verified: Boolean, onBack: (
 private fun HandSetup(
     who: String?,
     canOnline: Boolean,
-    onLocal: (List<List<String>>, Int) -> Unit,
+    onLocal: (List<List<String>>, Int, HandBotLevel?) -> Unit,
     onCreate: (String, Map<String, Any>) -> Unit,
     onOpen: (String) -> Unit,
     onNewTour: () -> Unit,
@@ -600,12 +1177,14 @@ private fun HandSetup(
     val me = who?.takeIf { it in ORDER } ?: ORDER.first()
     val others = ORDER.filter { it != me }
     var picked by remember(me) { mutableStateOf(setOf(others.first())) }
+    var botLevel by remember { mutableStateOf(HandBotLevel.SHARP) }
     var limit by remember { mutableIntStateOf(6) }
 
+    val vsBot = "BOT" in picked
     // One opponent is 1 v 1; two make it 2 v 2 with whoever is left as your partner.
-    val ok = picked.size in 1..2
-    val rivals = others.filter { it in picked }
-    val mineTeam = if (picked.size == 2) listOf(me) + others.filter { it !in picked } else listOf(me)
+    val ok = vsBot || picked.size in 1..2
+    val rivals = if (vsBot) listOf("BOT") else others.filter { it in picked }
+    val mineTeam = if (!vsBot && picked.size == 2) listOf(me) + others.filter { it !in picked } else listOf(me)
     val teams = listOf(mineTeam, rivals)
 
     val liveRooms = rooms.filter { (_, m) -> RoomPresence.alive(m, clock) }.sortedByDescending { it.first }
@@ -616,30 +1195,45 @@ private fun HandSetup(
         else SetupRoom(label(t, 0) + " v " + label(t, 1), if (playing) "JOIN" else "WATCH") { onOpen(id) }
     } + tours.sortedByDescending { it.first }.mapNotNull { (id, m) ->
         val done = m.rStr("status") == "done"
-        if (!done && !(RoomPresence.alive(m, clock) && (who in m.rNames("joined") || m.rStr("status") == "lobby"))) null
+        val inLobby = m.rStr("status") == "lobby"
+        val seatCount = m.rNames("joined").size + m.rNames("bots").size
+        val canSee = done || (RoomPresence.alive(m, clock) && (who in m.rNames("joined") || (inLobby && seatCount < 4)))
+        if (!canSee) null
         else SetupRoom("${m.rStr("host")}'s tourney", if (done) "TABLE" else "OPEN") { onOpenTour(id) }
     }
 
     SetupPoster(
         who = me,
         word = "CRICKET",
-        players = others.map { p ->
+        players = (others + "BOT").map { p ->
             Choice(p, p in picked) {
-                picked = if (p !in picked) picked + p else if (picked.size > 1) picked - p else picked
+                picked = when {
+                    p == "BOT" -> setOf("BOT")
+                    "BOT" in picked -> setOf(p)
+                    p !in picked -> picked + p
+                    picked.size > 1 -> picked - p
+                    else -> picked
+                }
             }
         },
         modes = listOf(6 to "6 BALLS", 12 to "12 BALLS", 0 to "ENDLESS BALLS").map { (n, name) ->
             Choice(name, limit == n) { limit = n }
         },
         settings = emptyList(),
+        levels = if (vsBot) {
+            HandBotLevel.entries.map { l -> Choice(l.label, botLevel == l) { botLevel = l } }
+        } else {
+            emptyList()
+        },
         onBack = onBack,
-        offline = if (ok) ({ onLocal(teams, limit) }) else null,
-        online = if (canOnline && ok) ({
+        offline = if (ok) ({ onLocal(teams, limit, if (vsBot) botLevel else null) }) else null,
+        online = if (canOnline && ok && !vsBot) ({
             val id = System.currentTimeMillis()
             onCreate(id.toString(), Rooms.fresh(me, teams[0], teams[1], limit, Random.nextInt(2), id))
         }) else null,
         action = if (canOnline) "Tourney" to onNewTour else null,
         note = when {
+            vsBot -> "Playing ${botLevel.label} bot."
             !ok -> "Pick one rival, or two for 2 v 2."
             picked.size == 2 -> "${mineTeam.last()} is your partner."
             !canOnline -> "Online needs a verified account."

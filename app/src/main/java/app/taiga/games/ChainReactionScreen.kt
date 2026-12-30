@@ -132,17 +132,68 @@ fun ChainReactionScreen(
     onRequestAuth: () -> Unit = {},
     onBack: () -> Unit,
 ) {
-    BackHandler(onBack = onBack)
+    ChainReactionScreenImpl(
+        who = who,
+        onlineReady = onlineReady,
+        onRequestAuth = onRequestAuth,
+        onBack = onBack,
+        tourLaunch = null,
+        onTourSettled = null,
+    )
+}
+
+@Composable
+private fun ChainReactionScreenImpl(
+    who: String,
+    onlineReady: Boolean,
+    onRequestAuth: () -> Unit,
+    onBack: () -> Unit,
+    tourLaunch: GameTourLaunch?,
+    onTourSettled: ((winner: String, ra: Int, rb: Int) -> Unit)?,
+) {
+    val inTourMatch = tourLaunch != null
+    val initialSize = remember(tourLaunch?.mode) {
+        runCatching { ChainReactionEngine.BoardSize.valueOf(tourLaunch?.mode ?: "") }
+            .getOrDefault(ChainReactionEngine.BoardSize.CLASSIC)
+    }
+
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val roomClock = rememberRoomClock()
 
-    var view by remember { mutableStateOf(ChainView.LOBBY) }
-    var sizePick by remember { mutableStateOf(ChainReactionEngine.BoardSize.CLASSIC) }
+    var view by remember(tourLaunch?.game?.key) {
+        mutableStateOf(if (inTourMatch) ChainView.PLAY else ChainView.LOBBY)
+    }
+    var sizePick by remember { mutableStateOf(initialSize) }
     var selectedSeats by remember { mutableStateOf(setOf(who, ORDER.firstOrNull { it != who } ?: "ARYK")) }
     var rooms by remember { mutableStateOf<List<ChainRoom>>(emptyList()) }
-    var activeRoomId by remember { mutableStateOf<String?>(null) }
-    var localMatch by remember { mutableStateOf(ChainReactionEngine.newMatch(ChainReactionEngine.BoardSize.CLASSIC, listOf(who, "ARYK"))) }
+    var tours by remember { mutableStateOf<List<Pair<String, Map<String, Any?>>>>(emptyList()) }
+    var activeTourId by remember { mutableStateOf<String?>(null) }
+    var activeRoomId by remember(tourLaunch?.roomId) { mutableStateOf(tourLaunch?.roomId) }
+    var localMatch by remember(tourLaunch?.game?.key) {
+        val m = if (tourLaunch != null && tourLaunch.isBotMatch) {
+            ChainReactionEngine.newMatch(initialSize, listOf(tourLaunch.game.a, tourLaunch.game.b), vsBot = true)
+        } else {
+            ChainReactionEngine.newMatch(ChainReactionEngine.BoardSize.CLASSIC, listOf(who, "ARYK"))
+        }
+        mutableStateOf(m)
+    }
     var busyCreate by remember { mutableStateOf(false) }
+
+    val leaveToParent: () -> Unit = {
+        activeRoomId = null
+        if (inTourMatch) onBack() else view = ChainView.LOBBY
+    }
+
+    BackHandler(
+        onBack = {
+            when {
+                activeTourId != null -> activeTourId = null
+                inTourMatch -> onBack()
+                else -> onBack()
+            }
+        },
+    )
 
     DisposableEffect(onlineReady) {
         val stop = if (onlineReady) {
@@ -156,7 +207,15 @@ fun ChainReactionScreen(
         onDispose { stop() }
     }
 
+    DisposableEffect(onlineReady, inTourMatch) {
+        val stop = if (onlineReady && !inTourMatch) {
+            GameTourLive.listAll(GameTourKind.CHAIN_REACTION.collection) { tours = it }
+        } else ({})
+        onDispose { stop() }
+    }
+
     LaunchedEffect(LiveNav.chainRoomId) {
+        if (inTourMatch) return@LaunchedEffect
         val target = LiveNav.chainRoomId ?: return@LaunchedEffect
         LiveNav.chainRoomId = null
         activeRoomId = target
@@ -165,11 +224,47 @@ fun ChainReactionScreen(
     LaunchedEffect(activeRoomId) { Live.setRoom(activeRoomId ?: "") }
     DisposableEffect(Unit) { onDispose { Live.setRoom("") } }
 
+    // Embedded tournament view (lobby, standings, fixtures, live match launcher)
+    val openTourId = activeTourId
+    if (!inTourMatch && openTourId != null) {
+        GameTourScreen(
+            kind = GameTourKind.CHAIN_REACTION,
+            id = openTourId,
+            who = who,
+            onBack = { activeTourId = null },
+            createOnlineRoom = { roomId, g, modeName ->
+                val bSize = runCatching { ChainReactionEngine.BoardSize.valueOf(modeName) }
+                    .getOrDefault(ChainReactionEngine.BoardSize.CLASSIC)
+                val m = ChainReactionEngine.newMatch(bSize, listOf(g.a, g.b))
+                GamesCloud.setDocument(GamesCloud.COL_CHAIN_RX, roomId, chainToDoc(who, m) + ("tour" to true))
+            },
+            matchContent = { launch, onSettled, onClose ->
+                ChainReactionScreenImpl(
+                    who = who,
+                    onlineReady = onlineReady,
+                    onRequestAuth = onRequestAuth,
+                    onBack = onClose,
+                    tourLaunch = launch,
+                    onTourSettled = onSettled,
+                )
+            },
+        )
+        return
+    }
+
     val activeRoom = rooms.firstOrNull { it.id == activeRoomId }
 
     if (view == ChainView.LOBBY) {
         val vsBot = "BOT" in selectedSeats
         val seats = (listOf(who) + selectedSeats.filter { it != who }).take(5)
+        val tourRooms = tours.mapNotNull { (id, m) ->
+            val done = m.rStr("status") == "done"
+            if (!done && !(RoomPresence.alive(m, roomClock) && (who in m.rNames("joined") || m.rStr("status") == "lobby"))) null
+            else SetupRoom("${m.rStr("host")}'s tourney", if (done) "TABLE" else "OPEN") {
+                activeTourId = id
+            }
+        }
+        val canTour = onlineReady && who in ORDER
         SetupPoster(
             who = who,
             word = "CHAIN",
@@ -207,6 +302,15 @@ fun ChainReactionScreen(
                     }
                 }
             }),
+            action = if (canTour) "Tourney" to {
+                val id = System.currentTimeMillis().toString()
+                GameTourLive.create(
+                    GameTourKind.CHAIN_REACTION.collection,
+                    id,
+                    GameTourLive.fresh(who, id.toLong(), sizePick.name),
+                )
+                activeTourId = id
+            } else null,
             note = if (busyCreate) "Opening…" else "",
             rooms = rooms.map { r ->
                 SetupRoom(
@@ -216,15 +320,34 @@ fun ChainReactionScreen(
                     activeRoomId = r.id
                     view = ChainView.PLAY
                 }
-            },
+            } + tourRooms,
         )
+        return
+    }
+
+    // Wait cleanly while an online tournament room document loads.
+    if (tourLaunch != null && !tourLaunch.isBotMatch && activeRoom == null) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brand.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                BasicText("OPENING MATCH…", style = brandType(900, 22.sp, Brand.White))
+                BrandPill("Back", fill = Brand.Charcoal, ink = Brand.White) { onBack() }
+            }
+        }
         return
     }
 
     // ───────────────────────── Active Gameplay ─────────────────────────
     val match = activeRoom?.match ?: localMatch
     val isOnline = activeRoom != null
-    val myTurn = !isOnline || match.currentPlayer == who
+    val isBotTurn = !isOnline && match.vsBot && (match.currentPlayer == "BOT" || isGameTourBot(match.currentPlayer))
+    val myTurn = if (isOnline) match.currentPlayer == who else !isBotTurn
     var animGrid by remember { mutableStateOf<List<ChainReactionEngine.Cell>?>(null) }
     var activeBursts by remember { mutableStateOf<List<ChainReactionEngine.Burst>>(emptyList()) }
     var burstProgress by remember { mutableFloatStateOf(0f) }
@@ -301,11 +424,27 @@ fun ChainReactionScreen(
 
     // Bot turn
     LaunchedEffect(match.moveCount, match.turnIdx, match.winnerIdx, animating) {
-        if (activeRoom == null && match.vsBot && match.winnerIdx == null && !animating && match.currentPlayer == "BOT") {
+        if (isBotTurn && match.winnerIdx == null && !animating) {
             delay(460L)
             val pick = ChainReactionEngine.pickBotMove(match)
             if (pick != null) playMove(pick.first, pick.second, isBotMove = true)
         }
+    }
+
+    // Report finished live Human-vs-Bot tournament match result back into `chain_tour`
+    LaunchedEffect(match.winnerIdx, tourLaunch?.game?.key) {
+        val wIdx = match.winnerIdx ?: return@LaunchedEffect
+        val tl = tourLaunch ?: return@LaunchedEffect
+        if (!tl.isBotMatch || onTourSettled == null) return@LaunchedEffect
+        val g = tl.game
+        val winnerName = match.players.getOrNull(wIdx) ?: return@LaunchedEffect
+        val idxA = match.players.indexOf(g.a).takeIf { it >= 0 } ?: 0
+        val idxB = match.players.indexOf(g.b).takeIf { it >= 0 } ?: 1
+        val rawA = match.orbCount(idxA)
+        val rawB = match.orbCount(idxB)
+        val ra = if (winnerName == g.a) maxOf(rawA, rawB + 1) else rawA
+        val rb = if (winnerName == g.b) maxOf(rawB, rawA + 1) else rawB
+        onTourSettled(winnerName, ra, rb)
     }
 
     var menuOpen by remember { mutableStateOf(false) }
@@ -361,7 +500,7 @@ fun ChainReactionScreen(
                 Canvas(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(sz, match.turnIdx, match.winnerIdx, animating, myTurn) {
+                        .pointerInput(activeRoomId, activeRoom?.id, sz, match.turnIdx, match.winnerIdx, animating, myTurn, match.moveCount) {
                             detectTapGestures { offset ->
                                 val cellW = size.width / sz.cols.toFloat()
                                 val cellH = size.height / sz.rows.toFloat()
@@ -459,20 +598,26 @@ fun ChainReactionScreen(
             // Back and close live in the menu.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 if (match.winnerIdx != null) {
-                    BrandPill("Play again", fill = Brand.Orange, ink = Brand.Black) {
-                        val next = ChainReactionEngine.newMatch(match.size, match.players, match.vsBot)
-                        if (activeRoom != null) {
-                            val id = "cr_${System.currentTimeMillis()}"
-                            GamesCloud.setDocument(GamesCloud.COL_CHAIN_RX, id, chainToDoc(who, next)) { err ->
-                                if (err == null) activeRoomId = id
+                    if (inTourMatch) {
+                        BrandPill("Back to tourney", fill = Brand.Orange, ink = Brand.Black) {
+                            leaveToParent()
+                        }
+                    } else {
+                        BrandPill("Play again", fill = Brand.Orange, ink = Brand.Black) {
+                            val next = ChainReactionEngine.newMatch(match.size, match.players, match.vsBot)
+                            if (activeRoom != null) {
+                                val id = "cr_${System.currentTimeMillis()}"
+                                GamesCloud.setDocument(GamesCloud.COL_CHAIN_RX, id, chainToDoc(who, next)) { err ->
+                                    if (err == null) activeRoomId = id
+                                }
+                            } else {
+                                localMatch = next
                             }
-                        } else {
-                            localMatch = next
                         }
                     }
                 }
                 if (menuOpen) {
-                    if (activeRoom != null && who in match.players) {
+                    if (activeRoom != null && who in match.players && !inTourMatch) {
                         BrandPill("Close match", fill = Brand.Charcoal) {
                             GamesCloud.updateDocument(GamesCloud.COL_CHAIN_RX, activeRoom.id, mapOf("status" to "closed", "at" to System.currentTimeMillis()))
                             activeRoomId = null
@@ -480,8 +625,7 @@ fun ChainReactionScreen(
                         }
                     }
                     BrandPill("Leave", fill = Brand.Charcoal) {
-                        activeRoomId = null
-                        view = ChainView.LOBBY
+                        leaveToParent()
                     }
                 }
                 BrandPill("Menu", fill = Brand.Charcoal) { menuOpen = !menuOpen }

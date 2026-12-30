@@ -3,7 +3,6 @@ package app.taiga.games
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -18,13 +17,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +48,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.hypot
+
+private val DbSecondaryPill = Color(0xFF2E2E2E)
+private val DbMutedInk = Color(0xFF767676)
 
 private fun dbHCount(size: Int) = (size + 1) * size
 private fun dbVCount(size: Int) = size * (size + 1)
@@ -184,7 +187,6 @@ private fun findNearestDbEdge(
 
 @Composable
 fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val canOnline = onlineReady && GamesCloud.available(ctx)
@@ -196,6 +198,15 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
     var pickedOpps by remember { mutableStateOf(setOf(ORDER.firstOrNull { it != who } ?: "ARYK")) }
     var localHover by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
     var remoteHover by remember { mutableStateOf<Live.DotsHover?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    BackHandler {
+        when {
+            menuOpen -> menuOpen = false
+            activeId != null -> activeId = null
+            else -> onBack()
+        }
+    }
 
     LaunchedEffect(Unit) {
         val nav = LiveNav.dotsRoomId
@@ -206,6 +217,7 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
     }
 
     LaunchedEffect(activeId) {
+        menuOpen = false
         val id = activeId
         Live.setRoom(if (id != null && !id.startsWith("local_")) id else "")
     }
@@ -246,294 +258,121 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Black).pointerInput(Unit) { detectTapGestures { } }) {
+    fun startMatch(online: Boolean) {
+        if (pickedOpps.isEmpty()) return
+        val id = if (online) "db_${System.currentTimeMillis()}" else "local_${System.currentTimeMillis()}"
+        val ps = (listOf(who) + ORDER.filter { it in pickedOpps }).distinct()
+        val g = DbGame(
+            id = id, players = ps, turn = ps.indices.random(),
+            h = List(dbHCount(pickedSize)) { "" },
+            v = List(dbVCount(pickedSize)) { "" },
+            boxes = List(dbBCount(pickedSize)) { "" },
+            status = "active", updatedAt = System.currentTimeMillis(), size = pickedSize,
+        )
+        saveGame(g)
+        activeId = id
+    }
+
+    if (open == null) {
+        val openRooms = allGames.map { g ->
+            val isPlayer = who in g.players
+            val badge = when {
+                g.status == "done" -> "DONE"
+                !isPlayer -> "WATCH"
+                g.currentPlayer() == who -> "TURN"
+                else -> "OPEN"
+            }
+            val friendly = if (g.players.size < 3) " / friendly" else ""
+            SetupRoom(
+                text = "${g.players.joinToString(" + ")}  ${g.size}x${g.size}$friendly",
+                action = badge,
+                onOpen = { activeId = g.id },
+            )
+        }
+        SetupPoster(
+            who = who,
+            word = "DOTS",
+            look = CharcoalLook,
+            players = ORDER.filter { it != who }.map { p ->
+                val on = p in pickedOpps
+                Choice(p, on) {
+                    pickedOpps = if (on) pickedOpps - p else pickedOpps + p
+                }
+            },
+            modes = (4..7).map { sz ->
+                Choice("${sz}x${sz}", pickedSize == sz) { pickedSize = sz }
+            },
+            settings = emptyList(),
+            note = if (pickedOpps.isEmpty()) "Pick at least one opponent." else "",
+            rooms = openRooms,
+            onBack = onBack,
+            offline = if (pickedOpps.isNotEmpty()) ({ startMatch(online = false) }) else null,
+            online = if (canOnline && pickedOpps.isNotEmpty()) ({ startMatch(online = true) }) else null,
+        )
+        return
+    }
+
+    val n = open.size
+    val isLocal = open.id.startsWith("local_")
+    val isPlayer = isLocal || who in open.players
+    val cur = open.currentPlayer()
+    val sc = open.scores()
+    val showRemoteHover = !isLocal && open.status == "active" &&
+        remoteHover != null && remoteHover?.by != who && remoteHover?.by == cur
+
+    Box(Modifier.fillMaxSize().background(Brand.Black).pointerInput(Unit) { detectTapGestures { } }) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .verticalScroll(rememberScrollState()).padding(18.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                BasicText("DOTS & BOXES", style = sans(800, 12.sp, Orange, tracking = 1.2.sp))
-                Pill(if (open != null) "LOBBY" else "BACK", Paper, Black) {
-                    if (open != null) activeId = null else onBack()
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-
-            if (open == null) {
-                BasicText("GRID SIZE", style = geo(700, 10.sp, Mute, tracking = 1.sp))
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (4..7).forEach { sz ->
-                        val on = pickedSize == sz
-                        Box(
-                            Modifier.clip(RoundedCornerShape(14.dp))
-                                .background(if (on) Orange else Panel)
-                                .border(1.dp, if (on) Orange else Paper.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
-                                .pointerInput(sz) { detectTapGestures { pickedSize = sz } }
-                                .padding(horizontal = 15.dp, vertical = 10.dp),
-                        ) { BasicText("${sz}×${sz}", style = geo(700, 12.sp, if (on) Black else Paper)) }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                BasicText("PLAYERS", style = geo(700, 10.sp, Mute, tracking = 1.sp))
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ORDER.filter { it != who }.forEach { p ->
-                        val on = p in pickedOpps
-                        Box(
-                            Modifier.clip(RoundedCornerShape(14.dp))
-                                .background(if (on) Paper else Panel)
-                                .border(1.dp, if (on) Paper else Paper.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
-                                .pointerInput(p) {
-                                    detectTapGestures {
-                                        pickedOpps = if (on) pickedOpps - p else pickedOpps + p
-                                    }
-                                }
-                                .padding(horizontal = 15.dp, vertical = 10.dp),
-                        ) { BasicText(p, style = sans(800, 12.sp, if (on) Black else Paper)) }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Pill(if (canOnline) "START ONLINE" else "START LOCAL", Orange, Black) {
-                    if (pickedOpps.isEmpty()) return@Pill
-                    val id = if (canOnline) "db_${System.currentTimeMillis()}" else "local_${System.currentTimeMillis()}"
-                    val ps = (listOf(who) + ORDER.filter { it in pickedOpps }).distinct()
-                    val g = DbGame(
-                        id = id, players = ps, turn = ps.indices.random(),
-                        h = List(dbHCount(pickedSize)) { "" },
-                        v = List(dbVCount(pickedSize)) { "" },
-                        boxes = List(dbBCount(pickedSize)) { "" },
-                        status = "active", updatedAt = System.currentTimeMillis(), size = pickedSize,
-                    )
-                    saveGame(g)
-                    activeId = id
-                }
-                Spacer(Modifier.height(22.dp))
-                BasicText("MATCHES", style = geo(700, 10.sp, Mute, tracking = 1.sp))
-                Spacer(Modifier.height(8.dp))
-                if (allGames.isEmpty()) {
-                    BasicText("No matches yet. Start one above.", style = sans(500, 14.sp, Mute))
-                } else {
-                    allGames.forEach { g ->
-                        val isPlayer = who in g.players
-                        val badge = when {
-                            g.status == "done" -> "DONE"
-                            !isPlayer -> "WATCH"
-                            g.currentPlayer() == who -> "YOUR TURN"
-                            else -> "WAITING"
-                        }
-                        val friendly = if (g.players.size < 3) " · FRIENDLY" else ""
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 5.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Panel)
-                                .border(1.dp, if (badge == "YOUR TURN") Orange.copy(alpha = 0.55f) else Paper.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                                .pointerInput(g.id) { detectTapGestures { activeId = g.id } }
-                                .padding(15.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column {
-                                BasicText(g.players.joinToString(" · "), style = sans(800, 14.sp, Paper))
-                                BasicText("${g.size}×${g.size}$friendly", style = geo(600, 10.sp, Mute))
-                            }
-                            BasicText(badge, style = geo(700, 10.sp, if (badge == "YOUR TURN") Orange else Mute))
-                        }
-                    }
-                }
-            } else {
-                val n = open.size
-                val isLocal = open.id.startsWith("local_")
-                val isPlayer = isLocal || who in open.players
-                val cur = open.currentPlayer()
-                val sc = open.scores()
-                val showRemoteHover = !isLocal && open.status == "active" &&
-                    remoteHover != null && remoteHover?.by != who && remoteHover?.by == cur
+            // In play: no game title, no navigation arrows. Back lives in the menu pill.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 BasicText(
                     when {
                         open.status == "done" -> {
                             val w = open.winners()
-                            if (w.size == 1) "${w.first()} WON" else "TIED · ${w.joinToString(" × ")}"
+                            if (w.size == 1) "${w.first()} won" else "Tied: ${w.joinToString(" / ")}"
                         }
-                        !isPlayer -> "WATCHING · $cur"
-                        isLocal -> "$cur TO PLAY · ${n}×${n}"
-                        cur == who -> "YOUR TURN · ${n}×${n}"
-                        showRemoteHover -> "${remoteHover?.by} IS PICKING A LINE"
-                        else -> "WAITING ON $cur · ${n}×${n}"
+                        !isPlayer -> "Watching $cur"
+                        isLocal -> "$cur to play"
+                        cur == who -> "Your turn"
+                        showRemoteHover -> "${remoteHover?.by} picking"
+                        else -> "Waiting on $cur"
                     },
-                    style = geo(
-                        700,
-                        11.sp,
-                        if (showRemoteHover) Mint else if (cur == who || open.status == "done") Orange else Mute,
-                        tracking = 1.sp,
+                    style = brandType(
+                        900,
+                        22.sp,
+                        if (showRemoteHover || cur == who || open.status == "done") Brand.Orange else Brand.White,
                     ),
+                    maxLines = 1,
+                    softWrap = false,
                 )
+                BrandPill(
+                    label = if (menuOpen) "CLOSE" else "MENU",
+                    fill = if (menuOpen) Brand.Orange else DbSecondaryPill,
+                    ink = if (menuOpen) Brand.Black else Brand.White,
+                ) { menuOpen = !menuOpen }
+            }
+            if (menuOpen) {
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    open.players.forEach { p ->
-                        val col = PLAYER_COLORS[p] ?: Orange
-                        Row(
-                            Modifier.clip(RoundedCornerShape(12.dp))
-                                .background(if (p == cur && open.status == "active") col.copy(alpha = 0.24f) else Panel)
-                                .border(1.dp, if (p == cur && open.status == "active") col else Paper.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            BasicText(p, style = sans(800, 12.sp, col))
-                            BasicText("${sc[p] ?: 0}", style = sans(800, 12.sp, Paper))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                BasicText(
-                    if (isLocal || cur == who) "Tap or drag to preview a line, release to place." else "Live opponent preview shows as a dashed edge.",
-                    style = sans(500, 11.sp, Mute),
-                )
-                Spacer(Modifier.height(12.dp))
-                Canvas(
-                    Modifier.fillMaxWidth().aspectRatio(1f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Panel)
-                        .border(1.dp, Paper.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
-                        .pointerInput(open.id, open.turn, open.status) {
-                            if (open.status != "active") return@pointerInput
-                            val actor = if (isLocal) cur else who
-                            if (!isLocal && cur != who) return@pointerInput
-                            detectDragGestures(
-                                onDragStart = { pos ->
-                                    val edge = findNearestDbEdge(pos, size.width.toFloat(), open)
-                                    localHover = edge
-                                    if (!isLocal && canOnline && edge != null) {
-                                        Live.publishDotsHover(open.id, edge.first, edge.second)
-                                    }
-                                },
-                                onDragEnd = {
-                                    val edge = localHover
-                                    localHover = null
-                                    if (!isLocal && canOnline) Live.clearDotsHover(open.id)
-                                    if (edge != null) {
-                                        haptic.performHapticFeedback(Hx.tick)
-                                        saveGame(applyDbMove(open, edge.first, edge.second, actor))
-                                    }
-                                },
-                                onDragCancel = {
-                                    localHover = null
-                                    if (!isLocal && canOnline) Live.clearDotsHover(open.id)
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    val edge = findNearestDbEdge(change.position, size.width.toFloat(), open)
-                                    if (edge != localHover) {
-                                        localHover = edge
-                                        if (!isLocal && canOnline) {
-                                            if (edge != null) Live.publishDotsHover(open.id, edge.first, edge.second)
-                                            else Live.clearDotsHover(open.id)
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                        .pointerInput(open.id, open.turn, open.status) {
-                            if (open.status != "active") return@pointerInput
-                            val actor = if (isLocal) cur else who
-                            if (!isLocal && cur != who) return@pointerInput
-                            detectTapGestures { pos ->
-                                val edge = findNearestDbEdge(pos, size.width.toFloat(), open)
-                                if (edge != null) {
-                                    haptic.performHapticFeedback(Hx.tick)
-                                    if (!isLocal && canOnline) Live.clearDotsHover(open.id)
-                                    saveGame(applyDbMove(open, edge.first, edge.second, actor))
-                                }
-                            }
-                        },
+                Row(
+                    Modifier.fillMaxWidth().background(Brand.Charcoal).horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val pad = size.width * 0.09f
-                    val cell = (size.width - pad * 2f) / n
-                    // Boxes
-                    for (r in 0 until n) for (c in 0 until n) {
-                        val owner = open.boxes[r * n + c]
-                        if (owner.isNotEmpty()) {
-                            val col = PLAYER_COLORS[owner] ?: Orange
-                            drawRect(col.copy(alpha = 0.38f), Offset(pad + c * cell, pad + r * cell), Size(cell, cell))
-                        }
-                    }
-                    // Grid guide edges
-                    for (r in 0..n) for (c in 0 until n) {
-                        val owner = open.h[r * n + c]
-                        val col = if (owner.isEmpty()) Paper.copy(alpha = 0.14f) else (PLAYER_COLORS[owner] ?: Orange)
-                        drawLine(
-                            col,
-                            Offset(pad + c * cell, pad + r * cell),
-                            Offset(pad + (c + 1) * cell, pad + r * cell),
-                            strokeWidth = if (owner.isEmpty()) 2.dp.toPx() else 5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                    for (r in 0 until n) for (c in 0..n) {
-                        val owner = open.v[r * (n + 1) + c]
-                        val col = if (owner.isEmpty()) Paper.copy(alpha = 0.14f) else (PLAYER_COLORS[owner] ?: Orange)
-                        drawLine(
-                            col,
-                            Offset(pad + c * cell, pad + r * cell),
-                            Offset(pad + c * cell, pad + (r + 1) * cell),
-                            strokeWidth = if (owner.isEmpty()) 2.dp.toPx() else 5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                    // Live hover preview (own drag or opponent RTDB hover)
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
-                    fun drawPreviewEdge(isH: Boolean, idx: Int, col: Color) {
-                        if (isH && idx in open.h.indices && open.h[idx].isEmpty()) {
-                            val r = idx / n
-                            val c = idx % n
-                            drawLine(
-                                col,
-                                Offset(pad + c * cell, pad + r * cell),
-                                Offset(pad + (c + 1) * cell, pad + r * cell),
-                                strokeWidth = 6.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                pathEffect = dash,
-                            )
-                        } else if (!isH && idx in open.v.indices && open.v[idx].isEmpty()) {
-                            val r = idx / (n + 1)
-                            val c = idx % (n + 1)
-                            drawLine(
-                                col,
-                                Offset(pad + c * cell, pad + r * cell),
-                                Offset(pad + c * cell, pad + (r + 1) * cell),
-                                strokeWidth = 6.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                pathEffect = dash,
-                            )
-                        }
-                    }
-                    localHover?.let { (isH, idx) ->
-                        val col = (PLAYER_COLORS[if (isLocal) cur else who] ?: Orange).copy(alpha = 0.85f)
-                        drawPreviewEdge(isH, idx, col)
-                    }
-                    if (showRemoteHover) {
-                        remoteHover?.let { rh ->
-                            val col = (PLAYER_COLORS[rh.by] ?: Mint).copy(alpha = 0.72f)
-                            drawPreviewEdge(rh.isH, rh.idx, col)
-                        }
-                    }
-                    // Dots
-                    for (r in 0..n) for (c in 0..n) {
-                        drawCircle(Paper, radius = 4.5.dp.toPx(), center = Offset(pad + c * cell, pad + r * cell))
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                if (isPlayer) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    BrandPill("RESUME", fill = Brand.Orange, ink = Brand.Black) { menuOpen = false }
+                    if (isPlayer) {
                         val needed = open.neededDeleteVotes()
                         val myVote = who in open.deleteVotes
-                        Pill(
-                            if (isLocal) "DELETE" else if (myVote) "UNDO DELETE (${open.deleteVotes.size}/$needed)" else "VOTE DELETE (${open.deleteVotes.size}/$needed)",
-                            Paper, Black,
+                        BrandPill(
+                            label = if (isLocal) "DELETE" else if (myVote) "UNDO (${open.deleteVotes.size}/$needed)" else "DELETE (${open.deleteVotes.size}/$needed)",
+                            fill = Brand.Black,
+                            ink = Brand.White,
                         ) {
                             if (isLocal) {
                                 localGames = localGames.filter { it.id != open.id }
@@ -547,33 +386,206 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
                                     saveGame(open.copy(deleteVotes = next, updatedAt = System.currentTimeMillis()))
                                 }
                             }
+                            menuOpen = false
                         }
-                        if (!isLocal && canOnline) {
-                            open.players.filter { it != who }.forEach { friend ->
-                                Box(
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(Panel)
-                                        .border(1.dp, Mint.copy(alpha = 0.4f), CircleShape)
-                                        .press("db_ch_$friend") { Live.sendChallenge(friend, "Dots & Boxes", open.id) }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                ) {
-                                    BasicText("PING $friend", style = geo(700, 9.sp, Mint, tracking = 0.6.sp))
+                    }
+                    BrandPill("LOBBY", fill = Brand.Black, ink = Brand.White) { activeId = null }
+                    BrandPill("BACK", fill = DbSecondaryPill, ink = Brand.White) { onBack() }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+
+            // Flat scores straight on the ground (no rounded tiles, no borders)
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                open.players.forEach { p ->
+                    val col = PLAYER_COLORS[p] ?: Brand.Orange
+                    val active = p == cur && open.status == "active"
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(col))
+                            Spacer(Modifier.width(6.dp))
+                            BasicText(
+                                p,
+                                style = brandType(900, 14.sp, if (active) Brand.Orange else Brand.White),
+                            )
+                        }
+                        BasicText(
+                            "${sc[p] ?: 0}",
+                            style = brandType(900, 26.sp, if (active) Brand.Orange else Brand.White),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            BasicText(
+                if (isLocal || cur == who) "Tap or drag to preview a line, release to place."
+                else "Opponent preview appears as a dashed line.",
+                style = brandType(500, 13.sp, DbMutedInk),
+            )
+            Spacer(Modifier.weight(1f))
+            Canvas(
+                Modifier.fillMaxWidth().aspectRatio(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brand.Charcoal)
+                    .pointerInput(open.id, open.h, open.v, open.turn, open.status) {
+                        if (open.status != "active") return@pointerInput
+                        val actor = if (isLocal) cur else who
+                        if (!isLocal && cur != who) return@pointerInput
+                        detectDragGestures(
+                            onDragStart = { pos ->
+                                val edge = findNearestDbEdge(pos, size.width.toFloat(), open)
+                                localHover = edge
+                                if (!isLocal && canOnline && edge != null) {
+                                    Live.publishDotsHover(open.id, edge.first, edge.second)
                                 }
+                            },
+                            onDragEnd = {
+                                val edge = localHover
+                                localHover = null
+                                if (!isLocal && canOnline) Live.clearDotsHover(open.id)
+                                if (edge != null) {
+                                    haptic.performHapticFeedback(Hx.tick)
+                                    saveGame(applyDbMove(open, edge.first, edge.second, actor))
+                                }
+                            },
+                            onDragCancel = {
+                                localHover = null
+                                if (!isLocal && canOnline) Live.clearDotsHover(open.id)
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val edge = findNearestDbEdge(change.position, size.width.toFloat(), open)
+                                if (edge != localHover) {
+                                    localHover = edge
+                                    if (!isLocal && canOnline) {
+                                        if (edge != null) Live.publishDotsHover(open.id, edge.first, edge.second)
+                                        else Live.clearDotsHover(open.id)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(open.id, open.h, open.v, open.turn, open.status) {
+                        if (open.status != "active") return@pointerInput
+                        val actor = if (isLocal) cur else who
+                        if (!isLocal && cur != who) return@pointerInput
+                        detectTapGestures { pos ->
+                            val edge = findNearestDbEdge(pos, size.width.toFloat(), open)
+                            if (edge != null) {
+                                haptic.performHapticFeedback(Hx.tick)
+                                if (!isLocal && canOnline) Live.clearDotsHover(open.id)
+                                saveGame(applyDbMove(open, edge.first, edge.second, actor))
+                            }
+                        }
+                    },
+            ) {
+                val pad = size.width * 0.09f
+                val cell = (size.width - pad * 2f) / n
+                // Boxes (board art keeps player colors)
+                for (r in 0 until n) for (c in 0 until n) {
+                    val owner = open.boxes[r * n + c]
+                    if (owner.isNotEmpty()) {
+                        val col = PLAYER_COLORS[owner] ?: Brand.Orange
+                        drawRect(col.copy(alpha = 0.42f), Offset(pad + c * cell, pad + r * cell), Size(cell, cell))
+                    }
+                }
+                // Grid guide edges
+                for (r in 0..n) for (c in 0 until n) {
+                    val owner = open.h[r * n + c]
+                    val col = if (owner.isEmpty()) Brand.Black else (PLAYER_COLORS[owner] ?: Brand.Orange)
+                    drawLine(
+                        col,
+                        Offset(pad + c * cell, pad + r * cell),
+                        Offset(pad + (c + 1) * cell, pad + r * cell),
+                        strokeWidth = if (owner.isEmpty()) 2.dp.toPx() else 5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                for (r in 0 until n) for (c in 0..n) {
+                    val owner = open.v[r * (n + 1) + c]
+                    val col = if (owner.isEmpty()) Brand.Black else (PLAYER_COLORS[owner] ?: Brand.Orange)
+                    drawLine(
+                        col,
+                        Offset(pad + c * cell, pad + r * cell),
+                        Offset(pad + c * cell, pad + (r + 1) * cell),
+                        strokeWidth = if (owner.isEmpty()) 2.dp.toPx() else 5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                // Live hover preview (own drag or opponent RTDB hover)
+                val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                fun drawPreviewEdge(isH: Boolean, idx: Int, col: Color) {
+                    if (isH && idx in open.h.indices && open.h[idx].isEmpty()) {
+                        val r = idx / n
+                        val c = idx % n
+                        drawLine(
+                            col,
+                            Offset(pad + c * cell, pad + r * cell),
+                            Offset(pad + (c + 1) * cell, pad + r * cell),
+                            strokeWidth = 6.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            pathEffect = dash,
+                        )
+                    } else if (!isH && idx in open.v.indices && open.v[idx].isEmpty()) {
+                        val r = idx / (n + 1)
+                        val c = idx % (n + 1)
+                        drawLine(
+                            col,
+                            Offset(pad + c * cell, pad + r * cell),
+                            Offset(pad + c * cell, pad + (r + 1) * cell),
+                            strokeWidth = 6.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            pathEffect = dash,
+                        )
+                    }
+                }
+                localHover?.let { (isH, idx) ->
+                    val col = PLAYER_COLORS[if (isLocal) cur else who] ?: Brand.Orange
+                    drawPreviewEdge(isH, idx, col)
+                }
+                if (showRemoteHover) {
+                    remoteHover?.let { rh ->
+                        val col = PLAYER_COLORS[rh.by] ?: Brand.Orange
+                        drawPreviewEdge(rh.isH, rh.idx, col)
+                    }
+                }
+                // Dots
+                for (r in 0..n) for (c in 0..n) {
+                    drawCircle(Brand.White, radius = 4.5.dp.toPx(), center = Offset(pad + c * cell, pad + r * cell))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (open.status == "done" || (isPlayer && !isLocal && canOnline)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (open.status == "done") {
+                        BrandPill("LOBBY", fill = Brand.Orange, ink = Brand.Black) { activeId = null }
+                    }
+                    if (isPlayer && !isLocal && canOnline) {
+                        open.players.filter { it != who }.forEach { friend ->
+                            BrandPill("PING $friend", fill = DbSecondaryPill, ink = Brand.White) {
+                                Live.sendChallenge(friend, "Dots & Boxes", open.id)
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(80.dp))
             }
+            Spacer(Modifier.height(52.dp))
         }
-        if (open != null && !open.id.startsWith("local_") && canOnline) {
+        if (!open.id.startsWith("local_") && canOnline) {
             LiveReactionsHost(
                 roomKey = "dots_${open.id}",
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(end = 14.dp, bottom = 14.dp)
+                    .padding(end = 24.dp, bottom = 14.dp)
                     .widthIn(max = 260.dp),
             )
         }

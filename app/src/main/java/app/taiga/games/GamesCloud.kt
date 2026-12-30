@@ -190,6 +190,10 @@ object GamesCloud {
     const val COL_BATTLESHIP = "battleship"
     const val COL_MINESWEEPER = "minesweeper"
     const val COL_MANCALA = "mancala"
+    const val COL_BLACKJACK = "blackjack"
+    const val COL_HIGH_LOW = "highlow"
+    const val COL_BSHIP_TOUR = "bship_tour"
+    const val COL_CHAIN_TOUR = "chain_tour"
 }
 
 /**

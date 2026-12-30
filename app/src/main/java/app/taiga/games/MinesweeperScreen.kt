@@ -5,7 +5,6 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +19,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -48,6 +49,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
@@ -63,6 +66,7 @@ import kotlin.random.Random
 private const val COL_MINESWEEPER = "minesweeper"
 private const val PREFS_MINESWEEPER = "taiga_minesweeper_bests"
 
+// Board game-art colours (strictly scoped to the canvas grid).
 private val HazardYellow = Color(0xFFFFD60A)
 private val BrightMint = Color(0xFF28E09B)
 private val TileClosed = Color(0xFF1A1A1E)
@@ -71,16 +75,17 @@ private val TileOpen = Color(0xFF0B0B0D)
 private val TileOpenBorder = Color(0xFF1D1D22)
 private val TileMineBg = Color(0xFF1C1010)
 private val WrongRed = Color(0xFFFF2D55)
+private val BoardSurface = Color(0xFF101012)
 
 private fun numberColor(n: Int): Color = when (n) {
-    1 -> Color(0xFF38BDF8) // electric blue
-    2 -> BrightMint        // mint
-    3 -> Orange            // signal orange-red
-    4 -> Color(0xFF818CF8) // indigo
-    5 -> Color(0xFFFB7185) // crimson rose
-    6 -> Color(0xFF14D9C4) // teal
-    7 -> Paper             // paper white
-    else -> Stone          // stone grey
+    1 -> Color(0xFF38BDF8)
+    2 -> BrightMint
+    3 -> Brand.Orange
+    4 -> Color(0xFF818CF8)
+    5 -> Color(0xFFFB7185)
+    6 -> Color(0xFF14D9C4)
+    7 -> Brand.White
+    else -> Color(0xFFA0A0A8)
 }
 
 private enum class MinesView { LOBBY, PLAY }
@@ -146,17 +151,25 @@ private fun DrawScope.drawMineGlyph(center: Offset, radius: Float, bodyColor: Co
         )
     }
     drawCircle(color = bodyColor, radius = radius * 0.86f, center = center)
-    drawCircle(color = coreColor, radius = radius * 0.28f, center = Offset(center.x - radius * 0.22f, center.y - radius * 0.22f))
+    drawCircle(
+        color = coreColor,
+        radius = radius * 0.28f,
+        center = Offset(center.x - radius * 0.22f, center.y - radius * 0.22f),
+    )
 }
 
-private fun DrawScope.drawFlagGlyph(origin: Offset, tileSize: Float, color: Color) {
+private fun DrawScope.drawFlagGlyph(
+    origin: Offset,
+    tileSize: Float,
+    color: Color,
+    mastColor: Color = Brand.White,
+) {
     val cx = origin.x + tileSize * 0.5f
     val top = origin.y + tileSize * 0.20f
     val bottom = origin.y + tileSize * 0.80f
     val poleX = cx - tileSize * 0.14f
     val strokeW = (tileSize * 0.08f).coerceAtLeast(1.8f)
 
-    // Sharp Swiss pennant triangle
     val pennant = Path().apply {
         moveTo(poleX, top)
         lineTo(poleX + tileSize * 0.40f, top + tileSize * 0.18f)
@@ -164,11 +177,9 @@ private fun DrawScope.drawFlagGlyph(origin: Offset, tileSize: Float, color: Colo
         close()
     }
     drawPath(pennant, color = color)
-    // Mast
-    drawLine(Paper, Offset(poleX, top), Offset(poleX, bottom - tileSize * 0.06f), strokeWidth = strokeW)
-    // Flat brutalist base bar
+    drawLine(mastColor, Offset(poleX, top), Offset(poleX, bottom - tileSize * 0.06f), strokeWidth = strokeW)
     drawRect(
-        color = Paper,
+        color = mastColor,
         topLeft = Offset(poleX - tileSize * 0.14f, bottom - tileSize * 0.08f),
         size = Size(tileSize * 0.42f, strokeW * 1.15f),
     )
@@ -188,6 +199,8 @@ fun MinesweeperScreen(
 
     val dayKey = remember { LocalDate.now().toString() }
     var view by remember { mutableStateOf(MinesView.LOBBY) }
+    var showLeaderboard by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     var difficulty by remember { mutableStateOf(MinesweeperEngine.Difficulty.EASY) }
     var dailyMode by remember { mutableStateOf(true) }
     var flagMode by remember { mutableStateOf(false) }
@@ -213,7 +226,14 @@ fun MinesweeperScreen(
     var localBestVersion by remember { mutableLongStateOf(0L) }
 
     BackHandler {
-        if (view == MinesView.PLAY) view = MinesView.LOBBY else onBack()
+        when {
+            view == MinesView.PLAY -> {
+                menuOpen = false
+                view = MinesView.LOBBY
+            }
+            showLeaderboard -> showLeaderboard = false
+            else -> onBack()
+        }
     }
 
     // Listen to Firestore collection "minesweeper" for Daily Duel leaderboard
@@ -231,6 +251,7 @@ fun MinesweeperScreen(
         difficulty = targetDiff
         dailyMode = isDaily
         flagMode = false
+        menuOpen = false
         elapsedMs = 0L
         startElapsedMs = 0L
         newBestFlag = false
@@ -301,7 +322,7 @@ fun MinesweeperScreen(
             submitStatus = "PB ${MinesweeperEngine.formatShortTime(prevRemote)}"
             return
         }
-        submitStatus = "SAVING…"
+        submitStatus = "SAVING"
         val payload = mapOf<String, Any>(
             "day" to dayKey,
             "size" to diff.name,
@@ -314,7 +335,7 @@ fun MinesweeperScreen(
             "at" to System.currentTimeMillis(),
         )
         GamesCloud.setDocument(COL_MINESWEEPER, docId, payload) { err ->
-            submitStatus = if (err == null) "RANKED ✓" else "OFFLINE"
+            submitStatus = if (err == null) "RANKED" else "OFFLINE"
         }
     }
 
@@ -423,260 +444,176 @@ fun MinesweeperScreen(
     if (view == MinesView.LOBBY) {
         val seedPreview = MinesweeperEngine.dateSeed(dayKey, difficulty)
         val badge = MinesweeperEngine.seedBadge(seedPreview)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(Color(0xFF000000))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // Brutalist full-bleed header slab
+
+        if (showLeaderboard) {
             Column(
                 Modifier
-                    .fillMaxWidth()
-                    .background(HazardYellow)
-                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                    .fillMaxSize()
+                    .background(Brand.Charcoal)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicText("DAILY SEED #$badge · $dayKey", style = geo(700, 10.sp, Black, tracking = 0.9.sp))
-                    BasicText(
-                        "BACK",
-                        Modifier
-                            .background(Black)
-                            .press("ms_back", onBack)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = geo(700, 10.sp, HazardYellow, tracking = 1.sp),
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Column {
-                        BasicText("MINE", style = sans(900, 54.sp, Black, tracking = (-2.6).sp, line = 46.sp))
-                        BasicText("SWEEPER", style = sans(900, 54.sp, Black, tracking = (-2.6).sp, line = 46.sp))
-                    }
-                    Canvas(Modifier.size(62.dp)) {
-                        drawMineGlyph(
-                            center = Offset(size.width / 2f, size.height / 2f),
-                            radius = size.minDimension * 0.30f,
-                            bodyColor = Black,
-                            coreColor = Orange,
-                        )
-                    }
-                }
-            }
+                BasicText("Daily duel", style = brandType(900, 36.sp, Brand.White), maxLines = 1)
+                BasicText(
+                    "Seed #$badge · $dayKey · ${difficulty.label} · ${difficulty.mines} mines",
+                    Modifier.padding(top = 4.dp),
+                    style = brandType(500, 14.sp, Brand.White),
+                    maxLines = 1,
+                )
 
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                // Mode switch: DAILY DUEL vs CLASSIC
-                BasicText("MODE", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(if (dailyMode) Orange else Panel)
-                            .border(1.dp, if (dailyMode) Orange else Paper.copy(alpha = 0.16f))
-                            .press("ms_mode_daily") { dailyMode = true }
-                            .padding(vertical = 14.dp, horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            BasicText("DAILY DUEL", style = sans(900, 13.sp, if (dailyMode) Black else Paper, tracking = 0.5.sp))
-                            BasicText("SAME SEED · RANKED", style = geo(700, 8.sp, if (dailyMode) Black.copy(alpha = 0.72f) else Mute, tracking = 0.6.sp))
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(if (!dailyMode) Paper else Panel)
-                            .border(1.dp, if (!dailyMode) Paper else Paper.copy(alpha = 0.16f))
-                            .press("ms_mode_classic") { dailyMode = false }
-                            .padding(vertical = 14.dp, horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            BasicText("CLASSIC", style = sans(900, 13.sp, if (!dailyMode) Black else Paper, tracking = 0.5.sp))
-                            BasicText("RANDOM · UNLIMITED", style = geo(700, 8.sp, if (!dailyMode) Black.copy(alpha = 0.7f) else Mute, tracking = 0.6.sp))
-                        }
-                    }
-                }
-
-                // Difficulty selector slabs
-                BasicText("BOARD SIZE", style = geo(700, 10.sp, Mute, tracking = 1.2.sp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     MinesweeperEngine.Difficulty.entries.forEach { d ->
                         val on = d == difficulty
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .background(if (on) BrightMint else Panel)
-                                .border(1.dp, if (on) BrightMint else Paper.copy(alpha = 0.16f))
-                                .press("ms_sz_${d.name}") { difficulty = d }
-                                .padding(vertical = 12.dp, horizontal = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                BasicText(d.name, style = sans(900, 14.sp, if (on) Black else Paper, tracking = 0.4.sp))
-                                BasicText(d.label, style = geo(700, 10.sp, if (on) Black.copy(alpha = 0.85f) else Mute))
-                                BasicText("${d.mines} MINES", style = geo(700, 8.sp, if (on) Black.copy(alpha = 0.7f) else Orange))
-                            }
-                        }
+                        BrandPill(
+                            label = d.name,
+                            fill = if (on) Brand.Orange else Brand.Black,
+                            ink = if (on) Brand.Black else Brand.White,
+                        ) { difficulty = d }
                     }
                 }
 
-                // Personal best strip
                 if (selectedLocalBest > 0L) {
                     Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Panel)
-                            .border(1.dp, Paper.copy(alpha = 0.12f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().padding(top = 16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BasicText(
-                            if (dailyMode) "YOUR BEST TODAY (${difficulty.name})" else "YOUR CLASSIC PB (${difficulty.name})",
-                            style = geo(700, 9.sp, Mute, tracking = 0.8.sp),
-                        )
+                        BasicText("Your best", style = brandType(700, 13.sp, Brand.White))
                         BasicText(
                             MinesweeperEngine.formatShortTime(selectedLocalBest),
-                            style = sans(900, 15.sp, BrightMint).copy(fontFeatureSettings = "tnum"),
+                            style = brandType(900, 22.sp, Brand.Orange).copy(fontFeatureSettings = "tnum"),
                         )
                     }
                 }
 
-                // Big Play CTA
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(if (dailyMode) HazardYellow else BrightMint)
-                        .press("ms_play") {
-                            resetBoard(difficulty, dailyMode)
-                            view = MinesView.PLAY
-                        }
-                        .padding(vertical = 18.dp),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    BasicText(
-                        if (dailyMode) "RACE TODAY'S BOARD ↗" else "START ${difficulty.name} BOARD ↗",
-                        style = sans(900, 15.sp, Black, tracking = 0.6.sp),
-                    )
-                }
-
-                if (!onlineReady) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Panel)
-                            .border(1.dp, Orange.copy(alpha = 0.5f))
-                            .press("ms_auth") { onRequestAuth() }
-                            .padding(vertical = 12.dp, horizontal = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("SIGN IN FOR DAILY LEADERBOARD ↗", style = geo(700, 10.sp, Orange, tracking = 0.9.sp))
-                    }
-                }
-
-                // Daily Duel Leaderboard
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicText(
-                        "DAILY DUEL · ${difficulty.name} (${todayBoardScores.size})",
-                        style = geo(700, 10.sp, Mute, tracking = 1.1.sp),
-                    )
-                    BasicText("FASTEST TIME", style = geo(700, 9.sp, HazardYellow, tracking = 0.8.sp))
-                }
-
-                if (todayBoardScores.isEmpty()) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Panel)
-                            .border(1.dp, Paper.copy(alpha = 0.12f))
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    if (todayBoardScores.isEmpty()) {
                         BasicText(
-                            if (onlineReady) "NO CLEARS YET TODAY — SET THE MARK" else "PLAY TODAY'S SEED #$badge OFFLINE OR SIGN IN",
-                            style = geo(700, 9.sp, Mute, tracking = 0.8.sp),
+                            if (onlineReady) "No clears yet today. Set the mark." else "Sign in to rank on today's seed.",
+                            style = brandType(500, 14.sp, Brand.White),
                         )
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        todayBoardScores.take(8).forEachIndexed { idx, entry ->
+                    } else {
+                        todayBoardScores.take(12).forEachIndexed { idx, entry ->
                             val isMe = entry.who == who
-                            val accent = when (idx) {
-                                0 -> HazardYellow
-                                1 -> Paper
-                                2 -> Peach
-                                else -> inkOf(entry.who)
-                            }
+                            val ink = if (idx == 0 || isMe) Brand.Orange else Brand.White
                             Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .background(if (isMe) Color(0xFF1E1E16) else Panel)
-                                    .border(1.dp, if (isMe) HazardYellow.copy(alpha = 0.65f) else Paper.copy(alpha = 0.1f))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        Modifier
-                                            .width(28.dp)
-                                            .background(if (idx == 0) HazardYellow else Black)
-                                            .border(1.dp, accent.copy(alpha = 0.5f))
-                                            .padding(vertical = 3.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        BasicText("#${idx + 1}", style = geo(700, 9.sp, if (idx == 0) Black else accent))
-                                    }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BasicText("#${idx + 1}", style = brandType(900, 14.sp, ink))
                                     Column {
                                         BasicText(
                                             PLAYER_NAMES[entry.who] ?: entry.who,
-                                            style = sans(800, 13.sp, if (isMe) HazardYellow else inkOf(entry.who)),
+                                            style = brandType(900, 14.sp, ink),
+                                            maxLines = 1,
                                         )
-                                        BasicText("${entry.moves} MOVES", style = geo(700, 8.sp, Mute))
+                                        BasicText(
+                                            "${entry.moves} moves",
+                                            style = brandType(500, 13.sp, Brand.White),
+                                        )
                                     }
                                 }
                                 BasicText(
                                     MinesweeperEngine.formatShortTime(entry.timeMs),
-                                    style = sans(900, 15.sp, if (idx == 0) HazardYellow else Paper).copy(fontFeatureSettings = "tnum"),
+                                    style = brandType(900, 22.sp, ink).copy(fontFeatureSettings = "tnum"),
                                 )
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(12.dp))
+                    BasicText("How to play", style = brandType(900, 14.sp, Brand.Orange))
+                    BasicText("First tap opens a safe 3×3 pocket.", style = brandType(500, 14.sp, Brand.White))
+                    BasicText("Long-press or tap Flag to mark mines.", style = brandType(500, 14.sp, Brand.White))
+                    BasicText("Tap a satisfied number to chord neighbors.", style = brandType(500, 14.sp, Brand.White))
+                    BasicText("Daily Duel gives everyone the same seed.", style = brandType(500, 14.sp, Brand.White))
                 }
 
-                // Concise rules card
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Panel)
-                        .border(1.dp, Paper.copy(alpha = 0.10f))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BasicText("HOW TO PLAY", style = geo(700, 9.sp, Paper, tracking = 1.sp))
-                    BasicText("• First tap always opens a safe 3×3 pocket.", style = sans(500, 12.sp, Mute))
-                    BasicText("• Long-press (or switch to FLAG) to mark mines.", style = sans(500, 12.sp, Mute))
-                    BasicText("• Tap a satisfied number tile to chord-reveal neighbors.", style = sans(500, 12.sp, Mute))
-                    BasicText("• Daily Duel gives every friend the exact same YYYY-MM-DD seed.", style = sans(500, 12.sp, Mute))
+                    Box(
+                        Modifier
+                            .size(68.dp)
+                            .press("ms_lb_back") { showLeaderboard = false }
+                            .semantics { contentDescription = "Back" },
+                    ) {
+                        ArrowGlyph(68.dp, Brand.White, forward = false)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!onlineReady) {
+                            BrandPill("Sign in", fill = Brand.Black, ink = Brand.White) { onRequestAuth() }
+                        }
+                        BrandPill("Play", fill = Brand.Orange, ink = Brand.Black) {
+                            showLeaderboard = false
+                            resetBoard(difficulty, dailyMode)
+                            view = MinesView.PLAY
+                        }
+                    }
                 }
+                FitText("MINESWEEPER", Brand.White, Modifier.fillMaxWidth().padding(top = 8.dp), maxSize = 64.sp)
             }
+            return
         }
+
+        val pbNote = if (selectedLocalBest > 0L) " · PB ${MinesweeperEngine.formatShortTime(selectedLocalBest)}" else ""
+        val posterNote = if (dailyMode) {
+            "Seed #$badge · $dayKey$pbNote"
+        } else {
+            "${difficulty.label} · ${difficulty.mines} mines$pbNote"
+        }
+        val launch = {
+            resetBoard(difficulty, dailyMode)
+            view = MinesView.PLAY
+        }
+
+        SetupPoster(
+            who = who,
+            word = "MINESWEEPER",
+            players = listOf(Choice("CLOCK", true) {}),
+            modes = listOf(
+                Choice("Easy", !dailyMode && difficulty == MinesweeperEngine.Difficulty.EASY) {
+                    dailyMode = false
+                    difficulty = MinesweeperEngine.Difficulty.EASY
+                },
+                Choice("Med", !dailyMode && difficulty == MinesweeperEngine.Difficulty.MED) {
+                    dailyMode = false
+                    difficulty = MinesweeperEngine.Difficulty.MED
+                },
+                Choice("Daily Duel", dailyMode) { dailyMode = true },
+                Choice("Hard", !dailyMode && difficulty == MinesweeperEngine.Difficulty.HARD) {
+                    dailyMode = false
+                    difficulty = MinesweeperEngine.Difficulty.HARD
+                },
+            ),
+            settings = if (dailyMode) {
+                MinesweeperEngine.Difficulty.entries.map { d ->
+                    Choice(d.name, d == difficulty) { difficulty = d }
+                }
+            } else {
+                emptyList()
+            },
+            onBack = onBack,
+            offline = if (!dailyMode) launch else null,
+            online = if (dailyMode) launch else null,
+            note = posterNote,
+            look = CharcoalLook,
+            action = "Leaderboard" to { showLeaderboard = true },
+        )
         return
     }
 
@@ -685,18 +622,11 @@ fun MinesweeperScreen(
     val isLost = cur.status == MinesweeperEngine.GameStatus.LOST
     val isWon = cur.status == MinesweeperEngine.GameStatus.WON
     val isReady = cur.status == MinesweeperEngine.GameStatus.READY
-    val borderAccent = when {
-        isLost -> Orange
-        isWon -> BrightMint
-        flagMode -> Orange
-        cur.isDaily -> HazardYellow
-        else -> Paper.copy(alpha = 0.35f)
-    }
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF050506))
+            .background(Brand.Black)
             .graphicsLayer {
                 translationX = sin(clock * 74f) * shakePx
                 translationY = cos(clock * 58f) * shakePx * 0.72f
@@ -707,75 +637,28 @@ fun MinesweeperScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 24.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Top Header Bar
+            // Bare telemetry row directly on the ground — no title, no nav arrows, no tiles.
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Bottom,
             ) {
-                BasicText(
-                    "LOBBY",
-                    Modifier
-                        .background(Panel)
-                        .border(1.dp, Paper.copy(alpha = 0.22f))
-                        .press("ms_to_lobby") { view = MinesView.LOBBY }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = geo(700, 9.sp, Paper, tracking = 1.sp),
-                )
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    BasicText(
-                        if (cur.isDaily) "DAILY DUEL · ${cur.difficulty.name}" else "CLASSIC · ${cur.difficulty.name}",
-                        style = sans(900, 12.sp, if (cur.isDaily) HazardYellow else Paper, tracking = 0.8.sp),
-                    )
-                    val sBadge = MinesweeperEngine.seedBadge(cur.seed ?: 0L)
-                    BasicText(
-                        if (cur.isDaily) "${cur.dayKey} · #$sBadge" else "${cur.difficulty.label} · ${cur.difficulty.mines} MINES",
-                        style = geo(700, 8.sp, Mute, tracking = 0.6.sp),
-                    )
-                }
-                BasicText(
-                    if (cur.isDaily) "RETRY" else "NEW",
-                    Modifier
-                        .background(if (isLost || isWon) HazardYellow else Panel)
-                        .border(1.dp, if (isLost || isWon) HazardYellow else Paper.copy(alpha = 0.22f))
-                        .press("ms_reset") {
-                            haptic.performHapticFeedback(Hx.tick)
-                            resetBoard(cur.difficulty, cur.isDaily)
-                        }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = geo(700, 9.sp, if (isLost || isWon) Black else Paper, tracking = 1.sp),
-                )
-            }
-
-            // Telemetry Strip: Remaining Mines | Live Millisecond Stopwatch | Progress / Best
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Remaining Mines
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .background(Panel)
-                        .border(1.dp, if (cur.remainingMines == 0) BrightMint else Orange.copy(alpha = 0.6f))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    BasicText("MINES", style = geo(700, 8.sp, Mute, tracking = 1.sp))
+                Column {
+                    BasicText("MINES", style = brandType(700, 13.sp, Brand.White))
                     BasicText(
                         cur.remainingMines.toString().padStart(2, '0'),
-                        style = sans(900, 20.sp, if (cur.remainingMines == 0) BrightMint else Orange).copy(fontFeatureSettings = "tnum"),
+                        style = brandType(
+                            900,
+                            26.sp,
+                            if (cur.remainingMines == 0) Brand.White else Brand.Orange,
+                        ).copy(fontFeatureSettings = "tnum"),
                     )
                 }
 
-                // Live Millisecond Stopwatch
-                Column(
-                    Modifier
-                        .weight(1.7f)
-                        .background(Panel)
-                        .border(1.dp, borderAccent.copy(alpha = 0.85f))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     BasicText(
                         when {
                             isWon -> "CLEARED"
@@ -783,50 +666,40 @@ fun MinesweeperScreen(
                             isReady -> "READY"
                             else -> "TIME"
                         },
-                        style = geo(
+                        style = brandType(
                             700,
-                            8.sp,
-                            when {
-                                isWon -> BrightMint
-                                isLost -> Orange
-                                isReady -> HazardYellow
-                                else -> Mute
-                            },
-                            tracking = 1.2.sp,
+                            13.sp,
+                            if (isWon || isLost || isReady) Brand.Orange else Brand.White,
                         ),
                     )
                     BasicText(
                         MinesweeperEngine.formatClock(elapsedMs),
-                        style = sans(900, 20.sp, if (isWon) BrightMint else Paper).copy(fontFeatureSettings = "tnum"),
+                        style = brandType(
+                            900,
+                            26.sp,
+                            if (isWon) Brand.Orange else Brand.White,
+                        ).copy(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                     )
                 }
 
-                // Progress / Safe Count
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .background(Panel)
-                        .border(1.dp, Paper.copy(alpha = 0.16f))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.End,
-                ) {
-                    BasicText("SAFE", style = geo(700, 8.sp, Mute, tracking = 1.sp))
+                Column(horizontalAlignment = Alignment.End) {
+                    BasicText("SAFE", style = brandType(700, 13.sp, Brand.White))
                     BasicText(
                         "${cur.revealedCount}/${cur.difficulty.safeCount}",
-                        style = sans(900, 16.sp, Paper).copy(fontFeatureSettings = "tnum"),
+                        style = brandType(900, 22.sp, Brand.White).copy(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                     )
                 }
             }
 
-            // Board Area — dynamically scaled to fit 100% of any grid with zero scroll/clip
+            // Board Area — game art with rounded corners, scaled to fit without scroll or clip.
             BoxWithConstraints(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(Color(0xFF0A0A0C))
-                    .border(2.dp, borderAccent)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(BoardSurface)
                     .padding(6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -852,7 +725,7 @@ fun MinesweeperScreen(
                     (1..8).associateWith { n ->
                         textMeasurer.measure(
                             text = n.toString(),
-                            style = sans(900, numberFontSize, numberColor(n)),
+                            style = brandType(900, numberFontSize, numberColor(n)),
                         )
                     }
                 }
@@ -903,7 +776,6 @@ fun MinesweeperScreen(
                                     topLeft = pos,
                                     size = sz,
                                 )
-                                // Crisp brutalist bevel highlight on unrevealed tiles
                                 val edgeCol = if (isStart) BrightMint else TileClosedEdge
                                 drawLine(edgeCol, pos, Offset(left + tilePx, top), strokeWidth = if (isStart) 2.5f else 1.5f)
                                 drawLine(edgeCol, pos, Offset(left, top + tilePx), strokeWidth = if (isStart) 2.5f else 1.5f)
@@ -921,7 +793,7 @@ fun MinesweeperScreen(
                                     )
                                 }
                                 if (cell.isFlagged) {
-                                    drawFlagGlyph(pos, tilePx, Orange)
+                                    drawFlagGlyph(pos, tilePx, Brand.Orange)
                                     if (cell.isWrongFlag) {
                                         val pad = tilePx * 0.16f
                                         drawLine(WrongRed, Offset(left + pad, top + pad), Offset(left + tilePx - pad, top + tilePx - pad), strokeWidth = 3.5f)
@@ -931,7 +803,7 @@ fun MinesweeperScreen(
                             } else {
                                 val justRevealed = recentRevealAlpha > 0.02f && (x to y) in recentRevealSet
                                 val bgCol = when {
-                                    cell.isDetonated -> Orange
+                                    cell.isDetonated -> Brand.Orange
                                     cell.isMine -> TileMineBg
                                     justRevealed -> Color(0xFF192420)
                                     else -> TileOpen
@@ -947,8 +819,8 @@ fun MinesweeperScreen(
                                     drawMineGlyph(
                                         center = center,
                                         radius = tilePx * 0.25f,
-                                        bodyColor = if (cell.isDetonated) Black else Paper,
-                                        coreColor = if (cell.isDetonated) HazardYellow else Orange,
+                                        bodyColor = if (cell.isDetonated) Brand.Black else Brand.White,
+                                        coreColor = if (cell.isDetonated) HazardYellow else Brand.Orange,
                                     )
                                 } else if (cell.adjacent > 0) {
                                     val chordReady = MinesweeperEngine.isChordReady(cur, x, y)
@@ -985,7 +857,7 @@ fun MinesweeperScreen(
                         val maxR = min(gridW, gridH) * 0.92f
                         val alpha = (1f - boomProgress).coerceIn(0f, 1f)
                         drawCircle(
-                            color = Orange.copy(alpha = alpha * 0.9f),
+                            color = Brand.Orange.copy(alpha = alpha * 0.9f),
                             radius = tilePx * 0.5f + boomProgress * maxR,
                             center = bc,
                             style = Stroke(width = (8f * alpha).coerceAtLeast(2f)),
@@ -997,7 +869,7 @@ fun MinesweeperScreen(
                             style = Stroke(width = (5f * alpha).coerceAtLeast(1.5f)),
                         )
                         drawCircle(
-                            color = Paper.copy(alpha = alpha * 0.6f),
+                            color = Brand.White.copy(alpha = alpha * 0.6f),
                             radius = boomProgress * maxR * 0.36f,
                             center = bc,
                             style = Stroke(width = 3f),
@@ -1024,18 +896,14 @@ fun MinesweeperScreen(
 
                 // Momentary orange impact flash on detonation
                 if (boomFlash > 0.01f) {
-                    Box(Modifier.fillMaxSize().background(Orange.copy(alpha = boomFlash * 0.35f)))
+                    Box(Modifier.fillMaxSize().background(Brand.Orange.copy(alpha = boomFlash * 0.35f)))
                 }
             }
 
-            // Win / Loss Result Slab
+            // Win / Loss readout directly on the ground
             if (isWon || isLost) {
                 Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Panel)
-                        .border(2.dp, if (isWon) BrightMint else Orange)
-                        .padding(12.dp),
+                    Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
@@ -1043,45 +911,40 @@ fun MinesweeperScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             BasicText(
-                                if (isWon) (if (newBestFlag) "CLEARED · NEW PB!" else "BOARD CLEARED!") else "MINE DETONATED",
-                                style = sans(900, 16.sp, if (isWon) BrightMint else Orange, tracking = 0.4.sp),
+                                if (isWon) (if (newBestFlag) "Cleared · New PB" else "Board cleared") else "Mine detonated",
+                                style = brandType(900, 22.sp, Brand.Orange),
+                                maxLines = 1,
                             )
                             BasicText(
-                                "${MinesweeperEngine.formatShortTime(elapsedMs)} · ${cur.moveCount} MOVES" +
+                                "${MinesweeperEngine.formatShortTime(elapsedMs)} · ${cur.moveCount} moves" +
                                     if (submitStatus.isNotBlank()) " · $submitStatus" else "",
-                                style = geo(700, 9.sp, Paper, tracking = 0.5.sp).copy(fontFeatureSettings = "tnum"),
+                                style = brandType(700, 13.sp, Brand.White).copy(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
                             )
                         }
                         if (isWon && cur.isDaily && !onlineReady) {
-                            BasicText(
-                                "SIGN IN",
-                                Modifier
-                                    .background(Orange)
-                                    .press("ms_res_auth") { onRequestAuth() }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                style = geo(700, 9.sp, Black),
-                            )
+                            BrandPill("Sign in", fill = Brand.White, ink = Brand.Black) { onRequestAuth() }
                         }
                     }
 
-                    // Compact top 3 for Daily Duel right on the victory slab
                     if (isWon && cur.isDaily && todayBoardScores.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             todayBoardScores.take(3).forEachIndexed { idx, entry ->
+                                val isMe = entry.who == who
                                 Row(
-                                    Modifier
-                                        .weight(1f)
-                                        .background(Black)
-                                        .border(1.dp, if (entry.who == who) HazardYellow else Paper.copy(alpha = 0.14f))
-                                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                                    Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    BasicText("#${idx + 1} ${entry.who}", style = geo(700, 8.sp, inkOf(entry.who)), maxLines = 1)
+                                    BasicText(
+                                        "#${idx + 1} ${PLAYER_NAMES[entry.who] ?: entry.who}",
+                                        style = brandType(700, 13.sp, if (isMe) Brand.Orange else Brand.White),
+                                        maxLines = 1,
+                                    )
                                     BasicText(
                                         MinesweeperEngine.formatShortTime(entry.timeMs),
-                                        style = geo(700, 8.sp, Paper).copy(fontFeatureSettings = "tnum"),
+                                        style = brandType(700, 13.sp, Brand.White).copy(fontFeatureSettings = "tnum"),
                                         maxLines = 1,
                                     )
                                 }
@@ -1089,86 +952,92 @@ fun MinesweeperScreen(
                         }
                     }
 
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .background(if (isWon) BrightMint else HazardYellow)
-                                .press("ms_again") { resetBoard(cur.difficulty, cur.isDaily) }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BasicText(
-                                if (cur.isDaily) "RACE SAME SEED" else "NEW BOARD",
-                                style = sans(900, 12.sp, Black, tracking = 0.6.sp),
-                            )
-                        }
-                        Box(
-                            Modifier
-                                .weight(0.7f)
-                                .background(Paper)
-                                .press("ms_done_lobby") { view = MinesView.LOBBY }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BasicText("LEADERBOARD", style = sans(900, 11.sp, Black, tracking = 0.5.sp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        BrandPill(
+                            label = if (cur.isDaily) "Race again" else "New board",
+                            fill = Brand.Orange,
+                            ink = Brand.Black,
+                        ) { resetBoard(cur.difficulty, cur.isDaily) }
+                        BrandPill("Leaderboard", fill = Brand.Charcoal, ink = Brand.White) {
+                            showLeaderboard = true
+                            view = MinesView.LOBBY
                         }
                     }
                 }
             } else {
-                // Ergonomic Bottom Action Bar: DIG / FLAG Toggle
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(if (!flagMode) Paper else Panel)
-                            .border(1.dp, if (!flagMode) Paper else Paper.copy(alpha = 0.2f))
-                            .press("ms_dig") {
-                                flagMode = false
-                                haptic.performHapticFeedback(Hx.tick)
-                            }
-                            .padding(vertical = 13.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText("DIG MODE", style = sans(900, 12.sp, if (!flagMode) Black else Paper, tracking = 0.8.sp))
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(if (flagMode) Orange else Panel)
-                            .border(1.dp, if (flagMode) Orange else Orange.copy(alpha = 0.45f))
-                            .press("ms_flag") {
-                                flagMode = true
-                                haptic.performHapticFeedback(Hx.tick)
-                            }
-                            .padding(vertical = 13.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Canvas(Modifier.size(14.dp)) {
-                                drawFlagGlyph(Offset.Zero, size.minDimension, if (flagMode) Black else Orange)
-                            }
-                            BasicText(
-                                "FLAG MODE",
-                                style = sans(900, 12.sp, if (flagMode) Black else Orange, tracking = 0.8.sp),
-                            )
-                        }
-                    }
-                }
-
-                // Subtle single-line hint
                 val hint = when {
-                    cur.isDaily && isReady -> "TAP THE MINT DOT TO OPEN TODAY'S 3×3 START POCKET"
-                    isReady -> "FIRST TAP IS ALWAYS SAFE · LONG-PRESS TO FLAG"
-                    myDailyEntry != null && cur.isDaily -> "TODAY'S PB: ${MinesweeperEngine.formatShortTime(myDailyEntry.timeMs)} · TAP # TO CHORD"
-                    else -> "LONG-PRESS TO FLAG · TAP SATISFIED # TO CHORD"
+                    cur.isDaily && isReady -> "Tap the green dot to open the safe 3×3 start"
+                    isReady -> "First tap is always safe · long-press to flag"
+                    myDailyEntry != null && cur.isDaily -> "Today PB ${MinesweeperEngine.formatShortTime(myDailyEntry.timeMs)} · tap a number to chord"
+                    else -> "Long-press to flag · tap a satisfied number to chord"
                 }
                 BasicText(
                     hint,
-                    Modifier.align(Alignment.CenterHorizontally),
-                    style = geo(700, 8.sp, Mute, tracking = 0.6.sp),
+                    style = brandType(500, 13.sp, Brand.White),
                     maxLines = 1,
                 )
+
+                // Pill controls: Dig / Flag toggle + Menu (Back/Leave and Retry live in Menu).
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BrandPill(
+                            label = "Dig",
+                            fill = if (!flagMode) Brand.White else Brand.Charcoal,
+                            ink = if (!flagMode) Brand.Black else Brand.White,
+                        ) {
+                            flagMode = false
+                            haptic.performHapticFeedback(Hx.tick)
+                        }
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(if (flagMode) Brand.Orange else Brand.Charcoal)
+                                .press("ms_flag") {
+                                    flagMode = true
+                                    haptic.performHapticFeedback(Hx.tick)
+                                }
+                                .padding(horizontal = 18.dp, vertical = 11.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Canvas(Modifier.size(14.dp)) {
+                                    val c = if (flagMode) Brand.Black else Brand.Orange
+                                    drawFlagGlyph(Offset.Zero, size.minDimension, c, mastColor = c)
+                                }
+                                BasicText(
+                                    "Flag",
+                                    style = brandType(900, 13.sp, if (flagMode) Brand.Black else Brand.White),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (menuOpen) {
+                            BrandPill(if (cur.isDaily) "Retry" else "New", fill = Brand.Charcoal) {
+                                haptic.performHapticFeedback(Hx.tick)
+                                resetBoard(cur.difficulty, cur.isDaily)
+                            }
+                            BrandPill("Leave", fill = Brand.Charcoal) {
+                                menuOpen = false
+                                view = MinesView.LOBBY
+                            }
+                        }
+                        BrandPill("Menu", fill = Brand.Charcoal) { menuOpen = !menuOpen }
+                    }
+                }
             }
         }
     }

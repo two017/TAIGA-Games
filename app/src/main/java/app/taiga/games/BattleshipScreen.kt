@@ -110,20 +110,82 @@ fun BattleshipScreen(
     onRequestAuth: () -> Unit = {},
     onBack: () -> Unit,
 ) {
-    BackHandler(onBack = onBack)
-    val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
+    BattleshipScreenImpl(
+        who = who,
+        onlineReady = onlineReady,
+        onRequestAuth = onRequestAuth,
+        onBack = onBack,
+        tourLaunch = null,
+        onTourSettled = null,
+    )
+}
 
-    var view by remember { mutableStateOf(BsView.LOBBY) }
-    var modePick by remember { mutableStateOf(BattleshipEngine.Mode.CLASSIC) }
+@Composable
+private fun BattleshipScreenImpl(
+    who: String,
+    onlineReady: Boolean,
+    onRequestAuth: () -> Unit,
+    onBack: () -> Unit,
+    tourLaunch: GameTourLaunch?,
+    onTourSettled: ((winner: String, ra: Int, rb: Int) -> Unit)?,
+) {
+    val inTourMatch = tourLaunch != null
+    val initialMode = remember(tourLaunch?.mode) {
+        runCatching { BattleshipEngine.Mode.valueOf(tourLaunch?.mode ?: "") }
+            .getOrDefault(BattleshipEngine.Mode.CLASSIC)
+    }
+    val tourBotName = remember(tourLaunch?.game?.key) {
+        tourLaunch?.game?.let { g ->
+            when {
+                isGameTourBot(g.a) -> g.a
+                isGameTourBot(g.b) -> g.b
+                else -> null
+            }
+        }
+    }
+    val tourHumanName = remember(tourLaunch?.game?.key) {
+        tourLaunch?.game?.let { g ->
+            if (isGameTourBot(g.a)) g.b else g.a
+        } ?: who
+    }
+
+    var view by remember(tourLaunch?.game?.key) {
+        mutableStateOf(if (inTourMatch) BsView.PLAY else BsView.LOBBY)
+    }
+    var modePick by remember { mutableStateOf(initialMode) }
     val opponentOptions = remember(who) { EXTENDED_PLAYERS.filter { it != who }.ifEmpty { listOf("ARYK") } }
     var opponentPick by remember(who) { mutableStateOf(opponentOptions.first()) }
     var rooms by remember { mutableStateOf<List<BsRoom>>(emptyList()) }
-    var activeRoomId by remember { mutableStateOf<String?>(null) }
-    var localMatch by remember {
-        mutableStateOf(BattleshipEngine.newMatch(BattleshipEngine.Mode.CLASSIC, listOf(who, "BOT"), vsBot = true))
+    var tours by remember { mutableStateOf<List<Pair<String, Map<String, Any?>>>>(emptyList()) }
+    var activeTourId by remember { mutableStateOf<String?>(null) }
+    var activeRoomId by remember(tourLaunch?.roomId) { mutableStateOf(tourLaunch?.roomId) }
+    var localMatch by remember(tourLaunch?.game?.key) {
+        val m = if (tourLaunch != null && tourLaunch.isBotMatch) {
+            BattleshipEngine.newMatch(initialMode, listOf(tourHumanName, tourBotName ?: "BOT 1"), vsBot = true)
+        } else {
+            BattleshipEngine.newMatch(BattleshipEngine.Mode.CLASSIC, listOf(who, "BOT"), vsBot = true)
+        }
+        mutableStateOf(m)
     }
     var busyCreate by remember { mutableStateOf(false) }
+
+    val leaveToParent: () -> Unit = {
+        activeRoomId = null
+        if (inTourMatch) onBack() else view = BsView.LOBBY
+    }
+
+    BackHandler(
+        onBack = {
+            when {
+                activeTourId != null -> activeTourId = null
+                inTourMatch -> onBack()
+                else -> onBack()
+            }
+        },
+    )
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val roomClock = rememberRoomClock()
 
     // Continuous radar clock for sweep, explosions & pulse rings
     var clock by remember { mutableFloatStateOf(0f) }
@@ -154,14 +216,58 @@ fun BattleshipScreen(
         onDispose { stop() }
     }
 
+    // Listen to Battleship tournaments (only at top level)
+    DisposableEffect(onlineReady, inTourMatch) {
+        val stop = if (onlineReady && !inTourMatch) {
+            GameTourLive.listAll(GameTourKind.BATTLESHIP.collection) { tours = it }
+        } else ({})
+        onDispose { stop() }
+    }
+
     LaunchedEffect(activeRoomId) { Live.setRoom(activeRoomId ?: "") }
     DisposableEffect(Unit) { onDispose { Live.setRoom("") } }
+
+    // Embedded tournament view (lobby, standings, fixtures, live match launcher)
+    val openTourId = activeTourId
+    if (!inTourMatch && openTourId != null) {
+        GameTourScreen(
+            kind = GameTourKind.BATTLESHIP,
+            id = openTourId,
+            who = who,
+            onBack = { activeTourId = null },
+            createOnlineRoom = { roomId, g, modeName ->
+                val mMode = runCatching { BattleshipEngine.Mode.valueOf(modeName) }
+                    .getOrDefault(BattleshipEngine.Mode.CLASSIC)
+                val m = BattleshipEngine.newMatch(mMode, listOf(g.a, g.b), vsBot = false, online = true)
+                GamesCloud.setDocument(COL_BATTLESHIP, roomId, BattleshipEngine.toDoc(who, m) + ("tour" to true))
+            },
+            matchContent = { launch, onSettled, onClose ->
+                BattleshipScreenImpl(
+                    who = who,
+                    onlineReady = onlineReady,
+                    onRequestAuth = onRequestAuth,
+                    onBack = onClose,
+                    tourLaunch = launch,
+                    onTourSettled = onSettled,
+                )
+            },
+        )
+        return
+    }
 
     val activeRoom = rooms.firstOrNull { it.id == activeRoomId }
 
     // ───────────────────────── LOBBY VIEW ─────────────────────────
     if (view == BsView.LOBBY) {
         val vsBot = opponentPick == "BOT"
+        val tourRooms = tours.mapNotNull { (id, m) ->
+            val done = m.rStr("status") == "done"
+            if (!done && !(RoomPresence.alive(m, roomClock) && (who in m.rNames("joined") || m.rStr("status") == "lobby"))) null
+            else SetupRoom("${m.rStr("host")}'s tourney", if (done) "TABLE" else "OPEN") {
+                activeTourId = id
+            }
+        }
+        val canTour = onlineReady && who in ORDER
         SetupPoster(
             who = who,
             word = "BATTLESHIP",
@@ -190,6 +296,15 @@ fun BattleshipScreen(
                     }
                 }
             }),
+            action = if (canTour) "Tourney" to {
+                val id = System.currentTimeMillis().toString()
+                GameTourLive.create(
+                    GameTourKind.BATTLESHIP.collection,
+                    id,
+                    GameTourLive.fresh(who, id.toLong(), modePick.name),
+                )
+                activeTourId = id
+            } else null,
             note = if (busyCreate) "Opening…" else "",
             rooms = rooms.map { r ->
                 SetupRoom(
@@ -199,8 +314,26 @@ fun BattleshipScreen(
                     activeRoomId = r.id
                     view = BsView.PLAY
                 }
-            },
+            } + tourRooms,
         )
+        return
+    }
+
+    // Wait cleanly while an online tournament room document loads.
+    if (tourLaunch != null && !tourLaunch.isBotMatch && activeRoom == null) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brand.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                BasicText("OPENING MATCH…", style = brandType(900, 22.sp, Brand.White))
+                BrandPill("Back", fill = Brand.Charcoal, ink = Brand.White) { onBack() }
+            }
+        }
         return
     }
 
@@ -372,6 +505,22 @@ fun BattleshipScreen(
         }
     }
 
+    // Report finished live Human-vs-Bot tournament match result back into `bship_tour`
+    LaunchedEffect(match.winnerIdx, tourLaunch?.game?.key) {
+        val wIdx = match.winnerIdx ?: return@LaunchedEffect
+        val tl = tourLaunch ?: return@LaunchedEffect
+        if (!tl.isBotMatch || onTourSettled == null) return@LaunchedEffect
+        val g = tl.game
+        val winnerName = match.players.getOrNull(wIdx) ?: return@LaunchedEffect
+        val idxA = match.players.indexOf(g.a).takeIf { it >= 0 } ?: 0
+        val idxB = match.players.indexOf(g.b).takeIf { it >= 0 } ?: 1
+        val rawA = match.fleets[match.opponentOf(idxA)].sunkShips(match.shotsBy[idxA], match.mode.size).size
+        val rawB = match.fleets[match.opponentOf(idxB)].sunkShips(match.shotsBy[idxB], match.mode.size).size
+        val ra = if (winnerName == g.a) maxOf(rawA, rawB + 1) else rawA
+        val rb = if (winnerName == g.b) maxOf(rawB, rawA + 1) else rawB
+        onTourSettled(winnerName, ra, rb)
+    }
+
     // Determine exact screen mode for online vs local
     val localSetupPlayer = when (match.phase) {
         BattleshipEngine.Phase.SETUP_P0 -> 0
@@ -443,8 +592,7 @@ fun BattleshipScreen(
                                 .clip(CircleShape)
                                 .background(Panel)
                                 .press("bs_wait_back") {
-                                    activeRoomId = null
-                                    view = BsView.LOBBY
+                                    leaveToParent()
                                 }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
@@ -508,8 +656,7 @@ fun BattleshipScreen(
                                 .clip(CircleShape)
                                 .background(Panel)
                                 .press("bs_setup_exit") {
-                                    activeRoomId = null
-                                    view = BsView.LOBBY
+                                    leaveToParent()
                                 }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
@@ -541,7 +688,7 @@ fun BattleshipScreen(
                             maxLines = 1,
                         )
                         BasicText(
-                            if (setupHorizontal) "HORIZ ⇄" else "VERT ⇅",
+                            if (setupHorizontal) "HORIZ" else "VERT",
                             style = geo(700, 9.sp, RadarCyan, tracking = 0.8.sp),
                         )
                     }
@@ -556,7 +703,7 @@ fun BattleshipScreen(
                         Canvas(
                             Modifier
                                 .fillMaxSize()
-                                .pointerInput(match.mode, draftFleet, activeSpec, setupHorizontal) {
+                                .pointerInput(activeRoomId, activeRoom?.id, match.mode, draftFleet, activeSpec, setupHorizontal) {
                                     detectTapGestures { offset ->
                                         val sz = match.mode.size
                                         val cw = size.width / sz.toFloat()
@@ -609,7 +756,7 @@ fun BattleshipScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             BasicText(
-                                if (setupHorizontal) "ROTATE ⇅" else "ROTATE ⇄",
+                                if (setupHorizontal) "ROTATE VERT" else "ROTATE HORIZ",
                                 style = geo(700, 10.sp, RadarCyan, tracking = 0.7.sp),
                             )
                         }
@@ -727,7 +874,7 @@ fun BattleshipScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         BasicText(
-                            if (busyDeploy) "LOCKING…" else if (complete) "DEPLOY FLEET ↗" else "PLACE ${match.mode.fleet.size - draftFleet.ships.size} MORE SHIP(S)",
+                            if (busyDeploy) "LOCKING…" else if (complete) "DEPLOY FLEET" else "PLACE ${match.mode.fleet.size - draftFleet.ships.size} MORE SHIP(S)",
                             style = sans(900, 14.sp, if (complete) Black else Mute, tracking = 0.7.sp),
                         )
                     }
@@ -774,8 +921,7 @@ fun BattleshipScreen(
                                 .clip(CircleShape)
                                 .background(Panel)
                                 .press("bs_exit") {
-                                    activeRoomId = null
-                                    view = BsView.LOBBY
+                                    leaveToParent()
                                 }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
@@ -790,7 +936,7 @@ fun BattleshipScreen(
                             style = geo(700, 9.sp, accent, tracking = 0.6.sp),
                             maxLines = 1,
                         )
-                        if (activeRoom != null && !isSpectator) {
+                        if (activeRoom != null && !isSpectator && !inTourMatch) {
                             Box(
                                 Modifier
                                     .clip(CircleShape)
@@ -998,47 +1144,58 @@ fun BattleshipScreen(
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .background(RadarCyan)
-                                        .press("bs_rematch") {
-                                            revealEnemyOnDone = false
-                                            showOwnBoardInBattle = false
-                                            val next = BattleshipEngine.newMatch(
-                                                match.mode,
-                                                match.players,
-                                                vsBot = match.vsBot,
-                                                online = isOnline,
-                                            )
-                                            if (activeRoom != null) {
-                                                val id = "bs_${System.currentTimeMillis()}"
-                                                GamesCloud.setDocument(COL_BATTLESHIP, id, BattleshipEngine.toDoc(who, next)) { err ->
-                                                    if (err == null) activeRoomId = id
+                                if (inTourMatch) {
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(RadarCyan)
+                                            .press("bs_tour_back") { leaveToParent() }
+                                            .padding(vertical = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText("BACK TO TOURNEY", style = sans(900, 13.sp, Black, tracking = 0.5.sp))
+                                    }
+                                } else {
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(RadarCyan)
+                                            .press("bs_rematch") {
+                                                revealEnemyOnDone = false
+                                                showOwnBoardInBattle = false
+                                                val next = BattleshipEngine.newMatch(
+                                                    match.mode,
+                                                    match.players,
+                                                    vsBot = match.vsBot,
+                                                    online = isOnline,
+                                                )
+                                                if (activeRoom != null) {
+                                                    val id = "bs_${System.currentTimeMillis()}"
+                                                    GamesCloud.setDocument(COL_BATTLESHIP, id, BattleshipEngine.toDoc(who, next)) { err ->
+                                                        if (err == null) activeRoomId = id
+                                                    }
+                                                } else {
+                                                    localMatch = next
                                                 }
-                                            } else {
-                                                localMatch = next
                                             }
-                                        }
-                                        .padding(vertical = 14.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    BasicText("PLAY AGAIN", style = sans(900, 13.sp, Black, tracking = 0.5.sp))
-                                }
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .background(Paper)
-                                        .press("bs_lobby") {
-                                            activeRoomId = null
-                                            view = BsView.LOBBY
-                                        }
-                                        .padding(vertical = 14.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    BasicText("LOBBY", style = sans(900, 13.sp, Black, tracking = 0.5.sp))
+                                            .padding(vertical = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText("PLAY AGAIN", style = sans(900, 13.sp, Black, tracking = 0.5.sp))
+                                    }
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(Paper)
+                                            .press("bs_lobby") { leaveToParent() }
+                                            .padding(vertical = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText("LOBBY", style = sans(900, 13.sp, Black, tracking = 0.5.sp))
+                                    }
                                 }
                             }
                         }
