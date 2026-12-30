@@ -69,7 +69,7 @@ private data class ChainRoom(
 
 private val CHAIN_COLORS = listOf(
     Color(0xFFFF4D00), // vermilion
-    Color(0xFF28E09B), // mint
+    Color(0xFFFFFFFF), // white
     Color(0xFFFFD60A), // acid yellow
     Color(0xFF5E9CFF), // cobalt
     Color(0xFFFF4FA3), // magenta
