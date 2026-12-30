@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -316,6 +318,16 @@ fun TaigaGamesApp() {
         }
     }
 
+    val transition = remember { ArrowTransition() }
+    val scope = rememberCoroutineScope()
+    val animate = motionEnabled()
+
+    fun goHome() {
+        scope.launch {
+            transition.run(null, Brand.Black, goingForward = false, animate = animate) { route = GameRoute.HOME }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         when (route) {
             GameRoute.HOME -> HomeScreen(
@@ -344,7 +356,18 @@ fun TaigaGamesApp() {
                         prefs.edit().putString("who", p).apply()
                     }
                 },
-                onOpen = { route = GAME_TILES[it].route },
+                onOpen = { index, from ->
+                    val next = GAME_TILES[index].route
+                    val color = when (next) {
+                        GameRoute.BILLIARDS_POSTER -> Brand.Orange
+                        GameRoute.HAND_CRICKET -> Brand.Charcoal
+                        GameRoute.CARROM3D -> Brand.White
+                        else -> Brand.Black
+                    }
+                    scope.launch {
+                        transition.run(from, color, goingForward = true, animate = animate) { route = next }
+                    }
+                },
                 online = online,
                 onJoinFriend = { _, entry -> openGameRoom(entry.game, entry.room) },
                 challenges = challenges,
@@ -370,69 +393,69 @@ fun TaigaGamesApp() {
                     billiardsLaunch = BilliardsLaunch(mode, opps, online = true, tourney = tourney)
                     route = GameRoute.POOL3D
                 },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.POOL3D -> Pool3DGameScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
                 initialPosterLaunch = billiardsLaunch,
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.CHAIN_RX -> ChainReactionScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.CONNECT4 -> Connect4Screen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.LIARS_DICE -> LiarsDiceScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.UTTT -> UltimateTttScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.BATTLESHIP -> BattleshipScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.MINESWEEPER -> MinesweeperScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.MANCALA -> MancalaScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
             GameRoute.CARROM3D -> Carrom3DScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },
-                onBack = { route = GameRoute.HOME },
+                onBack = { goHome() },
             )
-            GameRoute.MARBLE_RACE -> MarbleRaceScreen(who, onlineReady) { route = GameRoute.HOME }
-            GameRoute.HAND_CRICKET -> HandCricketLive(who, matchRepo, onlineReady) { route = GameRoute.HOME }
-            GameRoute.LUDO -> LudoHub(who, matchRepo, onlineReady) { route = GameRoute.HOME }
-            GameRoute.DOTS -> DotsBoxesScreen(who, onlineReady) { route = GameRoute.HOME }
-            GameRoute.DAILY_WORD -> DailyWordScreen(who, onlineReady) { route = GameRoute.HOME }
-            GameRoute.SIGNAL_ROOM -> SignalRoomScreen { route = GameRoute.HOME }
+            GameRoute.MARBLE_RACE -> MarbleRaceScreen(who, onlineReady) { goHome() }
+            GameRoute.HAND_CRICKET -> HandCricketLive(who, matchRepo, onlineReady) { goHome() }
+            GameRoute.LUDO -> LudoHub(who, matchRepo, onlineReady) { goHome() }
+            GameRoute.DOTS -> DotsBoxesScreen(who, onlineReady) { goHome() }
+            GameRoute.DAILY_WORD -> DailyWordScreen(who, onlineReady) { goHome() }
+            GameRoute.SIGNAL_ROOM -> SignalRoomScreen { goHome() }
         }
         if (route != GameRoute.HOME && challenges.isNotEmpty()) {
             ChallengeBanner(
@@ -448,6 +471,7 @@ fun TaigaGamesApp() {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
+        ArrowOverlay(transition)
     }
 
     if (showClaim) {
