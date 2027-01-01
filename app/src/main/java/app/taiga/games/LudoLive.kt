@@ -356,7 +356,7 @@ private fun LudoRoom(id: String, me: String, repo: MatchRepo?, onBack: () -> Uni
     val m = room
     val status = m?.get("status") as? String ?: ""
     if (m != null && status != "lobby") {
-        LudoPlayScreen(me, repo, LudoOnline(id, me), onBack)
+        LudoPlayScreen(me, repo, LudoOnline(id, me), onBack = onBack)
         return
     }
     BackHandler(onBack = onBack)
