@@ -143,6 +143,7 @@ object CarromOnline {
         val id = "crm_${System.currentTimeMillis()}"
         val match = CarromEngine.newMatch(mode, players)
         GamesCloud.setDocument(GamesCloud.COL_CARROM, id, toDoc(host, match)) { err ->
+            if (err == null) Live.notifyMatchStart(players, host, "Carrom 3D", id)
             onDone(if (err == null) id else null)
         }
     }

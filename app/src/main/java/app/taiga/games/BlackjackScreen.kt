@@ -291,6 +291,7 @@ fun BlackjackScreen(
                     GamesCloud.setDocument(BLACKJACK_COLLECTION, rid, data) { err ->
                         busyCreate = false
                         if (err == null) {
+                            Live.notifyMatchStart(tablePlayers, who, "Blackjack", rid)
                             isOnline = true
                             activeRoomId = rid
                             activeRoom = BlackjackRoom(rid, who, "open", System.currentTimeMillis(), fresh)

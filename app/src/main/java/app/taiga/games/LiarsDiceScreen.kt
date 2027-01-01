@@ -283,6 +283,7 @@ fun LiarsDiceScreen(
                     GamesCloud.setDocument(LIARS_COLLECTION, id, liarsToDoc(who, m)) { err ->
                         busyCreate = false
                         if (err == null) {
+                            Live.notifyMatchStart(list, who, "Liar's Dice", id)
                             activeRoomId = id
                             view = LiarsView.PLAY
                         }

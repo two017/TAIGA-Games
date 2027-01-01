@@ -283,6 +283,7 @@ fun MancalaScreen(
                         busyCreate = false
                         if (err == null) {
                             onlineError = null
+                            Live.notifyMatchStart(listOf(who, opponent), who, "Mancala", id)
                             activeRoomId = id
                             menuOpen = false
                             view = MancalaView.PLAY

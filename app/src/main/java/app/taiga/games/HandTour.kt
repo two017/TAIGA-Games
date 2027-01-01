@@ -515,6 +515,7 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
                 ("wickets" to cfg.wickets.toLong())
             Cloud.createRoom(rid.toString(), roomDoc)
             HandTourLive.claim(id, toOpen.key, rid.toString())
+            Live.notifyMatchStart(listOf(toOpen.a, toOpen.b), who, "Hand Cricket", rid.toString())
         }
     }
 

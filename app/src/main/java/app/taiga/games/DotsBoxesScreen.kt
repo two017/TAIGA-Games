@@ -270,6 +270,9 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
             status = "active", updatedAt = System.currentTimeMillis(), size = pickedSize,
         )
         saveGame(g)
+        if (online && canOnline) {
+            Live.notifyMatchStart(ps, who, "Dots & Boxes", id)
+        }
         activeId = id
     }
 

@@ -363,6 +363,7 @@ fun Pool3DGameScreen(
             else -> {
                 val og = newOnlinePool3DGame(rules, chosen)
                 GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
+                Live.notifyMatchStart(chosen, who, "Pool 3D", og.id)
                 activeOnlineId = og.id
                 mode = pm
                 balls = og.balls
@@ -1519,6 +1520,7 @@ fun Pool3DGameScreen(
                                                     who == fx.a || who == fx.b -> BrandPill("Play", fill = Brand.Orange, ink = Brand.Black) {
                                                         val og = newOnlinePool3DGame(t.mode, listOf(fx.a, fx.b))
                                                         GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
+                                                        Live.notifyMatchStart(listOf(fx.a, fx.b), who, "Pool 3D", og.id)
                                                         val nextFx = t.fixtures.map { if (it.key == fx.key) it.copy(matchId = og.id) else it }
                                                         GamesCloud.setDocument(GamesCloud.COL_POOL3D, t.id, pool3dTourneyToMap(t.copy(fixtures = nextFx, updatedAt = System.currentTimeMillis())))
                                                         activeOnlineId = og.id

@@ -277,6 +277,7 @@ fun LudoHub(who: String?, repo: MatchRepo?, verified: Boolean, onBack: () -> Uni
                             if (canOnline) {
                                 val id = System.currentTimeMillis()
                                 LudoLive.create(id.toString(), LudoLive.fresh(who ?: "", id))
+                                Live.notifyMatchStart(LUDO_SEATS, who ?: "", "Ludo", id.toString())
                                 openId = id.toString(); mode = "room"
                             }
                         }.background(if (canOnline) Orange else Panel).padding(20.dp),

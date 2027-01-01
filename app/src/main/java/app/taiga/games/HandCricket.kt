@@ -1168,9 +1168,20 @@ fun HandCricketLive(who: String?, repo: MatchRepo?, verified: Boolean, onBack: (
                     mode = "local"
                 }
             },
-            onCreate = { id, room -> Cloud.createRoom(id, room); openId = id; mode = "room" },
+            onCreate = { id, room ->
+                Cloud.createRoom(id, room)
+                Live.notifyMatchStart(room.rNames("t0") + room.rNames("t1"), who ?: "", "Hand Cricket", id)
+                openId = id
+                mode = "room"
+            },
             onOpen = { openId = it; mode = "room" },
-            onNewTour = { val id = System.currentTimeMillis(); HandTourLive.create(id.toString(), HandTourLive.fresh(who ?: "", id)); openId = id.toString(); mode = "tour" },
+            onNewTour = {
+                val id = System.currentTimeMillis()
+                HandTourLive.create(id.toString(), HandTourLive.fresh(who ?: "", id))
+                Live.notifyMatchStart(ORDER, who ?: "", "Hand Cricket", "tour:$id")
+                openId = id.toString()
+                mode = "tour"
+            },
             onOpenTour = { openId = it; mode = "tour" },
             onBack = onBack,
         )

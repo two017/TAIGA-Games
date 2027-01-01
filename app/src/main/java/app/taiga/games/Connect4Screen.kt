@@ -249,6 +249,7 @@ fun Connect4Screen(
                     GamesCloud.setDocument(COL_CONNECT4, id, c4ToDoc(who, m)) { err ->
                         busyCreate = false
                         if (err == null) {
+                            Live.notifyMatchStart(listOf(who, opponentPick), who, "Connect 4", id)
                             activeRoomId = id
                             view = Connect4View.PLAY
                         }

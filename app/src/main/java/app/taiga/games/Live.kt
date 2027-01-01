@@ -125,9 +125,13 @@ object Live {
         ref.setValue(data)
     }
 
-    fun setGame(title: String, roomId: String = "") {
+    fun setGame(title: String, roomId: String = "", clearRoom: Boolean = true) {
         game = title
-        room = roomId
+        if (roomId.isNotBlank()) {
+            room = roomId
+        } else if (clearRoom || title.isBlank()) {
+            room = ""
+        }
         if (connected != null) publish()
     }
 
@@ -168,6 +172,14 @@ object Live {
                 "at" to ServerValue.TIMESTAMP,
             ),
         )
+    }
+
+    /** Notifies every other human seat in a newly opened online match or tourney so they get an immediate JOIN banner. */
+    fun notifyMatchStart(players: Collection<String>, host: String, gameTitle: String, roomId: String) {
+        if (roomId.isBlank() || gameTitle.isBlank()) return
+        players.distinct()
+            .filter { it.isNotBlank() && it != host && !it.startsWith("BOT") }
+            .forEach { seat -> sendChallenge(seat, gameTitle, roomId) }
     }
 
     fun clearChallenge(id: String) {

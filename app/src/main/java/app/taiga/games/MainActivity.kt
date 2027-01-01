@@ -290,7 +290,21 @@ fun TaigaGamesApp() {
             challenges = emptyList()
         }
     }
-    LaunchedEffect(route) { Live.setGame(GAME_TILES.firstOrNull { it.route == route }?.title ?: "") }
+    val appHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var lastChallengeId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(challenges.firstOrNull()?.id) {
+        val cid = challenges.firstOrNull()?.id
+        if (cid != null && cid != lastChallengeId) {
+            lastChallengeId = cid
+            appHaptic.performHapticFeedback(Hx.land)
+        }
+    }
+    LaunchedEffect(route) {
+        Live.setGame(
+            GAME_TILES.firstOrNull { it.route == route }?.title ?: "",
+            clearRoom = (route == GameRoute.HOME),
+        )
+    }
 
     var billiardsLaunch by remember { mutableStateOf<BilliardsLaunch?>(null) }
 

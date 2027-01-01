@@ -296,6 +296,7 @@ private fun BattleshipScreenImpl(
                     GamesCloud.setDocument(COL_BATTLESHIP, id, BattleshipEngine.toDoc(who, m)) { err ->
                         busyCreate = false
                         if (err == null) {
+                            Live.notifyMatchStart(listOf(who, opponentPick), who, "Battleship", id)
                             activeRoomId = id
                             view = BsView.PLAY
                         }

@@ -296,6 +296,7 @@ private fun ChainReactionScreenImpl(
                     GamesCloud.setDocument(GamesCloud.COL_CHAIN_RX, id, chainToDoc(who, m)) { err ->
                         busyCreate = false
                         if (err == null) {
+                            Live.notifyMatchStart(seats, who, "Chain Reaction", id)
                             activeRoomId = id
                             view = ChainView.PLAY
                         }

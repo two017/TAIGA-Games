@@ -201,6 +201,7 @@ fun UltimateTttScreen(
                     GamesCloud.setDocument(UTTT_COLLECTION, id, utttToDoc(who, m)) { err ->
                         busyCreate = false
                         if (err == null) {
+                            Live.notifyMatchStart(listOf(who, opponentPick), who, "Ultimate TTT", id)
                             activeRoomId = id
                             view = UtttView.PLAY
                         }
