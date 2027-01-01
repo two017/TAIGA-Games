@@ -82,8 +82,18 @@ object Pool3DRules {
         val lastCall: String = "BREAK SHOT",
         val lastFoul: Boolean = false,
         val shotCount: Int = 0,
+        val isLag: Boolean = false,
+        val lagPlayers: List<String> = emptyList(),
+        val lagIdx: Int = 0,
+        val lagResults: Map<String, Double> = emptyMap(),
+        val lagLabels: Map<String, String> = emptyMap(),
     ) {
-        val currentPlayer: String get() = players.getOrElse(turnIdx % players.size) { players.first() }
+        val currentPlayer: String
+            get() = if (isLag && lagPlayers.isNotEmpty()) {
+                lagPlayers.getOrElse(lagIdx % lagPlayers.size) { lagPlayers.first() }
+            } else {
+                players.getOrElse(turnIdx % players.size) { players.first() }
+            }
     }
 
     fun isTeamEightBall(mode: GameMode): Boolean = mode == GameMode.EIGHT_BALL || mode == GameMode.EIGHT_BALL_2V2
@@ -106,7 +116,16 @@ object Pool3DRules {
     fun pocketRadiusFor(mode: GameMode): Double =
         if (mode == GameMode.SNOOKER) Pool3D.SNOOKER_POCKET_R else Pool3D.POCKET_R
 
-    fun startMatch(mode: GameMode, players: List<String>, starter: Int = 0): MatchState {
+    /** Who shoots in the lag: captains for 2v2, every player otherwise. */
+    fun lagPlayersFor(mode: GameMode, players: List<String>): List<String> =
+        if (mode == GameMode.EIGHT_BALL_2V2 && players.size >= 2) players.take(2) else players
+
+    fun startMatch(
+        mode: GameMode,
+        players: List<String>,
+        starter: Int = 0,
+        useLag: Boolean = false,
+    ): MatchState {
         val clean = players.take(mode.maxPlayers).let {
             if (it.size >= mode.minPlayers) it
             else if (mode == GameMode.EIGHT_BALL_2V2) listOf("ARYR", "ARYK", "NIKK", "AYUR")
@@ -141,6 +160,8 @@ object Pool3DRules {
             }
         }
         val discardNote = if (discarded.isNotEmpty()) " (DISC. #${discarded.joinToString(",")})" else ""
+        val laggers = if (useLag && clean.size >= 2) lagPlayersFor(mode, clean) else emptyList()
+        val lagOn = laggers.size >= 2
         return MatchState(
             mode = mode,
             players = clean,
@@ -151,24 +172,142 @@ object Pool3DRules {
             discardedBalls = discarded,
             scores = initScores,
             lives = initLives,
-            isBreak = true,
+            isBreak = !lagOn,
             ballInHand = true,
             kitchenOnly = true,
-            lastCall = "${clean[starter.mod(clean.size)]} TO BREAK$discardNote",
+            lastCall = if (lagOn) "LAG · ${laggers.first()} TO SHOOT" else "${clean[starter.mod(clean.size)]} TO BREAK$discardNote",
+            isLag = lagOn,
+            lagPlayers = laggers,
+            lagIdx = 0,
         )
     }
 
-    /** Returns the starting rack for a match, omitting any discarded Cutthroat balls. */
-    fun startingBallsFor(match: MatchState, seed: Long = System.nanoTime()): List<Pool3D.Ball> = when (match.mode) {
-        GameMode.EIGHT_BALL, GameMode.EIGHT_BALL_2V2, GameMode.KILLER -> Pool3D.buildEightBallRack(seed)
-        GameMode.ROTATION -> Pool3D.buildRotationRack(seed)
-        GameMode.NINE_BALL -> Pool3D.buildNineBallRack(seed)
-        GameMode.SNOOKER -> Pool3D.buildSnookerRack()
-        GameMode.CUTTHROAT -> {
-            val rack = Pool3D.buildEightBallRack(seed)
-            if (match.discardedBalls.isEmpty()) rack
-            else rack.filterNot { it.id in match.discardedBalls.toSet() }
+    /** Single cue ball behind the head string for a Lag shot down to the foot rail and back. */
+    fun lagBalls(mode: GameMode): List<Pool3D.Ball> {
+        val r = ballRadiusFor(mode)
+        val x = if (mode == GameMode.SNOOKER) Pool3D.SNOOKER_HEAD_X - r * 2.0 else -Pool3D.HALF_W * 0.56
+        return listOf(Pool3D.Ball(id = 0, x = x, y = 0.0, z = r))
+    }
+
+    /** Returns the starting rack (or single lag cue ball when lagging), omitting discarded Cutthroat balls. */
+    fun startingBallsFor(match: MatchState, seed: Long = System.nanoTime()): List<Pool3D.Ball> {
+        if (match.isLag) return lagBalls(match.mode)
+        return when (match.mode) {
+            GameMode.EIGHT_BALL, GameMode.EIGHT_BALL_2V2, GameMode.KILLER -> Pool3D.buildEightBallRack(seed)
+            GameMode.ROTATION -> Pool3D.buildRotationRack(seed)
+            GameMode.NINE_BALL -> Pool3D.buildNineBallRack(seed)
+            GameMode.SNOOKER -> Pool3D.buildSnookerRack()
+            GameMode.CUTTHROAT -> {
+                val rack = Pool3D.buildEightBallRack(seed)
+                if (match.discardedBalls.isEmpty()) rack
+                else rack.filterNot { it.id in match.discardedBalls.toSet() }
+            }
         }
+    }
+
+    /** Skips the lag immediately and racks the match for the current turn player. */
+    fun skipLag(state: MatchState, seed: Long = System.nanoTime()): Pair<MatchState, List<Pool3D.Ball>> {
+        val next = state.copy(
+            isLag = false,
+            lagPlayers = emptyList(),
+            lagIdx = 0,
+            lagResults = emptyMap(),
+            lagLabels = emptyMap(),
+            isBreak = true,
+            ballInHand = true,
+            kitchenOnly = true,
+            lastCall = "${state.players[state.turnIdx.mod(state.players.size)]} TO BREAK",
+        )
+        return next to startingBallsFor(next, seed)
+    }
+
+    /**
+     * Evaluates one Lag shot against authentic rules:
+     * must strike the foot rail (+HALF_W), must not touch either side rail (±HALF_H),
+     * and must stay on the table. Closest to the head rail (-HALF_W) wins the break!
+     * Ties within 5 mm or all fouls trigger a re-lag.
+     */
+    fun evaluateLagShot(
+        state: MatchState,
+        res: Pool3D.ShotResult,
+        seed: Long = System.nanoTime(),
+    ): Pair<MatchState, List<Pool3D.Ball>> {
+        val shooter = state.currentPlayer
+        val r = ballRadiusFor(state.mode)
+        val cueFinal = res.finalBalls.firstOrNull { it.id == 0 }
+        var hitFootRail = false
+        var hitSideRail = false
+        for (frame in res.frames) {
+            val c = frame.firstOrNull { it.id == 0 } ?: continue
+            if (c.status != Pool3D.BallStatus.ON_TABLE) continue
+            if (c.x >= Pool3D.HALF_W - r - 0.008f) hitFootRail = true
+            if (abs(c.y) >= Pool3D.HALF_H - r - 0.008f) hitSideRail = true
+        }
+        val foulReason: String? = when {
+            cueFinal == null || cueFinal.status != Pool3D.BallStatus.ON_TABLE -> "SCRATCH"
+            !hitFootRail -> "SHORT"
+            hitSideRail -> "SIDE RAIL"
+            else -> null
+        }
+        val distMeters = if (foulReason != null) {
+            -1.0
+        } else {
+            (cueFinal!!.x - (-Pool3D.HALF_W + r)).coerceAtLeast(0.0)
+        }
+        val label = foulReason ?: String.format(java.util.Locale.US, "%.1f cm", distMeters * 100.0)
+        val nextResults = state.lagResults + (shooter to distMeters)
+        val nextLabels = state.lagLabels + (shooter to label)
+        val nextIdx = state.lagIdx + 1
+
+        if (nextIdx < state.lagPlayers.size) {
+            val nextShooter = state.lagPlayers[nextIdx]
+            val mid = state.copy(
+                lagIdx = nextIdx,
+                lagResults = nextResults,
+                lagLabels = nextLabels,
+                ballInHand = true,
+                kitchenOnly = true,
+                lastFoul = foulReason != null,
+                lastCall = "$shooter: $label • $nextShooter TO LAG",
+                shotCount = state.shotCount + 1,
+            )
+            return mid to lagBalls(state.mode)
+        }
+
+        val valid = nextResults.filterValues { it >= 0.0 }.entries.sortedBy { it.value }
+        val tied = valid.size >= 2 && (valid[1].value - valid[0].value) < 0.005
+        if (valid.isEmpty() || tied) {
+            val retry = state.copy(
+                lagIdx = 0,
+                lagResults = emptyMap(),
+                lagLabels = emptyMap(),
+                ballInHand = true,
+                kitchenOnly = true,
+                lastFoul = valid.isEmpty(),
+                lastCall = if (valid.isEmpty()) "ALL FOULED • RE-LAG" else "TIE • RE-LAG",
+                shotCount = state.shotCount + 1,
+            )
+            return retry to lagBalls(state.mode)
+        }
+
+        val winner = valid.first().key
+        val winLabel = nextLabels[winner] ?: ""
+        val winIdx = state.players.indexOf(winner).coerceAtLeast(0)
+        val started = state.copy(
+            turnIdx = winIdx,
+            isLag = false,
+            lagPlayers = emptyList(),
+            lagIdx = 0,
+            lagResults = emptyMap(),
+            lagLabels = nextLabels,
+            isBreak = true,
+            ballInHand = true,
+            kitchenOnly = true,
+            lastFoul = false,
+            lastCall = "$winner WON LAG ($winLabel) • BREAK SHOT",
+            shotCount = state.shotCount + 1,
+        )
+        return started to startingBallsFor(started, seed)
     }
 
     /** Applies the opponent's decision after an illegal/soft break (accept, self re-break, or breaker re-break). */

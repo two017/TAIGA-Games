@@ -18,6 +18,9 @@ data class LudoRules(
     val homeLaneSize: Int = 6,
     val tokenCount: Int = 4,
     val consecutiveSixesToForfeit: Int = 3,
+    val startingOnTrack: Int = 0,
+    val exitNumbers: Set<Int> = setOf(6),
+    val advantageGap: Int = 0,
 ) {
     companion object {
         /**
@@ -37,16 +40,34 @@ data class LudoRules(
             safeTrackIndices = setOf(0, 8, 13, 21, 26, 34, 39, 47),
         )
 
+        /**
+         * Tight & exciting variant: everyone starts with 1 token already on their start square,
+         * rolling 5 or 6 leaves the yard (only 6 gives a bonus roll), mid-board stars are HOT
+         * capture squares, and trailing players get a best-of-2 comeback roll when ≥25 sq behind
+         * or trapped with no active tokens.
+         */
+        val TIGHT = LudoRules(
+            id = "taiga-tight-v1",
+            turnOrder = STANDARD.turnOrder,
+            startIndexByPlayer = STANDARD.startIndexByPlayer,
+            safeTrackIndices = setOf(0, 13, 26, 39),
+            startingOnTrack = 1,
+            exitNumbers = setOf(5, 6),
+            advantageGap = 25,
+        )
+
         /** The same board and rules for fewer than four seated players, in the usual turn order. Their ruleset id says who plays. */
-        fun forPlayers(ids: List<String>): LudoRules {
-            val seated = STANDARD.turnOrder.filter { it in ids }
-            return if (seated.size >= STANDARD.turnOrder.size || seated.size < 2) STANDARD
-            else STANDARD.copy(id = STANDARD.id + ":" + seated.joinToString("."), turnOrder = seated)
+        fun forPlayers(ids: List<String>, base: LudoRules = STANDARD): LudoRules {
+            val seated = base.turnOrder.filter { it in ids }
+            return if (seated.size >= base.turnOrder.size || seated.size < 2) base
+            else base.copy(id = base.id + ":" + seated.joinToString("."), turnOrder = seated)
         }
 
         /** The rules a state was started under. */
-        fun byId(id: String): LudoRules =
-            if (id.startsWith(STANDARD.id + ":")) forPlayers(id.substringAfter(':').split('.')) else STANDARD
+        fun byId(id: String): LudoRules {
+            val base = if (id.startsWith(TIGHT.id)) TIGHT else STANDARD
+            return if (id.startsWith(base.id + ":")) forPlayers(id.substringAfter(':').split('.'), base) else base
+        }
     }
 }
 
@@ -126,9 +147,37 @@ sealed interface LudoTransition {
 object LudoEngine {
     fun newGame(rules: LudoRules = LudoRules.STANDARD, starter: String = rules.turnOrder.first()): LudoState = LudoState(
         rulesetId = rules.id,
-        players = rules.turnOrder.map { id -> LudoPlayer(id, (1..rules.tokenCount).map { LudoToken("$id-$it") }) },
+        players = rules.turnOrder.map { id ->
+            LudoPlayer(
+                id,
+                (1..rules.tokenCount).map { idx ->
+                    val startPos = if (idx <= rules.startingOnTrack) TokenPosition.Track(0) else TokenPosition.Yard
+                    LudoToken("$id-$idx", startPos)
+                },
+            )
+        },
         currentPlayerId = starter,
     )
+
+    fun playerSquares(player: LudoPlayer): Int = player.tokens.sumOf { pos ->
+        when (val p = pos.position) {
+            TokenPosition.Yard -> 0
+            is TokenPosition.Track -> p.progress + 1
+            is TokenPosition.Home -> 51 + p.progress
+            TokenPosition.Finished -> 57
+        }
+    }
+
+    /** True in TIGHT mode when the current player has no active token on track/home or trails the leader by ≥ advantageGap squares. */
+    fun needsComebackRoll(state: LudoState, rules: LudoRules = LudoRules.byId(state.rulesetId)): Boolean {
+        if (rules.advantageGap <= 0 || state.phase != LudoPhase.AWAIT_ROLL) return false
+        val me = state.player(state.currentPlayerId) ?: return false
+        val hasActive = me.tokens.any { it.position is TokenPosition.Track || it.position is TokenPosition.Home }
+        if (!hasActive) return true
+        val mySq = playerSquares(me)
+        val leaderSq = state.players.filter { it.id != me.id }.maxOfOrNull { playerSquares(it) } ?: mySq
+        return leaderSq - mySq >= rules.advantageGap
+    }
 
     fun legalMoves(state: LudoState, rules: LudoRules = LudoRules.byId(state.rulesetId)): Set<String> {
         if (state.phase != LudoPhase.AWAIT_MOVE || state.die == null) return emptySet()
@@ -255,7 +304,7 @@ object LudoEngine {
     }
 
     private fun destination(playerId: String, position: TokenPosition, die: Int, rules: LudoRules): TokenPosition? = when (position) {
-        TokenPosition.Yard -> if (die == 6) TokenPosition.Track(0) else null
+        TokenPosition.Yard -> if (die in rules.exitNumbers) TokenPosition.Track(0) else null
         TokenPosition.Finished -> null
         is TokenPosition.Track -> {
             val progress = position.progress + die

@@ -67,14 +67,26 @@ private val LudoMutedInk = Color(0xFF767676)
 class LudoOnline(val id: String, val me: String)
 
 @Composable
-fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, onBack: () -> Unit) {
+fun LudoPlayScreen(
+    who: String?,
+    repo: MatchRepo?,
+    online: LudoOnline? = null,
+    tightMode: Boolean = false,
+    onBack: () -> Unit,
+) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val store = remember(ctx) { LudoSaveStore(ctx) }
+    val localBase = if (tightMode) LudoRules.TIGHT else LudoRules.STANDARD
     val order = LudoRules.STANDARD.turnOrder
     // online, the board is turned so that your own side is at the bottom right
     val turns = if (online == null || online.me !in order) 0 else (2 - order.indexOf(online.me) + 4) % 4
-    var state by remember(store) { mutableStateOf(if (online != null) LudoEngine.newGame() else store.load() ?: LudoEngine.newGame(starter = LudoRules.STANDARD.turnOrder.random())) }
+    var state by remember(store, tightMode) {
+        mutableStateOf(
+            if (online != null) LudoEngine.newGame()
+            else store.load()?.takeIf { it.rulesetId.startsWith(localBase.id) } ?: LudoEngine.newGame(localBase, starter = localBase.turnOrder.random()),
+        )
+    }
     var announcement by remember(store) {
         mutableStateOf(
             if (online != null) "Opening the game."
@@ -263,12 +275,15 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
 
     fun newGame() {
         store.clear()
-        state = LudoEngine.newGame(starter = LudoRules.STANDARD.turnOrder.random())
+        state = LudoEngine.newGame(localBase, starter = localBase.turnOrder.random())
         face = null
         log.clear(); logged = false
         menuOpen = false
-        announcement = "Four players. One phone. Pass it after every turn."
+        announcement = if (tightMode) "Tight mode: 1 token out, 5/6 exits, hot stars!" else "Four players. One phone. Pass it after every turn."
     }
+
+    val isTight = state.rulesetId.startsWith(LudoRules.TIGHT.id)
+    val comebackActive = remember(state) { LudoEngine.needsComebackRoll(state) }
 
     Column(
         Modifier.fillMaxSize().background(Brand.Black)
@@ -301,11 +316,16 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                 maxLines = 1,
                 softWrap = false,
             )
-            BrandPill(
-                label = if (menuOpen) "CLOSE" else "MENU",
-                fill = if (menuOpen) Brand.Orange else LudoSecondaryPill,
-                ink = if (menuOpen) Brand.Black else Brand.White,
-            ) { menuOpen = !menuOpen }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (isTight) {
+                    BasicText("TIGHT", style = brandType(900, 10.sp, Brand.Orange))
+                }
+                BrandPill(
+                    label = if (menuOpen) "CLOSE" else "MENU",
+                    fill = if (menuOpen) Brand.Orange else LudoSecondaryPill,
+                    ink = if (menuOpen) Brand.Black else Brand.White,
+                ) { menuOpen = !menuOpen }
+            }
         }
         if (menuOpen) {
             Spacer(Modifier.height(10.dp))
@@ -326,6 +346,25 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                 }
                 Spacer(Modifier.weight(1f))
                 BrandPill("BACK", fill = Brand.Black, ink = Brand.White) { onBack() }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        // Live Race Standings Strip (tightness meter out of 228 total squares)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            state.players.forEach { p ->
+                val sq = LudoEngine.playerSquares(p)
+                val frac = (sq / 228f).coerceIn(0f, 1f)
+                val pInk = if (p.id == "NIKK") Brand.White else inkOf(p.id)
+                Column(Modifier.weight(1f)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        BasicText(p.id, style = brandType(900, 9.sp, if (p.id == state.currentPlayerId) Brand.Orange else Brand.White), maxLines = 1)
+                        BasicText("$sq", style = brandType(700, 9.sp, LudoMutedInk), maxLines = 1)
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(Brand.Charcoal)) {
+                        Box(Modifier.fillMaxWidth(frac).height(4.dp).background(pInk))
+                    }
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -415,14 +454,15 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                             oppLive != null && oppLive.phase == "rolling" -> "${oppLive.by} is rolling the die."
                             oppLive != null && oppLive.value > 0 -> "${oppLive.by} rolled ${oppLive.value}, picking a token."
                             !mine -> "Waiting for ${current?.id}."
+                            state.phase == LudoPhase.AWAIT_ROLL && comebackActive -> "Comeback roll: best of 2 dice!"
                             state.phase == LudoPhase.AWAIT_ROLL -> "Roll the die."
                             state.phase == LudoPhase.AWAIT_MOVE -> "Tap a highlighted token."
                             else -> "Finished."
                         },
-                        style = brandType(500, 13.sp, if (oppLive != null) Brand.Orange else Brand.White),
+                        style = brandType(500, 13.sp, if (oppLive != null || (mine && comebackActive)) Brand.Orange else Brand.White),
                     )
                 }
-                ActionBox("ROLL", ready && mine && state.phase == LudoPhase.AWAIT_ROLL && !busy && !sending) {
+                ActionBox(if (comebackActive && state.phase == LudoPhase.AWAIT_ROLL) "ROLL ×2" else "ROLL", ready && mine && state.phase == LudoPhase.AWAIT_ROLL && !busy && !sending) {
                     scope.launch {
                         busy = true
                         tumbling = true
@@ -433,11 +473,17 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                             if (it % 2 == 0) haptic.performHapticFeedback(Hx.tick)
                             delay(70)
                         }
-                        val value = Random.nextInt(1, 7)
+                        val useComeback = LudoEngine.needsComebackRoll(state)
+                        val r1 = Random.nextInt(1, 7)
+                        val r2 = if (useComeback) Random.nextInt(1, 7) else r1
+                        val value = maxOf(r1, r2)
                         face = value
                         spin = Math.ceil(spin / 360.0).toFloat() * 360f   // settle square
                         tumbling = false
                         haptic.performHapticFeedback(Hx.land)
+                        if (useComeback) {
+                            announcement = "Comeback roll: $r1 & $r2 — kept $value!"
+                        }
                         if (online != null) Live.publishLudo(online.id, "moving", value)
                         delay(260)
                         if (online != null) {
@@ -452,7 +498,7 @@ fun LudoPlayScreen(who: String?, repo: MatchRepo?, online: LudoOnline? = null, o
                             if (result is LudoTransition.Accepted) {
                                 note(before, result.events, result.state)
                                 state = result.state
-                                announcement = said(result.events)
+                                announcement = (if (useComeback) "Comeback ($r1 & $r2 → $value)! " else "") + said(result.events)
                                 if (result.events.any { it is LudoEvent.NoLegalMove }) haptic.performHapticFeedback(Hx.deny)
                                 val forced = forcedMove(state)
                                 if (forced != null) {

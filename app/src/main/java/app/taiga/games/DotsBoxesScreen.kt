@@ -208,7 +208,7 @@ fun DotsBoxesScreen(who: String, onlineReady: Boolean, onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(LiveNav.dotsRoomId) {
         val nav = LiveNav.dotsRoomId
         if (!nav.isNullOrBlank()) {
             activeId = nav

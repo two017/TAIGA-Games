@@ -52,8 +52,9 @@ fun newOnlinePool3DGame(
     mode: Pool3DRules.GameMode,
     players: List<String>,
     nowMs: Long = System.currentTimeMillis(),
+    useLag: Boolean = false,
 ): Pool3DOnlineGame {
-    val m = Pool3DRules.startMatch(mode, players, starter = (0..7).random())
+    val m = Pool3DRules.startMatch(mode, players, starter = (0..7).random(), useLag = useLag)
     val host = players.firstOrNull()
     return Pool3DOnlineGame(
         id = "p3d_$nowMs",
@@ -142,6 +143,11 @@ fun pool3dOnlineToMap(g: Pool3DOnlineGame): Map<String, Any> {
         "isBreak" to g.match.isBreak,
         "ballInHand" to g.match.ballInHand,
         "kitchenOnly" to g.match.kitchenOnly,
+        "isLag" to g.match.isLag,
+        "lagPlayers" to g.match.lagPlayers,
+        "lagIdx" to g.match.lagIdx,
+        "lagResults" to g.match.lagResults,
+        "lagLabels" to g.match.lagLabels,
         "winner" to (g.match.winner ?: ""),
         "lastCall" to g.match.lastCall,
         "lastFoul" to g.match.lastFoul,
@@ -173,6 +179,24 @@ private fun intMapFrom(raw: Any?): Map<String, Int> {
         val key = k?.toString() ?: return@mapNotNull null
         val n = (v as? Number)?.toInt() ?: return@mapNotNull null
         key to n
+    }.toMap()
+}
+
+private fun doubleMapFrom(raw: Any?): Map<String, Double> {
+    val src = raw as? Map<*, *> ?: return emptyMap()
+    return src.entries.mapNotNull { (k, v) ->
+        val key = k?.toString() ?: return@mapNotNull null
+        val n = (v as? Number)?.toDouble() ?: return@mapNotNull null
+        key to n
+    }.toMap()
+}
+
+private fun stringMapFrom(raw: Any?): Map<String, String> {
+    val src = raw as? Map<*, *> ?: return emptyMap()
+    return src.entries.mapNotNull { (k, v) ->
+        val key = k?.toString() ?: return@mapNotNull null
+        val s = v?.toString() ?: return@mapNotNull null
+        key to s
     }.toMap()
 }
 
@@ -216,6 +240,12 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
     val foulStreak = intMapFrom(d["foulStreak"])
     val snookerNeedColor = d["snookerNeedColor"] as? Boolean ?: false
 
+    val isLag = d["isLag"] as? Boolean ?: false
+    val lagPlayers = (d["lagPlayers"] as? List<*>)?.map { it.toString() }?.filter { it in EXTENDED_PLAYERS }.orEmpty()
+    val lagIdx = ((d["lagIdx"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+    val lagResults = doubleMapFrom(d["lagResults"])
+    val lagLabels = stringMapFrom(d["lagLabels"])
+
     val balls = (d["balls"] as? List<*>)?.mapNotNull { ballFromMap(it, defaultZ) }.orEmpty()
         .ifEmpty { Pool3DRules.startingBallsFor(Pool3DRules.startMatch(mode, players)) }
 
@@ -258,6 +288,11 @@ fun pool3dOnlineFrom(id: String, d: Map<String, Any?>): Pool3DOnlineGame? {
         lastCall = d["lastCall"]?.toString() ?: "",
         lastFoul = d["lastFoul"] as? Boolean ?: false,
         shotCount = (d["shotCount"] as? Number)?.toInt() ?: 0,
+        isLag = isLag,
+        lagPlayers = lagPlayers,
+        lagIdx = lagIdx,
+        lagResults = lagResults,
+        lagLabels = lagLabels,
     )
     val status = d["status"]?.toString()?.takeIf { it.isNotBlank() } ?: if (winner != null) "done" else "play"
     val seen = (d["seen"] as? Map<*, *>).orEmpty().entries.mapNotNull { (k, v) ->

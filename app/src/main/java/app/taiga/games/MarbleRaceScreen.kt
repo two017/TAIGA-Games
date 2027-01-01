@@ -86,7 +86,7 @@ fun MarbleRaceScreen(
     var countdownLeft by remember { mutableIntStateOf(0) }
     var lastStartedAt by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(LiveNav.marbleRoomId) {
         val nav = LiveNav.marbleRoomId
         if (!nav.isNullOrBlank()) {
             roomId = nav

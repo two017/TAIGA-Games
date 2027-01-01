@@ -300,7 +300,13 @@ fun Pool3DGameScreen(
     val activeBallR = Pool3DRules.ballRadiusFor(activeMatchMode)
     val activePocketR = Pool3DRules.pocketRadiusFor(activeMatchMode)
 
-    fun startLocalReset(newMode: PoolMode, newPreset: Pool3D.Preset = Pool3D.Preset.RACK, playersCut: Int = cutCount, chosen: List<String>? = null) {
+    fun startLocalReset(
+        newMode: PoolMode,
+        newPreset: Pool3D.Preset = Pool3D.Preset.RACK,
+        playersCut: Int = cutCount,
+        chosen: List<String>? = null,
+        useLag: Boolean = false,
+    ) {
         activeOnlineId = null
         shooting = false
         striking = false
@@ -311,7 +317,7 @@ fun Pool3DGameScreen(
         cuePull = 0f
         cueStrikeAnim = 0f
         cueAlpha = 1f
-        powerFrac = 1.0f
+        powerFrac = if (useLag && newMode != PoolMode.FREE) 0.28f else 1.0f
         lockedAimTargetId = null
         draggingBall = false
         mode = newMode
@@ -324,7 +330,7 @@ fun Pool3DGameScreen(
                 (listOf(who) + EXTENDED_PLAYERS.filter { it != who }).take(playersCut.coerceIn(2, 5))
             else -> listOf(who, ORDER.firstOrNull { it != who } ?: "ARYK")
         }
-        val nextMatch = Pool3DRules.startMatch(mode = rm, players = pList, starter = (0..7).random())
+        val nextMatch = Pool3DRules.startMatch(mode = rm, players = pList, starter = (0..7).random(), useLag = useLag && newMode != PoolMode.FREE)
         match = nextMatch
         balls = if (newMode == PoolMode.FREE) Pool3D.presetBalls(newPreset) else Pool3DRules.startingBallsFor(nextMatch)
         camYawOffset = 0f
@@ -352,7 +358,7 @@ fun Pool3DGameScreen(
             !cfg.online -> {
                 showOnline = false
                 val local = if (rules == Pool3DRules.GameMode.EIGHT_BALL_2V2) PoolMode.EIGHT_2V2 else pm
-                startLocalReset(local, Pool3D.Preset.RACK, chosen.size, chosen)
+                startLocalReset(local, Pool3D.Preset.RACK, chosen.size, chosen, useLag = cfg.useLag)
             }
             !canOnline -> showOnline = true
             cfg.tourney -> {
@@ -361,7 +367,7 @@ fun Pool3DGameScreen(
                 showOnline = true
             }
             else -> {
-                val og = newOnlinePool3DGame(rules, chosen)
+                val og = newOnlinePool3DGame(rules, chosen, useLag = cfg.useLag)
                 GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
                 Live.notifyMatchStart(chosen, who, "Pool 3D", og.id)
                 activeOnlineId = og.id
@@ -393,7 +399,7 @@ fun Pool3DGameScreen(
             tipX = tipX,
             tipY = effectiveTipY,
             power = power.coerceIn(0.05f, 1f).toDouble(),
-            isBreak = curMatch.isBreak && (og != null || mode != PoolMode.FREE),
+            isBreak = !curMatch.isLag && curMatch.isBreak && (og != null || mode != PoolMode.FREE),
         )
         val pre = balls
         lastShotPreBalls = pre
@@ -412,7 +418,11 @@ fun Pool3DGameScreen(
 
         if (og != null && canOnline) {
             Live.clearPoolCue(og.id)
-            val (nextMatch, nextBalls) = Pool3DRules.evaluateShot(og.match, res)
+            val (nextMatch, nextBalls) = if (og.match.isLag) {
+                Pool3DRules.evaluateLagShot(og.match, res)
+            } else {
+                Pool3DRules.evaluateShot(og.match, res)
+            }
             val updated = applyOnlineShot(og, who, pre, shot, res, nextMatch, nextBalls)
             lastPlayedSeq = updated.lastShot?.shotNumber ?: (lastPlayedSeq + 1)
             GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(updated))
@@ -513,7 +523,9 @@ fun Pool3DGameScreen(
         val activeState = activeOnline?.match ?: match
         var postWinner: String? = activeState.winner
         if (!isReplay) {
-            val nextPair = if (mode != PoolMode.FREE || activeOnline != null) {
+            val nextPair = if (activeState.isLag) {
+                Pool3DRules.evaluateLagShot(activeState, res)
+            } else if (mode != PoolMode.FREE || activeOnline != null) {
                 Pool3DRules.evaluateShot(activeState, res)
             } else {
                 activeState to res.finalBalls
@@ -529,7 +541,7 @@ fun Pool3DGameScreen(
         cuePull = 0f
         cueAlpha = 1f
         replayPaused = false
-        if (!wasSmart && !smartShown) {
+        if (!wasSmart && !smartShown && !activeState.isLag) {
             val highlight = findSmartReplay(res, postWinner)
             if (highlight != null) {
                 if (highlight.kind == ReplayKind.JUMP) MemeAudio.playTrigger("jump")
@@ -604,13 +616,18 @@ fun Pool3DGameScreen(
     }
 
     // Clear stale spin/pull state cleanly when turn switches (drops previous player's setup)
-    LaunchedEffect(activeMatch.currentPlayer, activeMatch.shotCount, activeMatch.isBreak, activeOnlineId) {
+    LaunchedEffect(activeMatch.currentPlayer, activeMatch.shotCount, activeMatch.isBreak, activeMatch.isLag, activeOnlineId) {
         tipX = 0.0
         tipY = 0.0
         cuePull = 0f
         camYawOffset = 0f
         lockedAimTargetId = null
-        if (activeMatch.isBreak) powerFrac = 1.0f
+        if (activeMatch.isLag) {
+            aimYaw = 0.0
+            powerFrac = 0.28f
+        } else if (activeMatch.isBreak) {
+            powerFrac = 1.0f
+        }
     }
 
     // Throttled live Pool cue broadcast (~4 updates/sec, ONLY while changing)
@@ -1101,6 +1118,9 @@ fun Pool3DGameScreen(
                 balls = balls,
                 note = when {
                     activeMatch.winner != null -> "${activeMatch.winner} WON"
+                    activeMatch.isLag && isSpectator -> "LAG FOR BREAK · WATCHING"
+                    activeMatch.isLag && activeOnline != null && !myTurn -> "LAG · WAITING FOR ${activeMatch.currentPlayer}"
+                    activeMatch.isLag -> "LAG · HIT FOOT RAIL, STOP NEAR HEAD RAIL"
                     activeMatch.pendingBreakChoiceFor != null -> "SOFT BREAK · ${activeMatch.pendingBreakChoiceFor}'S CHOICE"
                     isSpectator -> "WATCHING"
                     showingRemoteCue -> "${remoteCue?.by ?: activeMatch.currentPlayer} IS AIMING"
@@ -1111,6 +1131,53 @@ fun Pool3DGameScreen(
                     else -> ""
                 },
             )
+            if (activeMatch.isLag && !showOnline) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Brand.Charcoal)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        activeMatch.lagPlayers.forEach { lp ->
+                            val lbl = activeMatch.lagLabels[lp]
+                            val isNow = lp == activeMatch.currentPlayer
+                            Column {
+                                BasicText(lp, style = brandType(900, 10.sp, if (isNow) Brand.Orange else Brand.White), maxLines = 1)
+                                BasicText(
+                                    lbl ?: if (isNow) "SHOOTING" else "WAITING",
+                                    style = brandType(700, 10.sp, if (lbl == "SHORT" || lbl == "SCRATCH" || lbl == "SIDE RAIL") Brand.Orange else Brand.White),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    if (!isSpectator) {
+                        BrandPill("SKIP LAG", fill = Brand.Black, ink = Brand.White) {
+                            val og = activeOnline
+                            if (og != null && canOnline) {
+                                val (nm, nb) = Pool3DRules.skipLag(og.match)
+                                balls = nb
+                                match = nm
+                                powerFrac = 1.0f
+                                GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og.copy(match = nm, balls = nb, updatedAt = System.currentTimeMillis())))
+                            } else {
+                                val (nm, nb) = Pool3DRules.skipLag(match)
+                                match = nm
+                                balls = nb
+                                powerFrac = 1.0f
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         smartReplay?.takeIf { smart }?.let { SmartReplayOverlay(it, activeCam) }
@@ -1333,25 +1400,23 @@ fun Pool3DGameScreen(
                 Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Black.copy(alpha = 0.94f))
-                    .border(1.5.dp, Orange, RoundedCornerShape(16.dp))
-                    .padding(18.dp),
+                    .background(Brand.Black)
+                    .padding(20.dp),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BasicText("SOFT BREAK · $breakDecider", style = sans(800, 12.sp, Orange, tracking = 1.sp))
-                    BasicText("Under 4 balls hit a rail and none were potted.", style = sans(500, 11.sp, Paper.copy(alpha = 0.72f)))
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BasicText("SOFT BREAK · $breakDecider", style = brandType(900, 14.sp, Brand.Orange))
+                    BasicText("Under 4 balls hit a rail and none were potted.", style = brandType(500, 12.sp, Brand.White))
                     if (canChoose) {
                         Row(
                             Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Pill("ACCEPT", Paper, Black) { submitChoice(Pool3DRules.BreakChoice.ACCEPT) }
-                            Pill("I'LL RE-BREAK", Orange, Black) { submitChoice(Pool3DRules.BreakChoice.SELF_REBREAK) }
-                            Pill("THEY RE-BREAK", Paper, Black) { submitChoice(Pool3DRules.BreakChoice.OPP_REBREAK) }
+                            BrandPill("ACCEPT", fill = Brand.White, ink = Brand.Black) { submitChoice(Pool3DRules.BreakChoice.ACCEPT) }
+                            BrandPill("I'LL RE-BREAK", fill = Brand.Orange, ink = Brand.Black) { submitChoice(Pool3DRules.BreakChoice.SELF_REBREAK) }
+                            BrandPill("THEY RE-BREAK", fill = Brand.Charcoal, ink = Brand.White) { submitChoice(Pool3DRules.BreakChoice.OPP_REBREAK) }
                         }
                     } else {
-                        BasicText("Waiting for $breakDecider to choose.", style = geo(600, 10.sp, Paper.copy(alpha = 0.65f)))
+                        BasicText("Waiting for $breakDecider to choose.", style = brandType(700, 11.sp, Brand.White))
                     }
                 }
             }
@@ -1365,21 +1430,19 @@ fun Pool3DGameScreen(
                 Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Black.copy(alpha = 0.92f))
-                    .border(1.5.dp, Orange, RoundedCornerShape(16.dp))
-                    .padding(18.dp),
+                    .background(Brand.Black)
+                    .padding(20.dp),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BasicText("$picker · CHOOSE GROUP TO DEFEND", style = sans(800, 12.sp, Orange, tracking = 1.sp))
-                    BasicText("Keep your group on the table. Hit other groups first.", style = sans(500, 11.sp, Paper.copy(alpha = 0.72f)))
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BasicText("$picker · CHOOSE GROUP TO DEFEND", style = brandType(900, 14.sp, Brand.Orange))
+                    BasicText("Keep your group on the table. Hit other groups first.", style = brandType(500, 12.sp, Brand.White))
                     if (canPick) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             activeMatch.unassignedGroups.forEachIndexed { idx, grp ->
                                 val live = grp.any { id -> balls.any { it.id == id && it.status == Pool3D.BallStatus.ON_TABLE } }
                                 if (live) {
                                     val label = if (grp.size == 1) "#${grp.first()}" else "${grp.first()}–${grp.last()}"
-                                    Pill(label, Paper, Black) {
+                                    BrandPill(label, fill = Brand.Orange, ink = Brand.Black) {
                                         val og = activeOnline
                                         if (og != null && canOnline) {
                                             val updatedMatch = Pool3DRules.pickCutthroatGroup(og.match, picker, idx, og.balls)
@@ -1396,7 +1459,7 @@ fun Pool3DGameScreen(
                             }
                         }
                     } else {
-                        BasicText("Waiting for $picker to pick.", style = geo(600, 10.sp, Paper.copy(alpha = 0.65f)))
+                        BasicText("Waiting for $picker to pick.", style = brandType(700, 11.sp, Brand.White))
                     }
                 }
             }

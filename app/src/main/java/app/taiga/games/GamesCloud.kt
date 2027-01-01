@@ -194,6 +194,7 @@ object GamesCloud {
     const val COL_HIGH_LOW = "highlow"
     const val COL_BSHIP_TOUR = "bship_tour"
     const val COL_CHAIN_TOUR = "chain_tour"
+    const val COL_QUORIDOR = "quoridor"
 }
 
 /**

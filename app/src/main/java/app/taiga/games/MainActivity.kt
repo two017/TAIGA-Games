@@ -80,6 +80,7 @@ private enum class GameRoute {
     BATTLESHIP,
     MINESWEEPER,
     MANCALA,
+    QUORIDOR,
     BLACKJACK,
     HIGH_LOW,
     MARBLE_RACE,
@@ -162,6 +163,14 @@ private val GAME_TILES = listOf(
         "Mancala",
         "2×6 · PALLANGUZHI",
         "Animated seed-by-seed sowing, extra turns, opposite-pit captures, greedy bot & online rooms.",
+        highlight = true,
+    ),
+    GameTile(
+        GameRoute.QUORIDOR,
+        "dots",
+        "Quoridor",
+        "9×9 · 2–4P WALLS",
+        "Race across the board or to the center while blocking paths with 2-square walls, jumps, bot & online rooms.",
         highlight = true,
     ),
     GameTile(
@@ -329,6 +338,7 @@ fun TaigaGamesApp() {
                 GameRoute.UTTT -> LiveNav.utttRoomId = clean
                 GameRoute.BATTLESHIP -> LiveNav.battleshipRoomId = clean
                 GameRoute.MANCALA -> LiveNav.mancalaRoomId = clean
+                GameRoute.QUORIDOR -> LiveNav.quoridorRoomId = clean
                 GameRoute.BLACKJACK -> LiveNav.blackjackRoomId = clean.removePrefix("bj_")
                 GameRoute.HAND_CRICKET -> {
                     if (clean.startsWith("tour:")) LiveNav.handTourId = clean.removePrefix("tour:")
@@ -456,12 +466,12 @@ fun TaigaGamesApp() {
             GameRoute.BILLIARDS_POSTER -> BilliardsPoster(
                 who = who,
                 onlineReady = onlineReady,
-                onLaunchOffline = { opps, mode, tourney ->
-                    billiardsLaunch = BilliardsLaunch(mode, opps, online = false, tourney = tourney)
+                onLaunchOffline = { opps, mode, tourney, useLag ->
+                    billiardsLaunch = BilliardsLaunch(mode, opps, online = false, tourney = tourney, useLag = useLag)
                     route = GameRoute.POOL3D
                 },
-                onLaunchOnline = { opps, mode, tourney ->
-                    billiardsLaunch = BilliardsLaunch(mode, opps, online = true, tourney = tourney)
+                onLaunchOnline = { opps, mode, tourney, useLag ->
+                    billiardsLaunch = BilliardsLaunch(mode, opps, online = true, tourney = tourney, useLag = useLag)
                     route = GameRoute.POOL3D
                 },
                 onBack = { goHome() },
@@ -510,6 +520,12 @@ fun TaigaGamesApp() {
                 onBack = { goHome() },
             )
             GameRoute.MANCALA -> MancalaScreen(
+                who = who,
+                onlineReady = onlineReady,
+                onRequestAuth = { showClaim = true },
+                onBack = { goHome() },
+            )
+            GameRoute.QUORIDOR -> QuoridorScreen(
                 who = who,
                 onlineReady = onlineReady,
                 onRequestAuth = { showClaim = true },

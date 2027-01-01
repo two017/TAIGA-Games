@@ -20,6 +20,7 @@ data class BilliardsLaunch(
     val opponents: List<String>,
     val online: Boolean,
     val tourney: Boolean,
+    val useLag: Boolean = true,
 )
 
 private val TOURNEY_PICKS = setOf(BilliardsPick.EIGHT, BilliardsPick.NINE, BilliardsPick.SNOOKER, BilliardsPick.ROTATION)
@@ -36,19 +37,21 @@ private fun fits(mode: BilliardsPick, count: Int, tourney: Boolean): Boolean = w
 fun BilliardsPoster(
     who: String,
     onlineReady: Boolean,
-    onLaunchOffline: (opponents: List<String>, mode: BilliardsPick, tourney: Boolean) -> Unit,
-    onLaunchOnline: (opponents: List<String>, mode: BilliardsPick, tourney: Boolean) -> Unit,
+    onLaunchOffline: (opponents: List<String>, mode: BilliardsPick, tourney: Boolean, useLag: Boolean) -> Unit,
+    onLaunchOnline: (opponents: List<String>, mode: BilliardsPick, tourney: Boolean, useLag: Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val others = remember(who) { EXTENDED_PLAYERS.filter { it != who } }
     var picked by remember(who) { mutableStateOf(setOf(others.first())) }
     var mode by remember { mutableStateOf(BilliardsPick.EIGHT) }
     var tourney by remember { mutableStateOf(false) }
+    var useLag by remember { mutableStateOf(true) }
 
     val count = picked.size + 1
     val ok = fits(mode, count, tourney)
     val note = when {
         ok && mode == BilliardsPick.EIGHT && count == 4 && !tourney -> "Two against two."
+        ok && useLag && !tourney -> "Lag for break first — closest to head rail breaks."
         ok && !onlineReady -> "Sign in on Home to play online."
         ok -> ""
         tourney -> "A tourney needs 3 to 5 players."
@@ -70,16 +73,18 @@ fun BilliardsPoster(
                 if (m !in TOURNEY_PICKS) tourney = false
             }
         },
-        // Tourney is only offered for the modes that have one.
+        // Tourney is only offered for the modes that have one; Lag decides who breaks.
         settings = listOfNotNull(
             Choice("MATCH", !tourney) { tourney = false },
             if (mode in TOURNEY_PICKS) Choice("TOURNEY", tourney) { tourney = true } else null,
+            if (!tourney) Choice("LAG", useLag) { useLag = true } else null,
+            if (!tourney) Choice("NO LAG", !useLag) { useLag = false } else null,
         ),
         onBack = onBack,
         // Tourneys only exist online.
-        offline = if (ok && !tourney) ({ onLaunchOffline(picked.toList(), mode, false) }) else null,
-        online = if (ok && onlineReady) ({ onLaunchOnline(picked.toList(), mode, tourney) }) else null,
-        browse = { onLaunchOnline(emptyList(), mode, false) },
+        offline = if (ok && !tourney) ({ onLaunchOffline(picked.toList(), mode, false, useLag) }) else null,
+        online = if (ok && onlineReady) ({ onLaunchOnline(picked.toList(), mode, tourney, useLag) }) else null,
+        browse = { onLaunchOnline(emptyList(), mode, false, false) },
         note = note,
     )
 }

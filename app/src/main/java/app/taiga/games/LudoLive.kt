@@ -50,8 +50,9 @@ object LudoLive {
     private val db get() = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
     private fun room(id: String) = db?.collection("ludolive")?.document(id)
 
-    fun fresh(host: String, id: Long): Map<String, Any> = mapOf(
+    fun fresh(host: String, id: Long, tight: Boolean = true): Map<String, Any> = mapOf(
         "host" to host, "at" to id, "status" to "lobby", "seats" to LUDO_SEATS, "joined" to listOf(host),
+        "tight" to tight,
         "seen" to RoomPresence.fresh(host), "state" to "", "rev" to 0L, "ev" to emptyList<String>(), "actor" to "", "log" to "",
     )
 
@@ -81,8 +82,9 @@ object LudoLive {
             val now = joined + me
             val up = mutableMapOf<String, Any>("joined" to now)
             if (now.size == LUDO_SEATS.size) {
+                val base = if (cur["tight"] as? Boolean == true) LudoRules.TIGHT else LudoRules.STANDARD
                 up["status"] = "play"
-                up["state"] = LudoStateCodec.encode(LudoEngine.newGame(starter = LUDO_SEATS.random()))
+                up["state"] = LudoStateCodec.encode(LudoEngine.newGame(base, starter = LUDO_SEATS.random()))
             }
             tx.update(ref, up)
             true
@@ -97,7 +99,8 @@ object LudoLive {
             val cur = tx.get(ref).data ?: return@runTransaction false
             val joined = names(cur["joined"])
             if (cur["status"] != "lobby" || me !in joined || joined.size !in 2 until LUDO_SEATS.size) return@runTransaction false
-            val rules = LudoRules.forPlayers(joined)
+            val base = if (cur["tight"] as? Boolean == true) LudoRules.TIGHT else LudoRules.STANDARD
+            val rules = LudoRules.forPlayers(joined, base)
             tx.update(ref, mapOf("status" to "play", "state" to LudoStateCodec.encode(LudoEngine.newGame(rules, rules.turnOrder.random())), "players" to rules.turnOrder))
             true
         }
@@ -245,7 +248,8 @@ fun LudoHub(who: String?, repo: MatchRepo?, verified: Boolean, onBack: () -> Uni
     val canOnline = who != null && who in LUDO_SEATS && verified && Cloud.available(ctx)
     var mode by remember { mutableStateOf("") }
     var openId by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
+    var tightMode by remember { mutableStateOf(true) }
+    LaunchedEffect(LiveNav.ludoRoomId) {
         val nav = LiveNav.ludoRoomId
         if (!nav.isNullOrBlank()) {
             openId = nav
@@ -254,7 +258,7 @@ fun LudoHub(who: String?, repo: MatchRepo?, verified: Boolean, onBack: () -> Uni
         }
     }
     when (mode) {
-        "local" -> LudoPlayScreen(who, repo, null) { mode = "" }
+        "local" -> LudoPlayScreen(who, repo, null, tightMode = tightMode) { mode = "" }
         "room" -> LudoRoom(openId, who ?: "", repo) { mode = "" }
         else -> {
             BackHandler(onBack = onBack)
@@ -271,12 +275,23 @@ fun LudoHub(who: String?, repo: MatchRepo?, verified: Boolean, onBack: () -> Uni
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(top = 28.dp, bottom = 140.dp, start = 18.dp, end = 18.dp)) {
                     BasicText("LUDO", style = sans(800, 11.sp, Orange, tracking = 1.4.sp))
                     BasicText("Play", style = sans(800, 54.sp, Paper, tracking = (-2.4).sp, line = 54.sp))
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BrandPill("TIGHT", fill = if (tightMode) Brand.Orange else Brand.Charcoal, ink = if (tightMode) Brand.Black else Brand.White) { tightMode = true }
+                        BrandPill("CLASSIC", fill = if (!tightMode) Brand.Orange else Brand.Charcoal, ink = if (!tightMode) Brand.Black else Brand.White) { tightMode = false }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    BasicText(
+                        if (tightMode) "1 token starts out · 5/6 exits yard · hot stars · best-of-2 comeback roll when ≥25 sq behind."
+                        else "Traditional rules · 6 to exit · safe stars · single die.",
+                        style = sans(500, 12.sp, Mute, line = 16.sp),
+                    )
+                    Spacer(Modifier.height(18.dp))
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).press(canOnline) {
                             if (canOnline) {
                                 val id = System.currentTimeMillis()
-                                LudoLive.create(id.toString(), LudoLive.fresh(who ?: "", id))
+                                LudoLive.create(id.toString(), LudoLive.fresh(who ?: "", id, tight = tightMode))
                                 Live.notifyMatchStart(LUDO_SEATS, who ?: "", "Ludo", id.toString())
                                 openId = id.toString(); mode = "room"
                             }
