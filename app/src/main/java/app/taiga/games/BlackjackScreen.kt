@@ -117,6 +117,15 @@ fun BlackjackScreen(
         onDispose { stop() }
     }
 
+    LaunchedEffect(LiveNav.blackjackRoomId) {
+        val target = LiveNav.blackjackRoomId ?: return@LaunchedEffect
+        LiveNav.blackjackRoomId = null
+        isOnline = true
+        activeRoomId = target
+        menuOpen = false
+        view = BlackjackView.PLAY
+    }
+
     // Listen to active online table
     DisposableEffect(isOnline, activeRoomId, onlineReady) {
         val rid = activeRoomId

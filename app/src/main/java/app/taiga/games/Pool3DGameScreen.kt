@@ -151,7 +151,7 @@ fun Pool3DGameScreen(
     var remoteCue by remember { mutableStateOf<Live.PoolCue?>(null) }
 
     // Open room directly when tapped from Home presence or an accepted challenge
-    LaunchedEffect(Unit) {
+    LaunchedEffect(LiveNav.poolRoomId) {
         val nav = LiveNav.poolRoomId
         if (!nav.isNullOrBlank()) {
             activeOnlineId = nav
@@ -1460,7 +1460,19 @@ fun Pool3DGameScreen(
                                 ) {
                                     EXTENDED_PLAYERS.filter { it != who }.forEach { friend ->
                                         BrandPill(friend, fill = Brand.Black, ink = Brand.White) {
-                                            Live.sendChallenge(friend, "Pool 3D", activeOnlineId ?: "")
+                                            val rid = activeOnlineId
+                                            if (rid != null) {
+                                                Live.sendChallenge(friend, "Pool 3D", rid)
+                                            } else {
+                                                val og = newOnlinePool3DGame(Pool3DRules.GameMode.EIGHT_BALL, listOf(who, friend))
+                                                GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
+                                                Live.sendChallenge(friend, "Pool 3D", og.id)
+                                                activeOnlineId = og.id
+                                                lastPlayedSeq = 0
+                                                balls = og.balls
+                                                match = og.match
+                                                showOnline = false
+                                            }
                                         }
                                     }
                                 }

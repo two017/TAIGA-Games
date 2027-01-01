@@ -202,6 +202,12 @@ fun Connect4Screen(
         onDispose { stop() }
     }
 
+    LaunchedEffect(LiveNav.connect4RoomId) {
+        val target = LiveNav.connect4RoomId ?: return@LaunchedEffect
+        LiveNav.connect4RoomId = null
+        activeRoomId = target
+        view = Connect4View.PLAY
+    }
     LaunchedEffect(activeRoomId) { Live.setRoom(activeRoomId ?: "") }
     DisposableEffect(Unit) { onDispose { Live.setRoom("") } }
 

@@ -177,6 +177,12 @@ fun MancalaScreen(
         onDispose { stop() }
     }
 
+    LaunchedEffect(LiveNav.mancalaRoomId) {
+        val target = LiveNav.mancalaRoomId ?: return@LaunchedEffect
+        LiveNav.mancalaRoomId = null
+        activeRoomId = target
+        view = MancalaView.PLAY
+    }
     LaunchedEffect(activeRoomId) { Live.setRoom(activeRoomId ?: "") }
     DisposableEffect(Unit) { onDispose { Live.setRoom("") } }
 

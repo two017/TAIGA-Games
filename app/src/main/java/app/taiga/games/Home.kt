@@ -97,6 +97,8 @@ fun HomeScreen(
                 BasicText(
                     when {
                         onlineLabel == null -> "Set up a match and call the boys."
+                        firstOnline != null && firstOnline.value.room.isNotBlank() && firstOnline.value.game.isNotBlank() ->
+                            "$onlineLabel is in ${if (firstOnline.value.room.startsWith("tour:")) "${firstOnline.value.game} Tourney" else firstOnline.value.game}. Join him."
                         greet == "Up late," -> "So is $onlineLabel. Take him on."
                         else -> "$onlineLabel is online as well. Take him on."
                     },
@@ -140,9 +142,14 @@ fun HomeScreen(
                 challenges = challenges,
                 onAccept = onAcceptChallenge,
                 onDismiss = onDismissChallenge,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
+        ActiveRoomsBanner(
+            online = online,
+            onJoin = { game, room -> onJoinFriend("", Live.PresenceEntry(game, room)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
         if (notice != null) {
             BasicText(
                 notice,

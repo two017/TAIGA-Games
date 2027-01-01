@@ -488,6 +488,12 @@ fun HandTourScreen(id: String, who: String, repo: MatchRepo?, onBack: () -> Unit
         }
     })
     if (status != "done") RoomHeartbeat("handtour", id, who)
+    LaunchedEffect(id, open) {
+        if (open == null) Live.setRoom("tour:$id")
+    }
+    DisposableEffect(Unit) {
+        onDispose { Live.setRoom("") }
+    }
 
     // any phone that sees a room finish files its result; the first one in wins and the rest do nothing
     val live = games.filter { it.room.isNotBlank() && !it.done }.joinToString(",") { "${it.key}:${it.room}" }

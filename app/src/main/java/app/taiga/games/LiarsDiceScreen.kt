@@ -157,6 +157,12 @@ fun LiarsDiceScreen(
         onDispose { stop() }
     }
 
+    LaunchedEffect(LiveNav.liarsDiceRoomId) {
+        val target = LiveNav.liarsDiceRoomId ?: return@LaunchedEffect
+        LiveNav.liarsDiceRoomId = null
+        activeRoomId = target
+        view = LiarsView.PLAY
+    }
     LaunchedEffect(activeRoomId) { Live.setRoom(activeRoomId ?: "") }
     DisposableEffect(Unit) { onDispose { Live.setRoom("") } }
 

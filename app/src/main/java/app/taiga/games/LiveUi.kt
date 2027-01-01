@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +40,13 @@ object LiveNav {
     var marbleRoomId by mutableStateOf<String?>(null)
     var carromRoomId by mutableStateOf<String?>(null)
     var chainRoomId by mutableStateOf<String?>(null)
+    var connect4RoomId by mutableStateOf<String?>(null)
+    var liarsDiceRoomId by mutableStateOf<String?>(null)
+    var utttRoomId by mutableStateOf<String?>(null)
+    var battleshipRoomId by mutableStateOf<String?>(null)
+    var mancalaRoomId by mutableStateOf<String?>(null)
+    var blackjackRoomId by mutableStateOf<String?>(null)
+    var handTourId by mutableStateOf<String?>(null)
 }
 
 private val QUICK_EMOJIS = listOf("👏", "🔥", "😅", "💀", "🎯", "🥀", "😂", "🖕")
@@ -199,47 +207,78 @@ fun ChallengeBanner(
         if (c != null) {
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Mint)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .fillMaxWidth()
+                    .background(Brand.Orange)
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    BasicText("CHALLENGE", style = geo(700, 9.sp, Black.copy(alpha = 0.72f), tracking = 1.sp))
+                    BasicText("CHALLENGE", style = brandType(900, 10.sp, Brand.Black))
                     BasicText(
                         "${c.from} wants ${c.game}",
-                        style = sans(800, 14.sp, Black),
+                        style = brandType(900, 15.sp, Brand.Black),
                         maxLines = 1,
                     )
                 }
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Black)
-                        .press("acc_${c.id}") { onAccept(c) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) { BasicText("JOIN", style = sans(800, 10.sp, Paper, tracking = 0.8.sp)) }
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Black.copy(alpha = 0.14f))
-                        .press("dec_${c.id}") { onDismiss(c) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                ) { BasicText("NO", style = sans(800, 10.sp, Black, tracking = 0.8.sp)) }
+                BrandPill("JOIN", fill = Brand.Black, ink = Brand.White) { onAccept(c) }
+                BrandPill("NO", fill = Brand.Charcoal, ink = Brand.White) { onDismiss(c) }
             }
         }
     }
 }
 
-/** Small mint dot + label used for live status across all screens. */
+/** Shows flat Home banners for every active room other players are currently sitting in, with a direct JOIN button. */
 @Composable
-fun LiveBadge(text: String, accent: Color = Mint, modifier: Modifier = Modifier) {
+fun ActiveRoomsBanner(
+    online: Map<String, Live.PresenceEntry>,
+    onJoin: (game: String, room: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val rooms = remember(online) {
+        online.entries
+            .filter { it.value.game.isNotBlank() && it.value.room.isNotBlank() }
+            .groupBy { it.value.game to it.value.room }
+            .map { (key, members) -> Triple(key.first, key.second, members.map { it.key }.sorted()) }
+    }
+    if (rooms.isEmpty()) return
+    Column(modifier.fillMaxWidth()) {
+        rooms.forEach { (game, room, players) ->
+            val label = if (room.startsWith("tour:")) "$game Tourney" else game
+            val whoText = when (players.size) {
+                1 -> "${players[0]} is in"
+                2 -> "${players[0]} & ${players[1]} are in"
+                else -> "${players[0]} +${players.size - 1} are in"
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brand.Charcoal)
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    BasicText("LIVE ROOM", style = brandType(900, 10.sp, Brand.Orange))
+                    BasicText(
+                        "$whoText $label",
+                        style = brandType(900, 15.sp, Brand.White),
+                        maxLines = 1,
+                    )
+                }
+                BrandPill("JOIN", fill = Brand.Orange, ink = Brand.Black) { onJoin(game, room) }
+            }
+        }
+    }
+}
+
+/** Compact live status pill using flat Brand colors only. */
+@Composable
+fun LiveBadge(text: String, accent: Color = Brand.Orange, modifier: Modifier = Modifier) {
     Row(
         modifier
             .clip(CircleShape)
-            .background(Panel)
-            .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
+            .background(Brand.Charcoal)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -250,6 +289,6 @@ fun LiveBadge(text: String, accent: Color = Mint, modifier: Modifier = Modifier)
                 .background(accent)
                 .padding(3.dp),
         )
-        BasicText(text, style = geo(700, 9.sp, accent, tracking = 0.8.sp), maxLines = 1)
+        BasicText(text, style = brandType(900, 10.sp, accent), maxLines = 1)
     }
 }

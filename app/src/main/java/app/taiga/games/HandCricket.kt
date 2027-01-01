@@ -1118,14 +1118,39 @@ internal object Rooms {
 fun HandCricketLive(who: String?, repo: MatchRepo?, verified: Boolean, onBack: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val canOnline = who != null && who in ORDER && verified && Cloud.available(ctx)
-    val first = remember { HandLive.target }
-    var mode by remember { mutableStateOf(if (first != null) "room" else "") }
-    var openId by remember { mutableStateOf(first ?: "") }
+    val firstRoom = remember { HandLive.target }
+    val firstTour = remember { LiveNav.handTourId }
+    var mode by remember {
+        mutableStateOf(
+            when {
+                firstTour != null -> "tour"
+                firstRoom != null -> "room"
+                else -> ""
+            },
+        )
+    }
+    var openId by remember { mutableStateOf(firstTour ?: firstRoom ?: "") }
     var localTeams by remember { mutableStateOf<List<List<String>>>(emptyList()) }
     var localLimit by remember { mutableIntStateOf(6) }
     var botLevel by remember { mutableStateOf(HandBotLevel.SHARP) }
     val me = who?.takeIf { it in ORDER } ?: ORDER.first()
-    LaunchedEffect(Unit) { HandLive.target = null }
+    LaunchedEffect(Unit) {
+        HandLive.target = null
+        LiveNav.handTourId = null
+    }
+    LaunchedEffect(HandLive.target, LiveNav.handTourId) {
+        val t = LiveNav.handTourId
+        val r = HandLive.target
+        if (t != null) {
+            LiveNav.handTourId = null
+            openId = t
+            mode = "tour"
+        } else if (r != null) {
+            HandLive.target = null
+            openId = r
+            mode = "room"
+        }
+    }
     when (mode) {
         "local" -> LocalLive(who, repo, localTeams, localLimit) { mode = "" }
         "bot" -> HandVsBotLive(me = me, botName = "BOT", botLevel = botLevel, limit = localLimit, wickets = 1) { mode = "" }

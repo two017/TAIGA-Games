@@ -224,6 +224,12 @@ private fun BattleshipScreenImpl(
         onDispose { stop() }
     }
 
+    LaunchedEffect(LiveNav.battleshipRoomId) {
+        val target = LiveNav.battleshipRoomId ?: return@LaunchedEffect
+        LiveNav.battleshipRoomId = null
+        activeRoomId = target
+        view = BsView.PLAY
+    }
     LaunchedEffect(activeRoomId) { Live.setRoom(activeRoomId ?: "") }
     DisposableEffect(Unit) { onDispose { Live.setRoom("") } }
 

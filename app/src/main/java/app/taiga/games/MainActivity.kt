@@ -296,20 +296,30 @@ fun TaigaGamesApp() {
 
     fun openGameRoom(gameTitle: String, roomId: String) {
         val tile = GAME_TILES.firstOrNull { it.title == gameTitle } ?: return
-        if (roomId.isNotBlank()) {
+        val clean = roomId.trim()
+        if (clean.isNotBlank()) {
             when (tile.route) {
                 GameRoute.BILLIARDS_POSTER, GameRoute.POOL3D -> {
-                    LiveNav.poolRoomId = roomId
+                    LiveNav.poolRoomId = clean
                     billiardsLaunch = null
                     route = GameRoute.POOL3D
                     return
                 }
-                GameRoute.CHAIN_RX -> LiveNav.chainRoomId = roomId
-                GameRoute.CARROM3D -> LiveNav.carromRoomId = roomId
-                GameRoute.HAND_CRICKET -> HandLive.target = roomId
-                GameRoute.DOTS -> LiveNav.dotsRoomId = roomId
-                GameRoute.LUDO -> LiveNav.ludoRoomId = roomId
-                GameRoute.MARBLE_RACE -> LiveNav.marbleRoomId = roomId
+                GameRoute.CHAIN_RX -> LiveNav.chainRoomId = clean
+                GameRoute.CARROM3D -> LiveNav.carromRoomId = clean
+                GameRoute.CONNECT4 -> LiveNav.connect4RoomId = clean
+                GameRoute.LIARS_DICE -> LiveNav.liarsDiceRoomId = clean
+                GameRoute.UTTT -> LiveNav.utttRoomId = clean
+                GameRoute.BATTLESHIP -> LiveNav.battleshipRoomId = clean
+                GameRoute.MANCALA -> LiveNav.mancalaRoomId = clean
+                GameRoute.BLACKJACK -> LiveNav.blackjackRoomId = clean.removePrefix("bj_")
+                GameRoute.HAND_CRICKET -> {
+                    if (clean.startsWith("tour:")) LiveNav.handTourId = clean.removePrefix("tour:")
+                    else HandLive.target = clean
+                }
+                GameRoute.DOTS -> LiveNav.dotsRoomId = clean
+                GameRoute.LUDO -> LiveNav.ludoRoomId = clean
+                GameRoute.MARBLE_RACE -> LiveNav.marbleRoomId = clean
                 else -> {}
             }
         }
@@ -408,8 +418,15 @@ fun TaigaGamesApp() {
                 },
                 onDismissChallenge = { c -> Live.clearChallenge(c.id) },
                 onChallengeFriend = { friend, gameTitle ->
-                    Live.sendChallenge(friend, gameTitle)
-                    openGameRoom(gameTitle, "")
+                    if (gameTitle == "Pool 3D" && onlineReady) {
+                        val og = newOnlinePool3DGame(Pool3DRules.GameMode.EIGHT_BALL, listOf(who, friend))
+                        GamesCloud.setDocument(GamesCloud.COL_POOL3D, og.id, pool3dOnlineToMap(og))
+                        Live.sendChallenge(friend, "Pool 3D", og.id)
+                        openGameRoom("Pool 3D", og.id)
+                    } else {
+                        Live.sendChallenge(friend, gameTitle)
+                        openGameRoom(gameTitle, "")
+                    }
                 },
                 onSounds = { showSounds = true },
             )

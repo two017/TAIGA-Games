@@ -152,6 +152,12 @@ fun UltimateTttScreen(
         onDispose { stop() }
     }
 
+    LaunchedEffect(LiveNav.utttRoomId) {
+        val target = LiveNav.utttRoomId ?: return@LaunchedEffect
+        LiveNav.utttRoomId = null
+        activeRoomId = target
+        view = UtttView.PLAY
+    }
     LaunchedEffect(activeRoomId) { Live.setRoom(activeRoomId ?: "") }
     DisposableEffect(Unit) { onDispose { Live.setRoom("") } }
 
