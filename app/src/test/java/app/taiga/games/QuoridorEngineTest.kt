@@ -47,15 +47,16 @@ class QuoridorEngineTest {
 
     @Test
     fun `anti-trap rule blocks sealing any player off`() {
-        // Box pawn 1 (top spawn 0,4) with walls on bottom & left, then try sealing right
-        val wLeft = QuoridorEngine.Wall(0, 3, QuoridorEngine.WallDir.V)
-        val wBottom = QuoridorEngine.Wall(0, 4, QuoridorEngine.WallDir.H)
-        val wRight = QuoridorEngine.Wall(0, 4, QuoridorEngine.WallDir.V)
+        // Trap pawn 1 in top-left corner (0,0) using non-overlapping, non-crossing walls
+        val wRight = QuoridorEngine.Wall(0, 0, QuoridorEngine.WallDir.V)
+        val wBottom = QuoridorEngine.Wall(1, 0, QuoridorEngine.WallDir.H)
         var s = QuoridorEngine.newGame(listOf("ARYR", "ARYK"))
-        s = QuoridorEngine.apply(s, QuoridorEngine.Action.PlaceWall(wLeft))!!
-        // Move P1 out of the way? Keep P1 on (0,4) by placing valid walls on P0/P1 turns
-        s = s.copy(turnIdx = 0, walls = listOf(wLeft, wBottom))
-        assertEquals("BLOCKS PATH", QuoridorEngine.wallError(s, wRight))
+        s = s.copy(
+            pawns = listOf(s.pawns[0], s.pawns[1].copy(r = 0, c = 0)),
+            walls = listOf(wRight),
+            turnIdx = 0,
+        )
+        assertEquals("BLOCKS PATH", QuoridorEngine.wallError(s, wBottom))
     }
 
     @Test
@@ -83,7 +84,7 @@ class QuoridorEngineTest {
     @Test
     fun `opposite and center win conditions work and bot returns legal move`() {
         var opp = QuoridorEngine.newGame(listOf("ARYR", "ARYK"))
-        opp = opp.copy(pawns = listOf(opp.pawns[0].copy(r = 1, c = 4), opp.pawns[1]))
+        opp = opp.copy(pawns = listOf(opp.pawns[0].copy(r = 1, c = 4), opp.pawns[1].copy(r = 0, c = 5)))
         val wonOpp = QuoridorEngine.apply(opp, QuoridorEngine.Action.Move(0, 4))
         assertEquals("ARYR", wonOpp?.winner)
 
