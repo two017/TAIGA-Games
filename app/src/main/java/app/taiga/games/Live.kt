@@ -1,5 +1,9 @@
 package app.taiga.games
 
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.ChildEventListener
 import com.google.firebase.database.DataSnapshot
@@ -12,6 +16,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 /** Short-lived live state in Realtime Database: presence, challenges, reactions, and per-game live signals. */
 object Live {
+    private const val TAG = "TaigaLive"
     private const val URL = "https://taiga-04y17-default-rtdb.asia-southeast1.firebasedatabase.app/"
 
     data class PresenceEntry(val game: String, val room: String = "")
@@ -43,15 +48,24 @@ object Live {
     )
     data class WordProgress(val count: Int, val done: Boolean, val won: Boolean)
 
+    var isConnected by mutableStateOf(false)
+        private set
+    var statusError by mutableStateOf<String?>(null)
+        private set
+
     private var me: String? = null
     private var game = ""
     private var room = ""
+    private var sessionGen = 0
+    private var allowRoomField = true
     private var connected: Pair<DatabaseReference, ValueEventListener>? = null
     private var others: Pair<DatabaseReference, ValueEventListener>? = null
-    private var othersRoom: Pair<DatabaseReference, ValueEventListener>? = null
+    private var challengeSub: (() -> Unit)? = null
 
     private val db: FirebaseDatabase?
-        get() = runCatching { FirebaseDatabase.getInstance(URL) }.getOrNull()
+        get() = runCatching { FirebaseDatabase.getInstance(URL) }
+            .onFailure { Log.w(TAG, "FirebaseDatabase.getInstance failed: ${it.message}", it) }
+            .getOrNull()
 
     fun currentName(): String? = me
 
@@ -61,34 +75,85 @@ object Live {
     }
 
     /** `online` gets name to game title + optional room id for everyone else who has the app open. */
-    fun startDetailed(name: String, online: (Map<String, PresenceEntry>) -> Unit) {
+    fun startDetailed(
+        name: String,
+        onChallenges: ((List<Challenge>) -> Unit)? = null,
+        online: (Map<String, PresenceEntry>) -> Unit,
+    ) {
         stop()
-        val base = db ?: return
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val gen = sessionGen
+        val base = db ?: run {
+            statusError = "Realtime Database unavailable."
+            return
+        }
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: run {
+            statusError = "Not signed in to Firebase Auth."
+            return
+        }
         me = name
+        statusError = null
+        allowRoomField = true
         if (name == "ANON") {
-            base.getReference("members/$uid").setValue(mapOf("name" to "ANON", "code" to "")).addOnSuccessListener {
-                if (me == name) listen(base, name, online)
-            }
+            base.getReference("members/$uid")
+                .setValue(mapOf("name" to "ANON", "code" to ""))
+                .addOnSuccessListener {
+                    if (gen == sessionGen && me == name) listen(base, name, gen, online, onChallenges)
+                }
+                .addOnFailureListener { e ->
+                    if (gen != sessionGen) return@addOnFailureListener
+                    Log.w(TAG, "RTDB members write (ANON) failed: ${e.message}", e)
+                    statusError = "RTDB ANON rejected: ${e.message ?: "publish database.rules.json"}"
+                }
             return
         }
         // The invite code this phone claimed its seat with proves membership to the database rules
-        FirebaseFirestore.getInstance().collection("names").document(name).get().addOnSuccessListener { doc ->
-            val code = doc.getString("code") ?: return@addOnSuccessListener
-            if (me != name) return@addOnSuccessListener
-            base.getReference("members/$uid").setValue(mapOf("name" to name, "code" to code)).addOnSuccessListener {
-                if (me == name) listen(base, name, online)
+        FirebaseFirestore.getInstance().collection("names").document(name).get()
+            .addOnSuccessListener { doc ->
+                if (gen != sessionGen || me != name) return@addOnSuccessListener
+                val code = doc.getString("code")
+                if (code.isNullOrBlank()) {
+                    statusError = "Missing invite code for $name in Firestore names/$name."
+                    return@addOnSuccessListener
+                }
+                base.getReference("members/$uid")
+                    .setValue(mapOf("name" to name, "code" to code))
+                    .addOnSuccessListener {
+                        if (gen == sessionGen && me == name) listen(base, name, gen, online, onChallenges)
+                    }
+                    .addOnFailureListener { e ->
+                        if (gen != sessionGen) return@addOnFailureListener
+                        Log.w(TAG, "RTDB members write failed for $name: ${e.message}", e)
+                        statusError = "RTDB auth failed for $name: ${e.message ?: "check codes/$name & rules"}"
+                    }
             }
-        }
+            .addOnFailureListener { e ->
+                if (gen != sessionGen) return@addOnFailureListener
+                Log.w(TAG, "Firestore names/$name read failed: ${e.message}", e)
+                statusError = "Couldn't verify $name for live presence: ${e.message ?: "unknown"}"
+            }
     }
 
-    private fun listen(base: FirebaseDatabase, name: String, online: (Map<String, PresenceEntry>) -> Unit) {
+    private fun listen(
+        base: FirebaseDatabase,
+        name: String,
+        gen: Int,
+        online: (Map<String, PresenceEntry>) -> Unit,
+        onChallenges: ((List<Challenge>) -> Unit)?,
+    ) {
         val info = base.getReference(".info/connected")
         val onConnect = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                if (snapshot.getValue(Boolean::class.java) == true) publish()
+                if (gen != sessionGen) return
+                val up = snapshot.getValue(Boolean::class.java) == true
+                isConnected = up
+                if (up) publish()
             }
-            override fun onCancelled(error: DatabaseError) {}
+            override fun onCancelled(error: DatabaseError) {
+                if (gen != sessionGen) return
+                isConnected = false
+                Log.w(TAG, ".info/connected cancelled: ${error.message}")
+                statusError = "RTDB connection check failed: ${error.message}"
+            }
         }
         info.addValueEventListener(onConnect)
         connected = info to onConnect
@@ -96,6 +161,10 @@ object Live {
         val all = base.getReference("presence")
         val onPeople = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
+                if (gen != sessionGen) return
+                if (allowRoomField && statusError?.startsWith("Presence") == true) {
+                    statusError = null
+                }
                 online(
                     snapshot.children.mapNotNull { c ->
                         val who = c.key ?: return@mapNotNull null
@@ -107,22 +176,52 @@ object Live {
                     }.toMap(),
                 )
             }
-            override fun onCancelled(error: DatabaseError) {}
+            override fun onCancelled(error: DatabaseError) {
+                if (gen != sessionGen) return
+                Log.w(TAG, "presence listener cancelled: ${error.message}")
+                statusError = "Presence read failed: ${error.message}"
+            }
         }
         all.addValueEventListener(onPeople)
         others = all to onPeople
+
+        // Attach challenges only after members/$uid exists so RTDB rules don't cancel it immediately.
+        challengeSub?.invoke()
+        challengeSub = onChallenges?.let { cb ->
+            listenChallenges(name, gen, cb)
+        }
     }
 
-    private fun publish() {
+    private fun publish(withRoom: Boolean = allowRoomField) {
         val name = me ?: return
         val ref = db?.getReference("presence/$name") ?: return
+        val gen = sessionGen
         // Ask the server to remove this entry if the phone drops, before announcing it
         ref.onDisconnect().removeValue()
         val data = HashMap<String, Any>(3)
         data["game"] = game.take(39)
-        if (room.isNotBlank()) data["room"] = room.take(64)
+        val sendRoom = withRoom && room.isNotBlank()
+        if (sendRoom) data["room"] = room.take(64)
         data["at"] = ServerValue.TIMESTAMP
         ref.setValue(data)
+            .addOnSuccessListener {
+                if (gen != sessionGen) return@addOnSuccessListener
+                if (allowRoomField && statusError?.startsWith("Presence write") == true) {
+                    statusError = null
+                }
+            }
+            .addOnFailureListener { e ->
+                if (gen != sessionGen) return@addOnFailureListener
+                Log.w(TAG, "presence write failed (sendRoom=$sendRoom): ${e.message}", e)
+                val isDenied = e.message?.contains("Permission denied", ignoreCase = true) == true
+                if (sendRoom && isDenied) {
+                    allowRoomField = false
+                    statusError = "Update database.rules.json in Firebase Console (room field rejected)."
+                    publish(withRoom = false)
+                } else {
+                    statusError = "Presence write failed: ${e.message ?: "unknown"}"
+                }
+            }
     }
 
     fun setGame(title: String, roomId: String = "", clearRoom: Boolean = true) {
@@ -144,17 +243,24 @@ object Live {
     /** Backgrounded apps go offline, which also frees one of the free plan's connections. */
     fun foreground(on: Boolean) {
         val base = db ?: return
-        if (on) base.goOnline() else base.goOffline()
+        if (on) {
+            base.goOnline()
+            if (connected != null && isConnected) publish()
+        } else {
+            base.goOffline()
+        }
     }
 
     fun stop() {
+        sessionGen++
         connected?.let { (ref, l) -> ref.removeEventListener(l) }
         others?.let { (ref, l) -> ref.removeEventListener(l) }
-        othersRoom?.let { (ref, l) -> ref.removeEventListener(l) }
+        challengeSub?.invoke()
         if (connected != null) me?.let { db?.getReference("presence/$it")?.removeValue() }
         connected = null
         others = null
-        othersRoom = null
+        challengeSub = null
+        isConnected = false
         me = null
         room = ""
     }
@@ -171,7 +277,10 @@ object Live {
                 "room" to roomId.take(64),
                 "at" to ServerValue.TIMESTAMP,
             ),
-        )
+        ).addOnFailureListener { e ->
+            Log.w(TAG, "challenge write failed to $to: ${e.message}", e)
+            if (statusError == null) statusError = "Challenge write failed: ${e.message ?: "unknown"}"
+        }
     }
 
     /** Notifies every other human seat in a newly opened online match or tourney so they get an immediate JOIN banner. */
@@ -187,10 +296,14 @@ object Live {
         db?.getReference("challenges/$name/$id")?.removeValue()
     }
 
-    fun listenChallenges(name: String, onChange: (List<Challenge>) -> Unit): () -> Unit {
+    fun listenChallenges(name: String, onChange: (List<Challenge>) -> Unit): () -> Unit =
+        listenChallenges(name, sessionGen, onChange)
+
+    private fun listenChallenges(name: String, gen: Int, onChange: (List<Challenge>) -> Unit): () -> Unit {
         val ref = db?.getReference("challenges/$name") ?: return {}
         val l = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
+                if (gen != sessionGen) return
                 val now = System.currentTimeMillis()
                 val items = snapshot.children.mapNotNull { c ->
                     val from = c.child("from").getValue(String::class.java) ?: return@mapNotNull null
@@ -202,7 +315,11 @@ object Live {
                 }.sortedByDescending { it.at }
                 onChange(items)
             }
-            override fun onCancelled(error: DatabaseError) {}
+            override fun onCancelled(error: DatabaseError) {
+                if (gen != sessionGen) return
+                Log.w(TAG, "challenges listener cancelled: ${error.message}")
+                if (statusError == null) statusError = "Challenges read failed: ${error.message}"
+            }
         }
         ref.addValueEventListener(l)
         return { ref.removeEventListener(l) }

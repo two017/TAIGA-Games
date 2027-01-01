@@ -278,13 +278,16 @@ fun TaigaGamesApp() {
 
     var online by remember { mutableStateOf(emptyMap<String, Live.PresenceEntry>()) }
     var challenges by remember { mutableStateOf(emptyList<Live.Challenge>()) }
-    DisposableEffect(who, onlineReady) {
-        val stopCh = if (onlineReady) {
-            Live.startDetailed(who) { online = it }
-            Live.listenChallenges(who) { challenges = it }
-        } else ({})
+    var liveEpoch by remember { mutableStateOf(0) }
+    DisposableEffect(who, onlineReady, liveEpoch) {
+        if (onlineReady) {
+            Live.startDetailed(
+                name = who,
+                onChallenges = { challenges = it },
+                online = { online = it },
+            )
+        }
         onDispose {
-            stopCh()
             Live.stop()
             online = emptyMap()
             challenges = emptyList()
@@ -392,6 +395,8 @@ fun TaigaGamesApp() {
                     !hasFirebase -> "OFFLINE"
                     authLoading -> "CHECKING…"
                     seatTakenElsewhere -> "SEAT TAKEN · CLAIM"
+                    verified && Live.statusError != null -> "LIVE ISSUE"
+                    verified && !Live.isConnected -> "CONNECTING…"
                     verified -> "ONLINE"
                     else -> "SIGN IN"
                 },
@@ -400,8 +405,12 @@ fun TaigaGamesApp() {
                     seatTakenElsewhere -> "$who was claimed on another phone. Tap to re-verify your code."
                     authError != null -> "Auth issue: $authError"
                     !authLoading && !verified -> "Claim your TAIGA seat with your invite code to play online."
+                    Live.statusError != null -> "${Live.statusError} Tap to retry."
                     else -> null
                 },
+                onNotice = if (verified && !seatTakenElsewhere && authError == null && Live.statusError != null) {
+                    { liveEpoch++ }
+                } else null,
                 onAuth = { if (hasFirebase) showClaim = true },
                 onPick = { p ->
                     if (hasFirebase) {

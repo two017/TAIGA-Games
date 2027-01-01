@@ -53,6 +53,7 @@ fun HomeScreen(
     onDismissChallenge: (Live.Challenge) -> Unit = {},
     onChallengeFriend: (String, String) -> Unit = { _, _ -> },
     onSounds: () -> Unit = {},
+    onNotice: (() -> Unit)? = null,
 ) {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val greet = greetingForHour(hour)
@@ -153,7 +154,7 @@ fun HomeScreen(
         if (notice != null) {
             BasicText(
                 notice,
-                Modifier.fillMaxWidth().background(Brand.Orange).press("notice", onAuth).padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().background(Brand.Orange).press("notice") { (onNotice ?: onAuth)() }.padding(horizontal = 16.dp, vertical = 10.dp),
                 style = brandType(700, 12.sp, Brand.Black),
             )
         }
